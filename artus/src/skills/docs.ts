@@ -9,7 +9,7 @@ import type { Intent } from "../brain";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
-interface DocHit { file: string; score: number; text: string }
+interface DocHit { file: string; chunk: number; score: number; text: string }
 interface DocsStatus { files: number; chunks: number; dir: string }
 
 const skill: Skill = {
@@ -62,7 +62,7 @@ const skill: Skill = {
             ctx.reply(`По «${query}» в библиотеке ничего не нашёл.`, "");
           } else {
             const body = hits
-              .map((h) => `📄 ${h.file}:\n${h.text}${h.text.length >= 400 ? "…" : ""}`)
+              .map((h) => `📄 ${h.file}, фрагмент ${h.chunk}:\n${h.text}${h.text.length >= 400 ? "…" : ""}`)
               .join("\n\n———\n\n");
             ctx.addMsg("artus", `Нашёл в документах по «${query}»:\n\n${body}`, "ok");
             ctx.reply("", "ok", `Нашёл в ${hits[0].file} — отрывок в чате`);

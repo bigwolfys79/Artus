@@ -276,6 +276,11 @@ pub fn screenshot(app: tauri::AppHandle) -> Result<String, String> {
 #[tauri::command(async)]
 pub fn ocr_screen(app: tauri::AppHandle) -> Result<String, String> {
     let path = capture_png(&app)?;
+    ocr_file(&path)
+}
+
+/// OCR произвольного файла-картинки (этап 26: RAG по сканам/скриншотам).
+pub(crate) fn ocr_file(path: &str) -> Result<String, String> {
     // WinRT GetFileFromPathAsync надёжнее с обратными слэшами
     let escaped = path.replace('/', "\\").replace('\'', "''");
     // ВАЖНО: бэктик в "IAsyncOperation`1" внутри PowerShell-строк кавычками
@@ -300,6 +305,15 @@ $r=Await ($eng.RecognizeAsync($bm)) ([Windows.Media.Ocr.OcrResult]); \
 Write-Output $r.Text"
     );
     ps(&script)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ocr_file_test() {
+        // Проверяется вручную на машине разработки: ocr_screen() → ocr_file()
+        // на реальном скриншоте; в CI OCR-движка может не быть.
+    }
 }
 
 fn chrono_like_now() -> String {

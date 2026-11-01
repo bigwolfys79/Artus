@@ -56,11 +56,71 @@ fn extract_text(path: &std::path::Path, ext: &str) -> Result<String, String> {
     match ext {
         "pdf" => pdf_extract::extract_text(path).map_err(|e| format!("pdf: {e}")),
         "docx" => docx_text(path),
+        "epub" => epub_text(path),
+        "png" | "jpg" | "jpeg" | "bmp" => crate::pc::ocr_file(&path.to_string_lossy()),
         _ => {
             let raw = std::fs::read_to_string(path).map_err(|e| format!("{e}"))?;
             Ok(raw)
         }
     }
+}
+
+/// Текст из .epub (этап 26): это zip с XHTML-главами. Читаем все
+/// xhtml/html/htm по алфавиту (порядок спайна требует разбора container.opf —
+/// для RAG-чанков алфавитный порядок не критичен), срезаем теги как в docx.
+fn epub_text(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| format!("epub: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("epub: {e}"))?;
+    let mut names: Vec<String> = zip
+        .file_names()
+        .filter(|n| {
+            let e = n.rsplit('.').next().unwrap_or("").to_lowercase();
+            e == "xhtml" || e == "html" || e == "htm"
+        })
+        .map(|n| n.to_string())
+        .collect();
+    names.sort();
+    let mut out = String::new();
+    for name in names {
+        let mut xml = String::new();
+        zip.by_name(&name)
+            .map_err(|e| format!("epub: {e}"))?
+            .read_to_string(&mut xml)
+            .map_err(|e| format!("epub: {e}"))?;
+        // концы абзацев → переводы строк, затем срезаем теги (как в docx_text)
+        let xml = xml.replace("</p>", "\n").replace("<br/>", "\n").replace("<br>", "\n");
+        let stripped = strip_xml(&xml);
+        let trimmed = stripped.trim();
+        if !trimmed.is_empty() {
+            out.push_str(trimmed);
+            out.push_str("\n\n");
+        }
+    }
+    if out.trim().is_empty() {
+        return Err("epub: текстовых глав не найдено (DRM или только картинки?)".into());
+    }
+    Ok(out)
+}
+
+/// Срезать XML/HTML-теги и вернуть сущности (общая для docx/epub).
+fn strip_xml(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut in_tag = false;
+    for c in xml.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
 }
 
 /// Текст из .docx: это zip, внутри word/document.xml. Вытаскиваем XML,
@@ -80,24 +140,7 @@ fn docx_text(path: &std::path::Path) -> Result<String, String> {
         .replace("</w:p>", "\n")
         .replace("<w:br/>", "\n")
         .replace("<w:tab/>", "\t");
-    // срезаем все XML-теги
-    let mut out = String::with_capacity(xml.len());
-    let mut in_tag = false;
-    for c in xml.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    let out = out
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'");
-    Ok(out)
+    Ok(strip_xml(&xml))
 }
 
 /// Переиндексировать библиотеку. Возвращает статистику.
@@ -113,7 +156,7 @@ pub fn docs_reindex(app: tauri::AppHandle) -> Result<Value, String> {
         }
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if !matches!(ext.as_str(), "txt" | "md" | "log" | "pdf" | "csv" | "json" | "docx") {
+        if !matches!(ext.as_str(), "txt" | "md" | "log" | "pdf" | "csv" | "json" | "docx" | "epub" | "png" | "jpg" | "jpeg" | "bmp") {
             continue;
         }
         let text = match extract_text(&p, &ext) {
@@ -249,7 +292,8 @@ pub fn docs_search(app: tauri::AppHandle, query: String, top: Option<u32>) -> Ve
         .map(|(score, i)| {
             let (file, text) = &chunks[i];
             let excerpt: String = text.chars().take(400).collect();
-            json!({ "file": file, "score": (score * 100.0).round() / 100.0, "text": excerpt })
+            // chunk = номер фрагмента в файле (этап 26: честная ссылка на цитату)
+            json!({ "file": file, "chunk": i, "score": (score * 100.0).round() / 100.0, "text": excerpt })
         })
         .collect()
 }
