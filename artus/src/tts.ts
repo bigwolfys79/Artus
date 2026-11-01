@@ -33,6 +33,15 @@ function isNonRu(lang: string): boolean {
   return Boolean(lang) && lang !== "Russian" && lang !== "ru" && lang !== "ru-RU";
 }
 
+/** Часть текста в основном латиница (переводы, коды, пути)? Silero/Piper —
+ *  русские голоса: английский синтезируют молчанием или кашей (приёмка
+ *  01.11: «переведи выделенное» при русском языке не озвучивался). */
+function needsSystemVoice(part: string): boolean {
+  const cyr = (part.match(/[а-яё]/gi) ?? []).length;
+  const lat = (part.match(/[a-z]/gi) ?? []).length;
+  return lat > 0 && lat >= cyr;
+}
+
 speechSynthesis.onvoiceschanged = () => {
   voice = pickVoice();
 };
@@ -325,14 +334,18 @@ export async function speak(text: string, force = false): Promise<void> {
   try {
     for (const part of parts) {
       if (my !== speakToken) return; // начата новая озвучка — finally снимет глушение по счётчику
-      const dataUrl = nonRu ? null : await synthChain(part, s);
+      const sysOnly = nonRu || needsSystemVoice(part);
+      const dataUrl = sysOnly ? null : await synthChain(part, s);
       if (my !== speakToken) return;
       if (dataUrl) {
         ttsLog(`Озвучка: синтез ${dataUrl.length > 100_000 ? "large" : "ok"} (${dataUrl.length} b64), громкость ${vol.toFixed(2)}`, true, "tts:synth");
         await playDataUrl(dataUrl, vol);
       } else {
         // системный голос: ждём окончания реплики, чтобы части не наложились
-        const code = nonRu ? (LANG_CODES[s.answerLang] ?? "en") : "ru-RU";
+        const code = nonRu ? (LANG_CODES[s.answerLang] ?? "en") : "en";
+        if (!nonRu && sysOnly) {
+          ttsLog("Озвучка: латиница в тексте → системный голос (silero только русский)", true, "tts:routing");
+        }
         await speakLocal(part, s.speechRate, vol, code);
       }
     }
