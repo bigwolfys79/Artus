@@ -15,6 +15,7 @@ import { memoryAdd, memoryClear, memoryLookup, type MemoryEntry } from "./memory
 import { numToRu, numToRuGen, plural, percents } from "./ru-speech";
 import { artusVoice } from "./gender";
 import { L, getLang, applyStaticI18n } from "./i18n";
+import { helpText, helpHtml } from "./help";
 import * as skills from "./skills";
 
 // ── DOM ────────────────────────────────────────────────
@@ -449,129 +450,8 @@ async function execute(intent: Intent): Promise<void> {
     }
 
     case "help": {
-      const HELP_RU = [
-        "Вот что я умею:",
-        "",
-        "🖥 ПК:",
-        "• «запусти плеер» — найдёт похожие и предложит выбрать номер",
-        "• «погода в Москве» — голосом; «открой погоду» — сайт",
-        "• «запусти стим» / «открой хром» — любая программа из меню Пуск",
-        "• «список программ» / «а следующие» / «пересканируй программы»",
-        "• «открой youtube.com»",
-        "• «найди в интернете беспроводные наушники»",
-        "• «погода в Москве»",
-        "• «громче» / «тише» / «выключи звук»",
-        "• «яркость 50»",
-        "• «скриншот»",
-        "• «пауза» / «продолжай» / «промотай вперёд на 30 секунд» — плеер в фокусе",
-        "• «процессы» / «убей процесс notepad»",
-        "• «выключи компьютер» / «перезагрузи» / «спящий режим» / «заблокируй»",
-        "• «статус системы»",
-        "",
-        "📱 Телефон (через ADB):",
-        "• «статус телефона»",
-        "• «позвони +79161234567»",
-        "• «напиши +79161234567 встречаюсь через час»",
-        "• «открой com.whatsapp на телефоне»",
-        "• «скрин с телефона»",
-        "• «разбуди телефон» / «выключи экран телефона»",
-        "",
-        "📝 Прочее:",
-        "• «напомни через 10 минут выключить плиту» / «напомни в 15:30 встреча»",
-        "• «запиши идея проекта» / «мои заметки»",
-        "• «найди файл отчёт в C:/Users»",
-        "• «скопируй текст…» / «что в буфере»",
-        "• «отчёт» — журнал с результатами, «очисти лог»",
-        "",
-        "🧠 Умный режим (⚙ → умный режим):",
-        "• любая свободная фраза — «включи что-нибудь спокойное», «сделай потише»",
-        "• диалог с контекстом: «а теперь погоду, но на завтра»",
-        "• обычные вопросы и разговор — «расскажи анекдот»",
-        "• «забудь разговор» — очистить контекст диалога",
-        "",
-        "🧩 Модули:",
-        "• «запомни …» / «что ты помнишь про …» — постоянная память",
-        "• «диктуй» — голос печатается в активное окно (Ctrl+Alt+D — стоп)",
-        "• «запомни команду „работа“: открой почту и погоду» — своя команда",
-        "• «сверни всё» / «закрой окно» / «переключи окно»",
-        "• «разбуди в 7:30» / «напоминай пить воду каждый час»",
-        "• «каждый день в 9:00 — работа» — рутина",
-        "• «что в документах про …» — поиск по вашей библиотеке",
-        "• «включи пульт» — телефон как микрофон по Wi-Fi",
-        "• цепочки: «найди отчёт, открой и сделай скриншот»",
-        "",
-        "✨ Новое:",
-        "• «что на сегодня» / «сводка» — погода, будильники, напоминания, факты",
-        "• «шёпот» / «говори тише» / «говори громче» — голос АРТУСа; ночной шёпот — в ⚙",
-        "• «сколько места на диске» / «температура» / «как компьютер» — система",
-        "• «выключи комп через час» / «перезагрузи через 30 минут»",
-        "• «что на экране» / «прочитай выделенное» / «объясни выделенное»",
-        "• «что я скопировал» / «перескажи буфер» / «переведи буфер»",
-        "• «прочитай уведомления» / «читай уведомления» / «не беспокоить»",
-        "• «погугли …» — ответ из сети с источниками",
-        "• «включи песню …» / «следующий трек» / «какая музыка есть» — библиотека",
-        "• «включи радио …» / «добавь радио … <ссылка>»",
-        "• «переведи привет на немецкий» — офлайн-переводчик",
-        "• «говори по-английски» — язык ответов («говори по-русски» — назад)",
-        "• «нажми на Файл» — клик по надписи на экране (с подтверждением)",
-        "• «найди телефон» — экран и звук на телефоне (по USB)",
-        "• умный дом (⚙ → адрес и токен Home Assistant): «включи свет на кухне», «выключи свет», «включи сцену вечер», «какая температура дома», «поставь 22 градуса», «список устройств»",
-      ];
-      const HELP_EN = [
-        "Here is what I can do:",
-        "",
-        "🖥 PC:",
-        "• «launch steam» — matches programs and offers a numbered choice",
-        "• «what's the weather in moscow» — by voice; «weather» — site",
-        "• «list programs» / «rescan programs»",
-        "• «open youtube.com»",
-        "• «google when was Arrival released» — answer with sources",
-        "• «volume up» / «volume down» / «mute»",
-        "• «take a screenshot»",
-        "• «pause» / «continue» — the focused player",
-        "• «list processes»",
-        "• «shut down the pc» / «restart» / «go to sleep» / «lock»",
-        "• «system status»",
-        "",
-        "📱 Phone (via ADB):",
-        "• «phone status»",
-        "• «call +79161234567» / «sms +79161234567 see you in an hour»",
-        "• «screenshot from phone» / «wake up the phone»",
-        "• «find my phone» — screen and sound over USB",
-        "",
-        "📝 Misc:",
-        "• «remind me in 10 minutes to turn off the stove»",
-        "• «read the clipboard» / «summarize the clipboard»",
-        "• «report» — the command journal, «clear log»",
-        "",
-        "🧠 Smart mode (⚙ → smart mode):",
-        "• any free phrase — «play something calm»",
-        "• dialogue with context: «and now the weather for tomorrow»",
-        "• ordinary questions and small talk — «tell me a joke»",
-        "",
-        "🧩 Skills:",
-        "• «remember …» / «what do you remember about …» — long-term memory",
-        "• «start dictation» — voice types into the active window",
-        "• «minimize everything» / «close window» / «switch window»",
-        "• «wake me up at 7:30» / «remind me to drink water every hour»",
-        "• «what do my documents say about …» — your document library",
-        "• chains: «find the report, open it and take a screenshot»",
-        "",
-        "✨ New:",
-        "• «what's on today» / «briefing» — weather + alarms + reminders + facts",
-        "• «whisper» / «speak louder» — the assistant's voice volume",
-        "• «how much space on the disks» / «temperature» / «how's the pc»",
-        "• «shut down the pc in an hour» / «restart in 30 minutes»",
-        "• «what's on the screen» / «read the selection» / «translate the selection»",
-        "• «what did I copy» / «summarize the clipboard» / «explain the clipboard»",
-        "• «read my notifications» / «don't disturb»",
-        "• «play the song …» / «next track» / «play radio …»",
-        "• «translate привет into english» — offline translator",
-        "• «switch to english» / «switch to russian» — interface language",
-        "• «click on File» — click a label on screen (with confirmation)",
-      ];
-      const help = getLang() === "en" ? HELP_EN.join("\n") : HELP_RU.join("\n");
-      addMsg("artus", help);
+      // этап 33: единый источник — src/help.ts (то же окно «справка»)
+      addMsg("artus", helpText());
       speak(L("Показал список команд", "Here is the list of commands"));
       break;
     }
@@ -1481,6 +1361,8 @@ $("btnSettings").addEventListener("click", () => {
 // в окне справки — только её панель
 if (IS_SETTINGS) {
   if (IS_HELP) {
+    // этап 33: содержимое окна «справка» — из help.ts, на языке интерфейса
+    $<HTMLElement>("helpPanel").innerHTML = helpHtml();
     $<HTMLElement>("helpPanel").classList.remove("hidden");
   } else {
     settingsPanel.classList.remove("hidden");
