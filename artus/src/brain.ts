@@ -210,6 +210,70 @@ export function parse(raw: string): Intent {
   if (/^(привет|здравствуй|здарова|хай|добр(ый|ое)\s(утро|день|вечер))/.test(text)) {
     return { kind: "greet", params: {}, reply: "Слушаю вас. Чем могу быть полезен?" };
   }
+  // ── Английские команды ядра (этап 33) — рядовой блок после приветствия ──
+  if (/^(hi|hello|hey)( there|,? artus|,? jarvis)?$/.test(text)) {
+    return { kind: "greet", params: {}, reply: "I'm listening. How can I help?" };
+  }
+  if (/^(what time is it|current time)$/.test(text)) {
+    return { kind: "time", params: {}, reply: "" };
+  }
+  if (/^(what'?s (the )?date( today)?|what day is (it|today))$/.test(text)) {
+    return { kind: "date", params: {}, reply: "" };
+  }
+  {
+    const m = text.match(/^what'?s the weather( like)?( in (.+))?$/) ?? text.match(/^weather( in (.+))?$/);
+    if (m) {
+      return { kind: "weather", params: { city: (m[3] ?? m[5] ?? "").replace(/^in\s+/, ""), tomorrow: false }, reply: "" };
+    }
+  }
+  if (/^volume up$|^turn (it|the volume) up$/.test(text)) {
+    return { kind: "volumeDelta", params: { delta: 10 }, reply: "" };
+  }
+  if (/^volume down$|^turn (it|the volume) down$/.test(text)) {
+    return { kind: "volumeDelta", params: { delta: -10 }, reply: "" };
+  }
+  if (/^mute$/.test(text)) {
+    return { kind: "volume", params: { action: "mute" }, reply: "" };
+  }
+  if (/^(take a )?screenshot$/.test(text)) {
+    return { kind: "screenshot", params: {}, reply: "Taking a screenshot" };
+  }
+  if (/^shut down (the )?(computer|pc|system)$|^power off$/.test(text)) {
+    return { kind: "power", params: { action: "shutdown" }, confirm: "Shut down the computer in 10 seconds?", reply: "" };
+  }
+  if (/^(restart|reboot)( the)? (computer|pc|system)$/.test(text)) {
+    return { kind: "power", params: { action: "restart" }, confirm: "Restart the computer in 10 seconds?", reply: "" };
+  }
+  if (/^(go to sleep|put the (computer|pc) to sleep)$/.test(text)) {
+    return { kind: "power", params: { action: "sleep" }, confirm: "Put the computer to sleep?", reply: "" };
+  }
+  if (/^lock (the )?(computer|pc|screen)$/.test(text)) {
+    return { kind: "power", params: { action: "lock" }, reply: "Locking the screen" };
+  }
+  if (/^cancel (the )?shutdown$|^abort (the )?shutdown$/.test(text)) {
+    return { kind: "power", params: { action: "abort" }, reply: "Cancelling the shutdown" };
+  }
+  if (/^system (status|info( rmation)?)$/.test(text)) {
+    return { kind: "sysinfo", params: {}, reply: "Checking the system" };
+  }
+  if (/^(list|show) (the )?processes$/.test(text)) {
+    return { kind: "processes", params: {}, reply: "" };
+  }
+  if (/^read (the )?clipboard$/.test(text)) {
+    return { kind: "clipboardRead", params: {}, reply: "Reading the clipboard" };
+  }
+  if (/^open (the )?settings$|^settings$/.test(text)) {
+    return { kind: "openSettings", params: {}, reply: "Opening settings" };
+  }
+  if (/^show (the )?chat$|^open (the )?chat$/.test(text)) {
+    return { kind: "showChat", params: {}, reply: "Opening the chat" };
+  }
+  if (/^hide (the )?chat$|^close (the )?chat$/.test(text)) {
+    return { kind: "hideChat", params: {}, reply: "" };
+  }
+  if (/^(what can you do|open the help|show the help|help window)$/.test(text)) {
+    return { kind: "openHelp", params: {}, reply: "Opening the help" };
+  }
   // свой интерфейс: чат и настройки
   if (/^(покажи|открой|верни)\s+(свой\s+)?чат$/.test(text)) {
     return { kind: "showChat", params: {}, reply: "Открываю чат" };

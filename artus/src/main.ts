@@ -14,6 +14,7 @@ import { askLlm, ensureLlmReady, forgetConversation, rememberPhrase, rememberRep
 import { memoryAdd, memoryClear, memoryLookup, type MemoryEntry } from "./memory";
 import { numToRu, numToRuGen, plural, percents } from "./ru-speech";
 import { artusVoice } from "./gender";
+import { getLang, applyStaticI18n } from "./i18n";
 import * as skills from "./skills";
 
 // ── DOM ────────────────────────────────────────────────
@@ -1905,17 +1906,26 @@ if (!IS_SETTINGS) {
   setTimeout(() => skills.runStartupCommands((i) => execute(i)), 4000);
 }
 
+applyStaticI18n(); // этап 33: статические подписи ⚙ на языке интерфейса
+
 if (!IS_SETTINGS) {
-  // Приветствие по времени суток (и голосом, если озвучка включена)
+  // Приветствие по времени суток (и голосом, если озвучка включена) — этап 33: L()
   const hour = new Date().getHours();
-  const hello =
-    hour >= 5 && hour < 12 ? "Доброе утро" :
-    hour >= 12 && hour < 17 ? "Добрый день" :
-    hour >= 17 && hour < 22 ? "Добрый вечер" :
-    "Доброй ночи";
-  addMsg("artus", `${hello}. Чат скрыт — скажите «покажи свой чат». Управление голосом: «Артус, …» или Ctrl+Alt+D.`);
-  // даём движкам озвучки пару секунд подняться (Silero стартует дольше всех)
-  setTimeout(() => void speak(`${hello}. Все системы в норме.`), 2500);
+  const hello = getLang() === "en"
+    ? (hour >= 5 && hour < 12 ? "Good morning" :
+       hour >= 12 && hour < 17 ? "Good afternoon" :
+       hour >= 17 && hour < 22 ? "Good evening" : "Good night")
+    : (hour >= 5 && hour < 12 ? "Доброе утро" :
+       hour >= 12 && hour < 17 ? "Добрый день" :
+       hour >= 17 && hour < 22 ? "Добрый вечер" : "Доброй ночи");
+  if (getLang() === "en") {
+    addMsg("artus", `${hello}. The chat is hidden — say «show the chat». Voice control: «Artus, …» or Ctrl+Alt+D.`);
+    setTimeout(() => void speak(`${hello}. All systems are up.`), 2500);
+  } else {
+    addMsg("artus", `${hello}. Чат скрыт — скажите «покажи свой чат». Управление голосом: «Артус, …» или Ctrl+Alt+D.`);
+    // даём движкам озвучки пару секунд подняться (Silero стартует дольше всех)
+    setTimeout(() => void speak(`${hello}. Все системы в норме.`), 2500);
+  }
   void checkPermissionOnBoot();
 
   // Wake word включён в прошлый раз — поднимаем прослушивание сразу

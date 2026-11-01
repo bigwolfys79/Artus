@@ -267,8 +267,8 @@ async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Pro
 const MONTHS_ALT =
   "января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря";
 const MONTHS_GAPS_RE = new RegExp(
-  `(\\d{1,2})\\s*[-–]?\\s*(?:го|ого|е|ое)\\s+(${MONTHS_ALT})\\b`, "gi");
-const MONTHS_SPACE_RE = new RegExp(`(\\d{1,2})\\s+(${MONTHS_ALT})\\b`, "gi");
+  `(\\d{1,2})\\s*[-–]?\\s*(?:го|ого|е|ое)\\s+(${MONTHS_ALT})(?![а-яё])`, "gi");
+const MONTHS_SPACE_RE = new RegExp(`(\\d{1,2})\\s+(${MONTHS_ALT})(?![а-яё])`, "gi");
 
 /**
  * Речевая нормализация: TTS плохо читает счёт «0:2» (пауза на двоеточии)

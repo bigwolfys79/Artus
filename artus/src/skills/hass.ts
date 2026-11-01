@@ -100,13 +100,20 @@ const skill: Skill = {
     if (/^(список устройств|что подключено)(\s+(умного дома|к умному дому))?$/.test(t)) {
       return { kind: "hassList", params: {}, reply: "" };
     }
-    // английские команды (этап 33)
-    m = t.match(/^turn (on|off) (?:the )?(lights?|light\w*|lamps?|chandelier)(?:\s+(?:in|on) (.+))?$/);
-    if (m) {
-      return { kind: "hassToggle", params: { name: m[3] ?? "", on: m[1] === "on" }, reply: "" };
-    }
+    // английские команды (этап 33) — «turn on the scene …» ДО generic-света
     m = t.match(/^turn on (?:the )?scene (.+)$/);
     if (m) return { kind: "hassScene", params: { name: m[1].trim() }, reply: "" };
+    // «turn on the light», «turn off the kitchen light» — световое слово обязательно,
+    // иначе generic «turn on …» перехватил бы чужие фразы («turn on some music»)
+    m = t.match(/^turn (on|off) (?:the )?(.+)$/);
+    if (m && /\b(lights?|lamps?|chandelier)\b/.test(m[2])) {
+      const name = m[2]
+        .replace(/\b(?:lights?|lamps?|chandelier)\b/g, "")
+        .replace(/^(?:in|on)\s+/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return { kind: "hassToggle", params: { name, on: m[1] === "on" }, reply: "" };
+    }
     if (/^(what'?s the temperature( (at home|in the house))?|how (warm|cold|hot) is it (at home|inside))$/.test(t)) {
       return { kind: "hassSensor", params: { name: "temperature" }, reply: "" };
     }
