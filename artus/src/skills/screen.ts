@@ -34,8 +34,9 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   });
 }
 
-/** Вопрос локальной модели по тексту (паттерн summarize из browser.ts). */
-async function llmText(system: string, phrase: string, ctx: SkillContext): Promise<string> {
+/** Вопрос локальной модели по тексту (паттерн summarize из browser.ts).
+ *  export — для translator.ts (этап 24). */
+export async function llmText(system: string, phrase: string, ctx: SkillContext): Promise<string> {
   const s = loadSettings();
   ctx.logChat("artus", `LLM по экрану: запрос (${phrase.slice(0, 60)})`, true, "screen:llm");
   const dec = await withTimeout(
@@ -107,6 +108,18 @@ const skill: Skill = {
     if (/^(объясни выделенн\w+|что такое выделенн\w+|что значит выделенн\w+)$/.test(t)) {
       return { kind: "explainSelected", params: {}, reply: "" };
     }
+    // буфер обмена (этап 25): «что я скопировал», «перескажи/переведи/объясни буфер»
+    // («что в буфере» — ядро clipboardRead; «скопируй X» — clipboardWrite)
+    if (/^(что я скопировал|что у меня в буфере|покажи буфер)$/.test(t)) {
+      return { kind: "clipboardShow", params: {}, reply: "" };
+    }
+    m = t.match(/^(?:перескажи|суммируй|кратко|о чём)\s+(?:из\s+)?буфер\w*$/);
+    if (m) return { kind: "clipboardSummary", params: {}, reply: "" };
+    m = t.match(/^переведи\s+(?:из\s+)?буфер\w*(?:\s+на\s+(\S+))?$/);
+    if (m) return { kind: "clipboardTranslate", params: { lang: m[1] ?? "" }, reply: "" };
+    if (/^(объясни|что это)\s+(?:из\s+)?буфер\w*$/.test(t)) {
+      return { kind: "clipboardExplain", params: {}, reply: "" };
+    }
     return null;
   },
 
@@ -115,8 +128,12 @@ const skill: Skill = {
     { sig: "readSelected {}", desc: "прочитать выделенный пользователем текст в активном окне" },
     { sig: "translateSelected {lang}", desc: "перевести выделенный текст (lang — необязательно, иначе авто)" },
     { sig: "explainSelected {}", desc: "объяснить выделенный текст простыми словами" },
+    { sig: "clipboardSummary {}", desc: "пересказать текст из буфера обмена" },
+    { sig: "clipboardTranslate {lang}", desc: "перевести текст из буфера обмена" },
+    { sig: "clipboardExplain {}", desc: "объяснить текст из буфера обмена" },
   ],
-  kinds: ["screenText", "readSelected", "translateSelected", "explainSelected"],
+  kinds: ["screenText", "readSelected", "translateSelected", "explainSelected",
+    "clipboardShow", "clipboardSummary", "clipboardTranslate", "clipboardExplain"],
 
   async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
     switch (intent.kind) {
@@ -214,6 +231,49 @@ const skill: Skill = {
           ctx.typing(false);
           ctx.logChat("artus", `Объяснение выделенного: ошибка (${e})`, false, "screen:llm");
           ctx.reply(`Объяснение не удалось: ${e}`, "error");
+        }
+        return true;
+      }
+
+      case "clipboardShow": {
+        const text = await invoke<string>("clipboard_read").catch(() => "");
+        if (!text.trim()) {
+          ctx.logChat("artus", "Буфер: пуст или не текст", true, "clipboard:show");
+          ctx.reply("Буфер пуст или там не текст.", "");
+          return true;
+        }
+        ctx.logChat("artus", `Буфер: ${text.length} символов`, true, "clipboard:show");
+        ctx.reply(text, "ok", text);
+        return true;
+      }
+
+      case "clipboardSummary":
+      case "clipboardTranslate":
+      case "clipboardExplain": {
+        const text = await invoke<string>("clipboard_read").catch(() => "");
+        if (!text.trim()) {
+          ctx.logChat("artus", "Буфер: пуст или не текст", true, "clipboard:show");
+          ctx.reply("В буфере нет текста — скопируйте что-нибудь и повторите.", "");
+          return true;
+        }
+        ctx.logChat("artus", `Буфер: ${text.length} символов → ${intent.kind}`, true, "clipboard:show");
+        const kind = intent.kind;
+        ctx.typing(true);
+        try {
+          const lang = String(intent.params.lang ?? "").trim();
+          const system =
+            kind === "clipboardSummary"
+              ? "Ты АРТУС. Перескажи кратко (2-4 предложения) текст пользователя по-русски."
+              : kind === "clipboardTranslate"
+                ? `Ты переводчик. Переведи текст пользователя. ${lang ? `Целевой язык: ${lang}.` : "Если он на русском — на английский, иначе на русский."} Верни только перевод.`
+                : "Ты АРТУС. Объясни текст пользователя простыми словами по-русски (3-6 предложений).";
+          const answer = await llmText(system, text, ctx);
+          ctx.typing(false);
+          ctx.reply(answer || "Модель вернула пусто.", "ok", answer);
+        } catch (e) {
+          ctx.typing(false);
+          ctx.logChat("artus", `Буфер: LLM не удалась (${e})`, false, "clipboard:llm");
+          ctx.reply(`Не удалось: ${e}`, "error");
         }
         return true;
       }

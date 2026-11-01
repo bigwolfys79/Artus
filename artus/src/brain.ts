@@ -47,6 +47,9 @@ export type Kind =
   | "screenText" | "readSelected"                // 15: экран — OCR и выделенный текст
   | "translateSelected" | "explainSelected"      // 15: выделенное — перевод/объяснение
   | "notifsRead" | "notifsMode"                 // 16: уведомления Windows
+  | "translateText"                             // 24: переводчик с явным текстом
+  | "clipboardShow" | "clipboardSummary"        // 25: буфер обмена — показать
+  | "clipboardTranslate" | "clipboardExplain"   // 25: буфер — перевод/объяснение
   | "musicPlay" | "musicNext" | "musicStatus"   // 21: локальная музыка
   | "musicRescan" | "radioPlay" | "radioAdd"    // 21: библиотека и радио-закладки
   | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant
