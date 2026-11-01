@@ -16,9 +16,10 @@ import type { Skill, SkillContext } from "./types";
 
 type VolMode = "whisper" | "quieter" | "louder" | "normal";
 
-const MIN_VOL = 0.15;
+const MIN_VOL = 0.1;
 const MAX_VOL = 1.0;
-const WHISPER_VOL = 0.3;
+// шёпот — заметный скачок вниз: 0.4→0.3 на слух почти не отличить (приёмка 01.11)
+const WHISPER_VOL = 0.2;
 const NORMAL_VOL = 0.7;
 const STEP = 0.2;
 

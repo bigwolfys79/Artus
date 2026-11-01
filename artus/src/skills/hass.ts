@@ -85,7 +85,7 @@ const skill: Skill = {
 
   match(text: string): Intent | null {
     const t = norm(text);
-    let m = t.match(/^(включи|выключи)\s+(свет\w*|ламп\w*|люстру|торшер)(?:\s+(.+))?$/);
+    let m = t.match(/^(включи|выключи)\s+(свет[а-яё]*|ламп[а-яё]*|люстру|торшер)(?:\s+(.+))?$/);
     if (m) {
       return { kind: "hassToggle", params: { name: m[3] ?? "", on: m[1] === "включи" }, reply: "" };
     }
@@ -94,7 +94,7 @@ const skill: Skill = {
     if (/^(какая температура|сколько градусов)(\s+(дома|в доме|в квартире))?$/.test(t)) {
       return { kind: "hassSensor", params: { name: "temperature" }, reply: "" };
     }
-    m = t.match(/^(поставь|установи)\s+(?:температуру\s+)?(\d{1,2})(?:\s*градус\w*)?$/);
+    m = t.match(/^(поставь|установи)\s+(?:температуру\s+)?(\d{1,2})(?:\s*градус[а-яё]*)?$/);
     if (m) return { kind: "hassClimate", params: { temp: parseInt(m[2], 10) }, reply: "" };
     if (/^(список устройств|что подключено)(\s+(умного дома|к умному дому))?$/.test(t)) {
       return { kind: "hassList", params: {}, reply: "" };

@@ -31,9 +31,10 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, "е").trim();
 }
 
-/** «через 30 минут» / «через 2 часа» / «через полчаса» → минуты. */
+/** «через 30 минут» / «через 2 часа» / «через полчаса» → минуты.
+ *  ВАЖНО: [а-яё], не \w — в JS \w не берёт кириллицу. */
 function parseDelay(t: string): number | null {
-  const m = t.match(/через\s+(\d+)\s*(минут\w*|час\w*|секунд\w*)/);
+  const m = t.match(/через\s+(\d+)\s*(минут[а-яё]*|час[а-яё]*|секунд[а-яё]*)/);
   if (m) {
     const n = parseInt(m[1], 10);
     if (m[2].startsWith("час")) return n * 60;
@@ -41,7 +42,7 @@ function parseDelay(t: string): number | null {
     return n;
   }
   if (/через\s+полчаса/.test(t)) return 30;
-  if (/через\s+час\b/.test(t)) return 60;
+  if (/через\s+час(?![а-яё])/.test(t)) return 60;
   return null;
 }
 

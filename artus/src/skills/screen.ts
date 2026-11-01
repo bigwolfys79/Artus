@@ -100,12 +100,12 @@ const skill: Skill = {
     if (/^(что (сейчас )?на экране|что на мониторе|что тут написано|что здесь написано|прочитай экран)$/.test(t)) {
       return { kind: "screenText", params: {}, reply: "" };
     }
-    if (/^(прочитай выделенн\w+|что выделено|прочитай выделение)$/.test(t)) {
+    if (/^(прочитай выделенн[а-яё]*|что выделено|прочитай выделение)$/.test(t)) {
       return { kind: "readSelected", params: {}, reply: "" };
     }
-    let m = t.match(/^переведи выделенн\w+(?:\s+на\s+(\S+))?$/);
+    let m = t.match(/^переведи выделенн[а-яё]*(?:\s+на\s+(\S+))?$/);
     if (m) return { kind: "translateSelected", params: { lang: m[1] ?? "" }, reply: "" };
-    if (/^(объясни выделенн\w+|что такое выделенн\w+|что значит выделенн\w+)$/.test(t)) {
+    if (/^(объясни выделенн[а-яё]*|что такое выделенн[а-яё]*|что значит выделенн[а-яё]*)$/.test(t)) {
       return { kind: "explainSelected", params: {}, reply: "" };
     }
     // буфер обмена (этап 25): «что я скопировал», «перескажи/переведи/объясни буфер»
@@ -113,11 +113,11 @@ const skill: Skill = {
     if (/^(что я скопировал|что у меня в буфере|покажи буфер)$/.test(t)) {
       return { kind: "clipboardShow", params: {}, reply: "" };
     }
-    m = t.match(/^(?:перескажи|суммируй|кратко|о чём)\s+(?:из\s+)?буфер\w*$/);
+    m = t.match(/^(?:перескажи|суммируй|кратко|о чём)\s+(?:из\s+)?буфер[а-яё]*$/);
     if (m) return { kind: "clipboardSummary", params: {}, reply: "" };
-    m = t.match(/^переведи\s+(?:из\s+)?буфер\w*(?:\s+на\s+(\S+))?$/);
+    m = t.match(/^переведи\s+(?:из\s+)?буфер[а-яё]*(?:\s+на\s+(\S+))?$/);
     if (m) return { kind: "clipboardTranslate", params: { lang: m[1] ?? "" }, reply: "" };
-    if (/^(объясни|что это)\s+(?:из\s+)?буфер\w*$/.test(t)) {
+    if (/^(объясни|что это)\s+(?:из\s+)?буфер[а-яё]*$/.test(t)) {
       return { kind: "clipboardExplain", params: {}, reply: "" };
     }
     return null;
