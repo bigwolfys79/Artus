@@ -14,7 +14,7 @@ import { askLlm, ensureLlmReady, forgetConversation, rememberPhrase, rememberRep
 import { memoryAdd, memoryClear, memoryLookup, type MemoryEntry } from "./memory";
 import { numToRu, numToRuGen, plural, percents } from "./ru-speech";
 import { artusVoice } from "./gender";
-import { getLang, applyStaticI18n } from "./i18n";
+import { L, getLang, applyStaticI18n } from "./i18n";
 import * as skills from "./skills";
 
 // ── DOM ────────────────────────────────────────────────
