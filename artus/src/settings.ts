@@ -34,6 +34,8 @@ export interface Settings {
   haUrl: string;
   /** Long-lived access token HA (этап 20). В журнал не попадает. */
   haToken: string;
+  /** Язык ответов (этап 32): пусто = русский; иначе англ. имя ("English"). */
+  answerLang: string;
 }
 
 const BUILTIN_MODELS = [
@@ -95,6 +97,7 @@ function defaults(): Settings {
     musicDir: "",
     haUrl: "",
     haToken: "",
+    answerLang: "",
   };
 }
 

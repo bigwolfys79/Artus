@@ -7,29 +7,45 @@ import { dayToOrdinalNeuter, yearToRuGen } from "./ru-speech";
 let voice: SpeechSynthesisVoice | null = null;
 let currentAudio: HTMLAudioElement | null = null;
 
-function pickVoice(): SpeechSynthesisVoice | null {
+function pickVoice(lang = "ru"): SpeechSynthesisVoice | null {
   const voices = speechSynthesis.getVoices();
-  const ru = voices.filter((v) => v.lang.toLowerCase().startsWith("ru"));
+  const pool = voices.filter((v) => v.lang.toLowerCase().startsWith(lang));
+  if (lang !== "ru") return pool[0] ?? null; // не-русский: любой голос языка
   return (
     // предпочтение мужским русским голосам, чтобы fallback не отличался тембром
-    ru.find((v) => /pavel|yuri|dmitri|male|мужск/i.test(v.name)) ??
-    ru[0] ??
+    pool.find((v) => /pavel|yuri|dmitri|male|мужск/i.test(v.name)) ??
+    pool[0] ??
     null
   );
+}
+
+/** ISO-код системного голоса по англ. имени языка (этап 32). */
+const LANG_CODES: Record<string, string> = {
+  English: "en", German: "de", French: "fr", Spanish: "es", Italian: "it",
+  Chinese: "zh", Japanese: "ja", Korean: "ko", Turkish: "tr", Ukrainian: "uk",
+  Polish: "pl", Portuguese: "pt", Czech: "cs", Arabic: "ar", Hindi: "hi",
+  Belarusian: "be", Kazakh: "kk",
+};
+
+/** Язык ответов не русский → синтез цепочкой (silero/piper только ru)
+ *  не годится: говорим системным голосом соответствующего языка. */
+function isNonRu(lang: string): boolean {
+  return Boolean(lang) && lang !== "Russian" && lang !== "ru" && lang !== "ru-RU";
 }
 
 speechSynthesis.onvoiceschanged = () => {
   voice = pickVoice();
 };
 
-/** Последний рубеж — системный голос Windows (SAPI). */
-function speakLocal(text: string, rate: number, volume: number): Promise<void> {
+/** Последний рубеж — системный голос Windows (SAPI); lang — для не-русских ответов. */
+function speakLocal(text: string, rate: number, volume: number, langCode = "ru-RU"): Promise<void> {
   return new Promise((resolve) => {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g, "ссылка"));
-    if (!voice) voice = pickVoice();
-    if (voice) u.voice = voice;
-    u.lang = "ru-RU";
+    const base = langCode.split("-")[0];
+    const v = base === "ru" ? (voice ?? (voice = pickVoice())) : pickVoice(base);
+    if (v) u.voice = v;
+    u.lang = langCode;
     u.rate = 1.05 * rate;
     u.volume = Math.min(1, Math.max(0, volume));
     u.onstart = () => setState("speaking");
@@ -268,16 +284,18 @@ export async function speak(text: string, force = false): Promise<void> {
     return;
   }
   const vol = effectiveVolume(s); // ночной шёпот (этап 18): 22:00–8:00 → ≤0.35
+  const nonRu = isNonRu(s.answerLang); // этап 32: silero/piper только русские
   try {
     for (const part of parts) {
       if (my !== speakToken) return; // начата новая озвучка — finally снимет глушение по счётчику
-      const dataUrl = await synthChain(part, s);
+      const dataUrl = nonRu ? null : await synthChain(part, s);
       if (my !== speakToken) return;
       if (dataUrl) {
         await playDataUrl(dataUrl, vol);
       } else {
         // системный голос: ждём окончания реплики, чтобы части не наложились
-        await speakLocal(part, s.speechRate, vol);
+        const code = nonRu ? (LANG_CODES[s.answerLang] ?? "en") : "ru-RU";
+        await speakLocal(part, s.speechRate, vol, code);
       }
     }
   } finally {

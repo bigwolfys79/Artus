@@ -50,6 +50,7 @@ export type Kind =
   | "translateText"                             // 24: переводчик с явным текстом
   | "clipboardShow" | "clipboardSummary"        // 25: буфер обмена — показать
   | "clipboardTranslate" | "clipboardExplain"   // 25: буфер — перевод/объяснение
+  | "answerLang"                                 // 32: язык ответов
   | "musicPlay" | "musicNext" | "musicStatus"   // 21: локальная музыка
   | "musicRescan" | "radioPlay" | "radioAdd"    // 21: библиотека и радио-закладки
   | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant

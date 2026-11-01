@@ -1,0 +1,89 @@
+/**
+ * Этап 32: мультиязычность — «говори по-английски» / «говори по-русски».
+ * Меняет setting answerLang: LLM отвечает на выбранном языке (строка в
+ * системном промте, llm.ts), озвучка — системным голосом языка
+ * (silero/piper только русские, tts.ts это обходит). Переключение
+ * подтверждается ГОЛОСОМ на новом языке — сразу слышно, что сработало.
+ * Перевод на лету — этапы 15/24, whisper.cpp и так мультиязычен.
+ * Максимальное логирование: multilang:lang (старое → новое).
+ */
+
+import type { Intent } from "../brain";
+import { saveSettings } from "../settings";
+import { registerSkill } from "./registry";
+import type { Skill, SkillContext } from "./types";
+
+/** Слово в фразе → англ. имя языка; "" = снова по-русски. */
+const LANGS: [RegExp, string][] = [
+  [/русск/, ""],
+  [/английск|инглиш/, "English"],
+  [/немец/, "German"],
+  [/французск/, "French"],
+  [/испанск/, "Spanish"],
+  [/итальянск/, "Italian"],
+  [/китайск/, "Chinese"],
+  [/японск/, "Japanese"],
+  [/турецк/, "Turkish"],
+  [/украинск/, "Ukrainian"],
+  [/польск/, "Polish"],
+];
+
+/** Подтверждение на самом языке — сразу слышно переключение. */
+const CONFIRM: Record<string, string> = {
+  English: "I will answer in English from now on.",
+  German: "Ich antworte jetzt auf Deutsch.",
+  French: "Je répondrai en français maintenant.",
+  Spanish: "Responderé en español a partir de ahora.",
+  Italian: "D'ora in poi risponderò in italiano.",
+  Chinese: "以后我会用中文回答。",
+  Japanese: "今後は日本語でお答えします。",
+  Turkish: "Bundan sonra Türkçe yanıt vereceğim.",
+  Ukrainian: "Надалі відповім українською.",
+  Polish: "Od teraz będę odpowiadać po polsku.",
+};
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/ё/g, "е").trim();
+}
+
+const skill: Skill = {
+  id: "multilang",
+  name: "Язык ответов",
+  desc: "«говори по-английски» / «говори по-русски» — язык ответов и озвучки",
+
+  match(text: string): Intent | null {
+    const t = norm(text);
+    if (/^(говори|отвечай)\s+как\s+(обычно|раньше|прежде)$/.test(t)) {
+      return { kind: "answerLang", params: { lang: "" }, reply: "" };
+    }
+    const m = t.match(/^(?:говори|отвечай)\s+по-([а-я]+)$/);
+    if (!m) return null;
+    const found = LANGS.find(([re]) => re.test(m[1]));
+    if (!found) return null;
+    return { kind: "answerLang", params: { lang: found[1] }, reply: "" };
+  },
+
+  tools: [
+    { sig: "answerLang {lang}", desc: 'сменить язык ответов: lang — "English"|"German"|…, пусто — снова русский' },
+  ],
+  kinds: ["answerLang"],
+
+  async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
+    if (intent.kind !== "answerLang") return false;
+    const lang = String(intent.params.lang ?? "").trim();
+    const old = ctx.settings.answerLang;
+    ctx.settings.answerLang = lang;
+    saveSettings(ctx.settings);
+    ctx.logChat("artus", `Язык ответов: ${old || "русский"} → ${lang || "русский"}`, true, "multilang:lang");
+    if (!lang) {
+      ctx.reply("Снова говорю по-русски.", "ok", "Снова говорю по-русски");
+      return true;
+    }
+    const chat = `Теперь отвечаю на ${lang}. Скажите «говори по-русски», чтобы вернуть.`;
+    const spoken = CONFIRM[lang] ?? `I will answer in ${lang}.`;
+    ctx.reply(chat, "ok", spoken);
+    return true;
+  },
+};
+
+registerSkill(skill);
