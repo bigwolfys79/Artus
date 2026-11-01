@@ -46,7 +46,9 @@ export type Kind =
   | "delayedPower"                               // 22: выключение/перезагрузка через N минут
   | "screenText" | "readSelected"                // 15: экран — OCR и выделенный текст
   | "translateSelected" | "explainSelected"      // 15: выделенное — перевод/объяснение
-  | "notifsRead" | "notifsMode";                 // 16: уведомления Windows
+  | "notifsRead" | "notifsMode"                 // 16: уведомления Windows
+  | "musicPlay" | "musicNext" | "musicStatus"   // 21: локальная музыка
+  | "musicRescan" | "radioPlay" | "radioAdd";   // 21: библиотека и радио-закладки
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

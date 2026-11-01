@@ -1369,6 +1369,7 @@ function fillSettingsForm(): void {
   $<HTMLInputElement>("setBargeIn").checked = settings.bargeIn;
   $<HTMLInputElement>("setNightWhisper").checked = settings.nightWhisper;
   $<HTMLInputElement>("setNotifsSpeak").checked = settings.notifsSpeak;
+  $<HTMLInputElement>("setMusicDir").value = settings.musicDir;
   $<HTMLSelectElement>("setSpeechRate").value = String(settings.speechRate);
   $<HTMLSelectElement>("setSpeechVolume").value = String(settings.speechVolume);
   void fillMicDevices();
@@ -1711,6 +1712,7 @@ $("setSave").addEventListener("click", () => {
       bargeIn: $<HTMLInputElement>("setBargeIn").checked,
       nightWhisper: $<HTMLInputElement>("setNightWhisper").checked,
       notifsSpeak: $<HTMLInputElement>("setNotifsSpeak").checked,
+      musicDir: $<HTMLInputElement>("setMusicDir").value.trim(),
       llmMode: $<HTMLSelectElement>("setLlmMode").value as Settings["llmMode"],
       llmEngine: $<HTMLSelectElement>("setLlmEngine").value as Settings["llmEngine"],
       llmModel: $<HTMLSelectElement>("setLlmModel").value,

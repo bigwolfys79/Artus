@@ -28,6 +28,8 @@ export interface Settings {
   nightWhisper: boolean;
   /** Озвучивать новые уведомления Windows (этап 16). */
   notifsSpeak: boolean;
+  /** Папка музыкальной библиотеки (этап 21); пусто = «Музыка» Windows. */
+  musicDir: string;
 }
 
 const BUILTIN_MODELS = [
@@ -86,6 +88,7 @@ function defaults(): Settings {
     bargeIn: true,
     nightWhisper: false,
     notifsSpeak: false,
+    musicDir: "",
   };
 }
 

@@ -11,6 +11,7 @@ mod job;
 mod llm;
 mod memory;
 mod meta;
+mod music;
 mod notifs;
 mod pc;
 mod piper;
@@ -109,6 +110,7 @@ pub fn run() {
             meta::clipboard_write,
             meta::clipboard_read,
             notifs::notifications_list,
+            music::music_scan,
             meta::open_settings,
             meta::open_help,
             meta::close_help,
