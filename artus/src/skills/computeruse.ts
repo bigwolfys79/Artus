@@ -11,6 +11,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -28,12 +29,18 @@ const skill: Skill = {
   match(text: string): Intent | null {
     const t = norm(text).replace(/[!.,]+$/, "");
     // «нажми на X» / «кликни на X» / «нажми "X"»
-    const m = t.match(/^(?:нажми|кликни|нажать|кликнуть)(?:\s+на)?\s+(.+)$/);
+    let m = t.match(/^(?:нажми|кликни|нажать|кликнуть)(?:\s+на)?\s+(.+)$/);
     if (m && m[1].trim()) {
-      // хоткеи («нажми Ctrl+C») — не надпись, отсекаем по латинским одиночным токенам
       const arg = m[1].trim();
       if (/^[a-z0-9+]+$/i.test(arg.replace(/["«»']/g, ""))) return null;
       return { kind: "clickByText", params: { text: arg.replace(/["«»']/g, "").trim() }, reply: "" };
+    }
+    // английские команды (этап 33): «click on Settings», «press "File"»
+    m = t.match(/^(?:click|press)(?: on)? (.+)$/);
+    if (m && m[1].trim()) {
+      const arg = m[1].trim();
+      if (/^[a-z0-9+]+$/i.test(arg.replace(/[""'']/g, ""))) return null; // hotkeys — не надпись
+      return { kind: "clickByText", params: { text: arg.replace(/[""'']/g, "").trim() }, reply: "" };
     }
     return null;
   },
@@ -60,7 +67,7 @@ const skill: Skill = {
     ctx.logChat("artus", `Computer-use: OCR — ${words.length} слов`, true, "computeruse:ocr");
     if (!words.length) {
       ctx.typing(false);
-      ctx.reply("Текста на экране не нашла — кликать некуда.", "");
+      ctx.reply(L("Текста на экране не нашла — кликать некуда.", "No text on the screen — nothing to click."), "");
       return true;
     }
 
@@ -100,7 +107,7 @@ const skill: Skill = {
     if (!best || best.score < 2) {
       const visible = words.slice(0, 15).map((w) => w.t).join(", ");
       ctx.logChat("artus", `Computer-use: надпись «${phrase}» не найдена`, true, "computeruse:match-fail");
-      ctx.reply(`Надпись «${phrase}» на экране не нашла. Видны: ${visible}…`, "");
+      ctx.reply(L(`Надпись «${phrase}» на экране не нашла. Видны: ${visible}…`, `Label «${phrase}» not found on screen. Visible: ${visible}…`), "");
       return true;
     }
     const seg = words.slice(best.i, best.i + best.len);
@@ -113,14 +120,14 @@ const skill: Skill = {
     const y = Math.round((top + bottom) / 2);
     const label = seg.map((w) => w.t).join(" ");
     ctx.logChat("artus", `Computer-use: матч «${phrase}» → «${label}» в (${x}, ${y})`, true, "computeruse:match");
-    if (await ctx.askConfirm(`Кликнуть по «${label}» в точке (${x}, ${y})?`)) {
+    if (await ctx.askConfirm(L(`Кликнуть по «${label}» в точке (${x}, ${y})?`, `Click «${label}» at (${x}, ${y})?`))) {
       try {
         await invoke("mouse_click", { x, y, button: null });
         ctx.logChat("artus", `Computer-use: клик по «${label}» (${x}, ${y}) выполнен`, true, "computeruse:click");
-        ctx.reply(`Кликнула по «${label}».`, "ok", "Готово");
+        ctx.reply(L(`Кликнула по «${label}».`, `Clicked «${label}».`), "ok", L("Готово", "Done"));
       } catch (e) {
         ctx.logChat("artus", `Computer-use: клик не удался (${e})`, false, "computeruse:click");
-        ctx.reply(`Клик не удался: ${e}`, "error");
+        ctx.reply(`${L("Клик не удался", "Click failed")}: ${e}`, "error");
       }
     } else {
       ctx.logChat("artus", `Computer-use: пользователь отменил клик по «${label}»`, true, "computeruse:click:declined");

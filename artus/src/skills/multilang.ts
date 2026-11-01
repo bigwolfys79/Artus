@@ -10,6 +10,7 @@
 
 import type { Intent } from "../brain";
 import { saveSettings } from "../settings";
+import { resetLangCache } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -56,6 +57,13 @@ const skill: Skill = {
     if (/^(говори|отвечай)\s+как\s+(обычно|раньше|прежде)$/.test(t)) {
       return { kind: "answerLang", params: { lang: "" }, reply: "" };
     }
+    // английские команды переключения (этап 33)
+    if (/^(switch to (english|english interface)|speak english|answer in english)$/.test(t)) {
+      return { kind: "answerLang", params: { lang: "English", ui: true }, reply: "" };
+    }
+    if (/^(switch to (russian|russian interface)|speak russian|answer in russian|switch back to russian)$/.test(t)) {
+      return { kind: "answerLang", params: { lang: "", ui: true }, reply: "" };
+    }
     const m = t.match(/^(?:говори|отвечай)\s+по-([а-я]+)$/);
     if (!m) return null;
     const found = LANGS.find(([re]) => re.test(m[1]));
@@ -71,16 +79,32 @@ const skill: Skill = {
   async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
     if (intent.kind !== "answerLang") return false;
     const lang = String(intent.params.lang ?? "").trim();
+    const ui = Boolean(intent.params.ui); // переключение через en-команду — меняем и язык интерфейса
     const old = ctx.settings.answerLang;
     ctx.settings.answerLang = lang;
+    if (ui) {
+      // этап 33: язык интерфейса/команд следует за переключением
+      ctx.settings.uiLang = lang === "English" || lang === "en" ? "en" : lang === "" ? "ru" : ctx.settings.uiLang;
+      resetLangCache();
+    }
     saveSettings(ctx.settings);
-    ctx.logChat("artus", `Язык ответов: ${old || "русский"} → ${lang || "русский"}`, true, "multilang:lang");
+    ctx.logChat(
+      "artus",
+      `Язык ответов: ${old || "русский"} → ${lang || "русский"}${ui ? `, интерфейс: ${ctx.settings.uiLang}` : ""}`,
+      true,
+      "multilang:lang",
+    );
     if (!lang) {
       ctx.reply("Снова говорю по-русски.", "ok", "Снова говорю по-русски");
       return true;
     }
     const chat = `Теперь отвечаю на ${lang}. Скажите «говори по-русски», чтобы вернуть.`;
     const spoken = CONFIRM[lang] ?? `I will answer in ${lang}.`;
+    if (ctx.settings.uiLang === "en") {
+      // интерфейс уже на английском — подтверждение тоже на английском
+      ctx.reply("I will now answer in English. Say «говори по-русски» to switch back.", "ok", spoken);
+      return true;
+    }
     ctx.reply(chat, "ok", spoken);
     return true;
   },

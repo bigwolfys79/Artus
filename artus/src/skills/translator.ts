@@ -9,6 +9,7 @@
  */
 
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 import { llmText } from "./screen";
@@ -43,7 +44,7 @@ const skill: Skill = {
   match(text: string): Intent | null {
     const t = norm(text);
     // «выделенное» и «буфер» — screen.ts, не перехватываем
-    if (/выделенн|буфер/.test(t)) return null;
+    if (/выделенн|буфер|selection|clipboard/.test(t)) return null;
     let m = t.match(/^переведи\s+(.+?)\s+на\s+([а-яa-z]+)\s*$/);
     if (m && m[1].trim() && m[2]) {
       return { kind: "translateText", params: { text: m[1].trim(), lang: langName(m[2]) }, reply: "" };
@@ -52,6 +53,12 @@ const skill: Skill = {
     if (m && m[1].trim()) {
       // без «на X» — авто: русский → английский, иначе → русский
       return { kind: "translateText", params: { text: m[1].trim(), lang: "" }, reply: "" };
+    }
+    // английские команды (этап 33): «translate привет into English»
+    m = t.match(/^translate\s+(.+?)(?:\s+(?:into|to)\s+([a-z]+))?$/);
+    if (m && m[1].trim()) {
+      const lang = m[2] ? m[2].charAt(0).toUpperCase() + m[2].slice(1) : "";
+      return { kind: "translateText", params: { text: m[1].trim(), lang }, reply: "" };
     }
     return null;
   },
@@ -81,14 +88,14 @@ const skill: Skill = {
       );
       ctx.typing(false);
       if (!answer.trim()) {
-        ctx.reply("Перевод не удался — модель вернула пусто.", "");
+        ctx.reply(L("Перевод не удался — модель вернула пусто.", "Translation failed — the model returned nothing."), "");
         return true;
       }
       ctx.reply(answer, "ok", answer);
     } catch (e) {
       ctx.typing(false);
       ctx.logChat("artus", `Перевод: ошибка (${e})`, false, "translator:translate");
-      ctx.reply(`Перевод не удался: ${e}`, "error");
+      ctx.reply(`${L("Перевод не удался", "Translation failed")}: ${e}`, "error");
     }
     return true;
   },

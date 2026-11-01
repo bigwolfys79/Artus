@@ -36,6 +36,8 @@ export interface Settings {
   haToken: string;
   /** Язык ответов (этап 32): пусто = русский; иначе англ. имя ("English"). */
   answerLang: string;
+  /** Язык интерфейса и команд (этап 33): "ru" | "en". */
+  uiLang: "ru" | "en";
 }
 
 const BUILTIN_MODELS = [
@@ -98,6 +100,7 @@ function defaults(): Settings {
     haUrl: "",
     haToken: "",
     answerLang: "",
+    uiLang: "ru",
   };
 }
 

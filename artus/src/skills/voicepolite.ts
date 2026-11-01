@@ -11,6 +11,7 @@
 
 import type { Intent } from "../brain";
 import { saveSettings } from "../settings";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -39,6 +40,11 @@ const skill: Skill = {
       /^(говори тише|говори потише|голос тише|голосом тише)$/.test(t) ? "quieter" :
       /^(говори громче|говори погромче|голос громче|голосом громче)$/.test(t) ? "louder" :
       /^(обычная громкость|стандартная громкость|говори нормально|говори как обычно)$/.test(t) ? "normal" :
+      // английские команды (этап 33)
+      /^(whisper|speak (more )?softly|quiet voice)$/.test(t) ? "whisper" :
+      /^(speak quieter|quieter( voice|, please)?|turn your voice down)$/.test(t) ? "quieter" :
+      /^(speak (louder|up)|louder( voice)?|turn your voice up)$/.test(t) ? "louder" :
+      /^(normal volume|usual volume|speak normally)$/.test(t) ? "normal" :
       null;
     return mode ? { kind: "voiceVolume", params: { mode }, reply: "" } : null;
   },
@@ -58,16 +64,20 @@ const skill: Skill = {
     let chat: string;
     if (mode === "whisper") {
       next = WHISPER_VOL;
-      chat = "Хорошо, перехожу на шёпот — буду говорить тише.";
+      chat = L("Хорошо, перехожу на шёпот — буду говорить тише.", "Switching to whisper — I will speak softly.");
     } else if (mode === "quieter") {
       next = Math.max(MIN_VOL, old - STEP);
-      chat = next === old ? "Тише уже некуда — это мой самый тихий голос." : "Хорошо, стану говорить тише.";
+      chat = next === old
+        ? L("Тише уже некуда — это мой самый тихий голос.", "That is already my quietest voice.")
+        : L("Хорошо, стану говорить тише.", "All right, I will speak more quietly.");
     } else if (mode === "louder") {
       next = Math.min(MAX_VOL, old + STEP);
-      chat = next === old ? "Громче уже некуда." : "Хорошо, стану говорить громче.";
+      chat = next === old
+        ? L("Громче уже некуда.", "I cannot get any louder.")
+        : L("Хорошо, стану говорить громче.", "All right, I will speak louder.");
     } else {
       next = NORMAL_VOL;
-      chat = "Возвращаю обычную громкость.";
+      chat = L("Возвращаю обычную громкость.", "Back to normal volume.");
     }
 
     s.speechVolume = Math.round(next * 100) / 100;

@@ -11,6 +11,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -25,7 +26,7 @@ function cfg(ctx: SkillContext): { url: string; token: string } | null {
   const token = (ctx.settings.haToken ?? "").trim();
   if (!url || !token) {
     ctx.logChat("artus", "HA: не настроен (нет адреса или токена)", false, "hass:cfg");
-    ctx.reply("Умный дом не настроен. Укажите адрес сервера и токен Home Assistant в ⚙.", "");
+    ctx.reply(L("Умный дом не настроен. Укажите адрес сервера и токен Home Assistant в ⚙.", "Smart home is not configured. Set the server address and Home Assistant token in ⚙."), "");
     return null;
   }
   return { url, token };
@@ -99,6 +100,21 @@ const skill: Skill = {
     if (/^(список устройств|что подключено)(\s+(умного дома|к умному дому))?$/.test(t)) {
       return { kind: "hassList", params: {}, reply: "" };
     }
+    // английские команды (этап 33)
+    m = t.match(/^turn (on|off) (?:the )?(lights?|light\w*|lamps?|chandelier)(?:\s+(?:in|on) (.+))?$/);
+    if (m) {
+      return { kind: "hassToggle", params: { name: m[3] ?? "", on: m[1] === "on" }, reply: "" };
+    }
+    m = t.match(/^turn on (?:the )?scene (.+)$/);
+    if (m) return { kind: "hassScene", params: { name: m[1].trim() }, reply: "" };
+    if (/^(what'?s the temperature( (at home|in the house))?|how (warm|cold|hot) is it (at home|inside))$/.test(t)) {
+      return { kind: "hassSensor", params: { name: "temperature" }, reply: "" };
+    }
+    m = t.match(/^set (?:the )?temperature (?:to )?(\d{1,2})(?: degrees?)?$/);
+    if (m) return { kind: "hassClimate", params: { temp: parseInt(m[1], 10) }, reply: "" };
+    if (/^(list (the )?devices|what'?s connected)( (to|in) (the )?smart home)?$/.test(t)) {
+      return { kind: "hassList", params: {}, reply: "" };
+    }
     return null;
   },
 
@@ -125,12 +141,14 @@ const skill: Skill = {
         }
         if (!lights.length) {
           ctx.logChat("artus", `HA: светильники по запросу «${name}» не найдены (света всего ${all.filter((e) => e.domain === "light").length})`, true, "hass:match-fail");
-          ctx.reply(name ? `Светильников «${name}» не нашла. Скажите «список устройств».` : "Светильников в HA нет.", "");
+          ctx.reply(name
+            ? L(`Светильников «${name}» не нашла. Скажите «список устройств».`, `No lights matching «${name}». Say «list devices».`)
+            : L("Светильников в HA нет.", "No lights in Home Assistant."), "");
           return true;
         }
         if (!name || lights.length > 5) {
-          const label = name ? `«${name}»` : "ВСЕ светильники";
-          if (!(await ctx.askConfirm(`${on ? "Включить" : "Выключить"} ${label} (${lights.length} шт.)?`))) {
+          const label = name ? `«${name}»` : L("ВСЕ светильники", "ALL lights");
+          if (!(await ctx.askConfirm(`${on ? L("Включить", "Turn on") : L("Выключить", "Turn off")} ${label} (${lights.length})?`))) {
             ctx.logChat("artus", `HA: пользователь отменил (${label}, ${lights.length} шт.)`, true, "hass:call:declined");
             return true;
           }
@@ -142,7 +160,7 @@ const skill: Skill = {
           }
         }
         if (done.length) {
-          ctx.reply(`${on ? "Включила" : "Выключила"}: ${done.join(", ")}.`, "ok", on ? "Включаю свет" : "Выключаю свет");
+          ctx.reply(`${on ? L("Включила", "Turned on") : L("Выключила", "Turned off")}: ${done.join(", ")}.`, "ok", on ? L("Включаю свет", "Turning on the lights") : L("Выключаю свет", "Turning off the lights"));
         }
         return true;
       }
@@ -154,13 +172,13 @@ const skill: Skill = {
         const scenes = matchEntities(all, "scene", name);
         if (!scenes.length) {
           ctx.logChat("artus", `HA: сцена «${name}» не найдена`, true, "hass:match-fail");
-          ctx.reply(`Сцены «${name}» нет. Скажите «список устройств».`, "");
+          ctx.reply(L(`Сцены «${name}» нет. Скажите «список устройств».`, `No scene «${name}». Say «list devices».`), "");
           return true;
         }
         const sc = scenes[0];
-        if (await ctx.askConfirm(`Включить сцену «${sc.name}»? (изменит несколько устройств)`)) {
+        if (await ctx.askConfirm(L(`Включить сцену «${sc.name}»? (изменит несколько устройств)`, `Turn on scene «${sc.name}»? (changes several devices)`))) {
           if (await callService(ctx, "scene", "turn_on", sc.entity_id)) {
-            ctx.reply(`Сцена «${sc.name}» включена.`, "ok", "Сцену включила");
+            ctx.reply(L(`Сцена «${sc.name}» включена.`, `Scene «${sc.name}» is on.`), "ok", L("Сцену включила", "Scene is on"));
           }
         } else {
           ctx.logChat("artus", "HA: пользователь отменил сцену", true, "hass:call:declined");
@@ -176,13 +194,13 @@ const skill: Skill = {
         const climates = all.filter((e) => e.domain === "climate");
         if (!climates.length) {
           ctx.logChat("artus", "HA: термостатов нет", true, "hass:match-fail");
-          ctx.reply("Термостатов в умном доме не нашла.", "");
+          ctx.reply(L("Термостатов в умном доме не нашла.", "No thermostats in the smart home."), "");
           return true;
         }
         for (const c of climates) {
           await callService(ctx, "climate", "set_temperature", c.entity_id, JSON.stringify({ temperature: temp }));
         }
-        ctx.reply(`Температуру поставила на ${temp}° (${climates.map((c) => c.name).join(", ")}).`, "ok", `Ставлю ${temp} градусов`);
+        ctx.reply(L(`Температуру поставила на ${temp}° (${climates.map((c) => c.name).join(", ")}).`, `Temperature set to ${temp}° (${climates.map((c) => c.name).join(", ")}).`), "ok", L(`Ставлю ${temp} градусов`, `Setting ${temp} degrees`));
         return true;
       }
 
@@ -194,7 +212,7 @@ const skill: Skill = {
           .filter((s) => s.state && s.state !== "unavailable" && s.state !== "unknown");
         if (!sensors.length) {
           ctx.logChat("artus", `HA: сенсоры «${name}» не найдены или молчат`, true, "hass:match-fail");
-          ctx.reply("Температурных сенсоров с данными не нашла.", "");
+          ctx.reply(L("Температурных сенсоров с данными не нашла.", "No temperature sensors with data."), "");
           return true;
         }
         const lines = sensors.slice(0, 8).map((s) => `• ${s.name}: ${s.state}${s.unit}`);

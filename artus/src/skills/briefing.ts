@@ -12,6 +12,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
 import { plural } from "../ru-speech";
+import { L, getLang } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 import { todaySchedule } from "./alarms";
@@ -45,6 +46,12 @@ const skill: Skill = {
 
   match(text: string): Intent | null {
     const t = norm(text);
+    // английские команды (этап 33)
+    if (
+      /^(what'?s (on|for) today|what are (my|the) plans( for today)?|today'?s (plan|summary)|my day|brief(ing)?|daily summary)$/.test(t)
+    ) {
+      return { kind: "briefing", params: {}, reply: "" };
+    }
     // «доброе утро» — обычное приветствие (brain.ts greet), сводку НЕ вызываем:
     // только явные просьбы о сводке (решение 01.11.2026).
     if (
@@ -69,8 +76,11 @@ const skill: Skill = {
     const dayStart = new Date(now).setHours(0, 0, 0, 0);
     const nowMin = hh * 60 + now.getMinutes();
 
-    const greet = hh < 6 ? "Доброй ночи" : hh < 12 ? "Доброе утро" : hh < 18 ? "Добрый день" : "Добрый вечер";
-    const dateLine = cap(now.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }));
+    const en = getLang() === "en";
+    const greet = en
+      ? hh < 6 ? "Good night" : hh < 12 ? "Good morning" : hh < 18 ? "Good afternoon" : "Good evening"
+      : hh < 6 ? "Доброй ночи" : hh < 12 ? "Доброе утро" : hh < 18 ? "Добрый день" : "Добрый вечер";
+    const dateLine = cap(now.toLocaleDateString(en ? "en-US" : "ru-RU", { weekday: "long", day: "numeric", month: "long" }));
 
     // ── 1. Погода ───────────────────────────────────────
     // Падение погоды не отменяет сводку — причина уходит в журнал.
@@ -78,7 +88,7 @@ const skill: Skill = {
     let weatherSpoken = "";
     const city = (ctx.settings.city ?? "").trim();
     if (!city) {
-      weatherChat = "🌤 Погоду не покажу: город не указан — задайте его в ⚙.";
+      weatherChat = L("🌤 Погоду не покажу: город не указан — задайте его в ⚙.", "🌤 No weather: city is not set — configure it in ⚙.");
       ctx.logChat("artus", "Сводка: погода пропущена — город не указан в настройках", false, "briefing:weather");
     } else {
       try {
@@ -88,7 +98,7 @@ const skill: Skill = {
         weatherSpoken = `В ${w.name} ${t} ${plural(t, ["градус", "градуса", "градусов"])}, ветер до ${Math.round(w.wind)} м/с`;
         ctx.logChat("artus", `Сводка: погода ${w.name} — ${w.description}, ${t}°`, true, "briefing:weather");
       } catch (e) {
-        weatherChat = `🌤 Погоду не узнал: нет связи с сервисом погоды.`;
+        weatherChat = L("🌤 Погоду не узнал: нет связи с сервисом погоды.", "🌤 Could not fetch the weather: no connection to the weather service.");
         ctx.logChat("artus", `Сводка: погода не удалась (${e})`, false, "briefing:weather");
       }
     }
@@ -159,15 +169,17 @@ const skill: Skill = {
 
     // ── Сборка ответа ───────────────────────────────────
     const planBlock = planLines.length || remindLines.length
-      ? `📋 На сегодня:\n${[...planLines, ...remindLines].map((l) => `• ${l}`).join("\n")}`
-      : "📋 На сегодня ничего не запланировано.";
+      ? L("📋 На сегодня:\n", "📋 Today:\n") + [...planLines, ...remindLines].map((l) => `• ${l}`).join("\n")
+      : L("📋 На сегодня ничего не запланировано.", "📋 Nothing scheduled for today.");
 
-    const chat = `${greet}! Сегодня ${dateLine}.\n\n${weatherChat}\n\n${planBlock}${factsLine ? `\n\n${factsLine}` : ""}`;
+    const chat = en
+      ? `${greet}! Today is ${dateLine}.\n\n${weatherChat}\n\n${planBlock}${factsLine ? `\n\n${factsLine}` : ""}`
+      : `${greet}! Сегодня ${dateLine}.\n\n${weatherChat}\n\n${planBlock}${factsLine ? `\n\n${factsLine}` : ""}`;
 
     // Голосом — короткая версия: приветствие, погода, счётчики планов.
     const spokenParts = [`${greet}.`];
     if (weatherSpoken) spokenParts.push(weatherSpoken);
-    spokenParts.push(planSpoken || "На сегодня ничего не запланировано.");
+    spokenParts.push(planSpoken || L("На сегодня ничего не запланировано.", "Nothing scheduled for today."));
     spokenParts.push(remindSpoken);
 
     ctx.reply(chat, "ok", spokenParts.join(" "));

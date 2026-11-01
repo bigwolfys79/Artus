@@ -170,6 +170,38 @@ const skill: Skill = {
     }
     m = t.match(/^удали рутину\s+(.+)$/);
     if (m) return { kind: "delRoutine", params: { command: m[1].trim() }, reply: "" };
+    // английские команды (этап 33)
+    m = t.match(/^wake me( up)?(?: at| by)? (\d{1,2})[:.](\d{2})(?:\s+(.*))?$/);
+    if (m) {
+      const hm = parseHm(m[2], m[3]);
+      if (hm) return { kind: "alarm", params: { h: hm.h, m: hm.m, text: (m[4] ?? "").trim() }, reply: "" };
+    }
+    if (/^(my alarms|list alarms|what alarms( do i have)?)$/.test(t)) {
+      return { kind: "myAlarms", params: {}, reply: "" };
+    }
+    m = t.match(/^(?:cancel|remove|delete) (?:the )?(?:alarm|wake-?up)(?: at)? (\d{1,2})[:.](\d{2})$/);
+    if (m) {
+      const hm = parseHm(m[2], m[3]);
+      if (hm) return { kind: "delAlarm", params: { h: hm.h, m: hm.m }, reply: "" };
+    }
+    m = t.match(/^(?:remind me to |keep )?(?:reminding me )?(.+?) every (\d+ |a |an )?(minutes?|hours?)(?: starting now)?$/);
+    if (m) {
+      const n = m[2].trim() === "a" || m[2].trim() === "an" || m[2] === "" ? 1 : parseInt(m[2], 10);
+      if (n > 0) {
+        const every = (m[3].startsWith("hour") ? n * 3600_000 : n * 60_000);
+        return { kind: "repeatReminder", params: { every, text: m[1] }, reply: "" };
+      }
+    }
+    m = t.match(/^every day at (\d{1,2})[:.](\d{2})\s*(?:—|–|-|:)?\s*(.+)$/);
+    if (m) {
+      const hm = parseHm(m[1], m[2]);
+      if (hm) return { kind: "routine", params: { h: hm.h, m: hm.m, command: m[3].trim() }, reply: "" };
+    }
+    if (/^(my routines|list routines)$/.test(t)) {
+      return { kind: "myRoutines", params: {}, reply: "" };
+    }
+    m = t.match(/^delete (?:the )?routine (.+)$/);
+    if (m) return { kind: "delRoutine", params: { command: m[1].trim() }, reply: "" };
     return null;
   },
 

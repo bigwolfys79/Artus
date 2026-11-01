@@ -150,6 +150,13 @@ function extractQuery(t: string): string {
   if (m) return m[1].trim();
   m = t.match(/^что\s+пишут\s+в\s+(?:интернете|сети)\s+(?:о|об|про)\s+(.+)/);
   if (m) return m[1].trim();
+  // английские команды (этап 33)
+  m = t.match(/^google\s+(.+)/);
+  if (m) return m[1].trim();
+  m = t.match(/^(?:search|look up)(?: the)? (?:web|internet)(?: for)?\s+(.+)/);
+  if (m) return m[1].trim();
+  m = t.match(/^(?:find|look up) (.+?) (?:on the internet|online)$/);
+  if (m) return m[1].trim();
   return t;
 }
 
@@ -217,7 +224,10 @@ const skill: Skill = {
     if (
       /^(?:найди|поищи|узнай)\s+(?:в\s+интернете|в\s+сети)(?![а-яё])/.test(t) ||
       /^погугли(?![а-яё])/.test(t) ||
-      /^что\s+пишут\s+в\s+(?:интернете|сети)(?![а-яё])/.test(t)
+      /^что\s+пишут\s+в\s+(?:интернете|сети)(?![а-яё])/.test(t) ||
+      /^google\s+/.test(t) ||
+      /^(?:search|look up)(?: the)? (?:web|internet)(?![a-z])/.test(t) ||
+      /^(?:find|look up) .+ (?:on the internet|online)$/.test(t)
     ) {
       const query = extractQuery(t);
       if (query) return { kind: "webAnswer", params: { query, phrase: text }, reply: "Ищу в интернете" };

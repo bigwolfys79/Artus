@@ -15,6 +15,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -110,7 +111,8 @@ const skill: Skill = {
 
     // «следующий трек» — только если играет локальная очередь (иначе в ytplay)
     if (
-      /^(следующий трек|следующая песня|следующая дорожка|дальше песня|дальше трек)$/.test(t) &&
+      (/^(следующий трек|следующая песня|следующая дорожка|дальше песня|дальше трек)$/.test(t) ||
+       /^next (song|track)$/.test(t)) &&
       queue.length > 0 &&
       queueIdx >= 0
     ) {
@@ -134,6 +136,19 @@ const skill: Skill = {
     if (m) {
       return { kind: "radioAdd", params: { name: m[1].trim(), url: m[2].trim() }, reply: "" };
     }
+    // английские команды (этап 33)
+    m = t.match(/^(?:play|put on) (?:the )?(?:song|track|tune) (.+)$/);
+    if (m && m[1].trim()) return { kind: "musicPlay", params: { query: m[1].trim() }, reply: "" };
+    if (/^(what (music|songs) (do i have|are there)|what'?s in my (music )?library|how many (songs|tracks))/.test(t)) {
+      return { kind: "musicStatus", params: {}, reply: "" };
+    }
+    if (/^(rescan|update|refresh) (the |my )?(music )?library$/.test(t)) {
+      return { kind: "musicRescan", params: {}, reply: "" };
+    }
+    m = t.match(/^(?:play|open|tune (?:into|to)) radio (.+)$/);
+    if (m && m[1].trim()) return { kind: "radioPlay", params: { name: m[1].trim() }, reply: "" };
+    m = t.match(/^add radio (.+?)\s*(?:—|–|-|:)?\s*(https?:\/\/\S+)$/);
+    if (m) return { kind: "radioAdd", params: { name: m[1].trim(), url: m[2].trim() }, reply: "" };
     return null;
   },
 
@@ -192,9 +207,9 @@ const skill: Skill = {
           "music:play",
         );
         ctx.reply(
-          `Включаю: «${top.title}» — ${top.artist}.${queue.length > 1 ? " «Следующий трек» переключит." : ""}`,
+          `${L("Включаю", "Playing")}: «${top.title}» — ${top.artist}.${queue.length > 1 ? L(" «Следующий трек» переключит.", " Say «next track» to skip.") : ""}`,
           "ok",
-          `Включаю ${top.title}`,
+          `${L("Включаю", "Playing")} ${top.title}`,
         );
         return true;
       }
@@ -202,7 +217,7 @@ const skill: Skill = {
       case "musicNext": {
         if (queueIdx + 1 >= queue.length) {
           ctx.logChat("artus", "Локальная очередь иссякла", true, "music:next");
-          ctx.reply("Это был последний из найденных треков.", "");
+          ctx.reply(L("Это был последний из найденных треков.", "That was the last matching track."), "");
           return true;
         }
         queueIdx += 1;
@@ -211,11 +226,11 @@ const skill: Skill = {
           await invoke("open_path", { path: t.file });
         } catch (e) {
           ctx.logChat("artus", `Следующий трек не открылся (${e}): ${t.file}`, false, "music:next");
-          ctx.reply(`Не смог открыть: ${e}`, "error");
+          ctx.reply(`${L("Не смог открыть", "Could not open")}: ${e}`, "error");
           return true;
         }
         ctx.logChat("artus", `Следующий: «${t.artist} - ${t.title}» (${queueIdx + 1}/${queue.length})`, true, "music:next");
-        ctx.reply(`Следующий: «${t.title}» — ${t.artist}.`, "ok", "Включаю следующий");
+        ctx.reply(`${L("Следующий", "Next")}: «${t.title}» — ${t.artist}.`, "ok", L("Включаю следующий", "Playing the next one"));
         return true;
       }
 
@@ -234,8 +249,8 @@ const skill: Skill = {
         const artists = [...new Set(tracks.map((t) => t.artist).filter(Boolean))];
         const sample = tracks.slice(0, 5).map((t) => `• ${t.artist} — ${t.title}`).join("\n");
         ctx.logChat("artus", `Библиотека: ${tracks.length} треков, артистов ${artists.length}`, true, "music:index");
-        ctx.addMsg("artus", `В библиотеке ${tracks.length} треков, артистов: ${artists.length}.\nПримеры:\n${sample}`);
-        ctx.reply("", "ok", `В библиотеке ${tracks.length} треков`);
+        ctx.addMsg("artus", `${L("В библиотеке", "In the library")} ${tracks.length} ${L("треков", "tracks")}, ${L("артистов", "artists")}: ${artists.length}.\n${L("Примеры", "Examples")}:\n${sample}`);
+        ctx.reply("", "ok", `${tracks.length} ${L("треков в библиотеке", "tracks in the library")}`);
         return true;
       }
 
@@ -244,11 +259,11 @@ const skill: Skill = {
         try {
           const tracks = await rescan(ctx);
           ctx.typing(false);
-          ctx.reply(`Пересканировала: ${tracks.length} треков.`, "ok", "Библиотека обновлена");
+          ctx.reply(`${L("Пересканировала", "Rescanned")}: ${tracks.length} ${L("треков", "tracks")}.`, "ok", L("Библиотека обновлена", "Library updated"));
         } catch (e) {
           ctx.typing(false);
           ctx.logChat("artus", `Библиотека: скан не удался (${e})`, false, "music:scan");
-          ctx.reply(`Не смогла пересканировать: ${e}`, "error");
+          ctx.reply(`${L("Не смогла пересканировать", "Could not rescan")}: ${e}`, "error");
         }
         return true;
       }

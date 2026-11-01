@@ -6,6 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -37,6 +38,21 @@ const skill: Skill = {
     if (m) {
       return { kind: "recall", params: { query: m[1] }, reply: "" };
     }
+    // английские команды (этап 33)
+    m = t.match(/^(?:remember|note down)(?: that)?\s+(.+)$/);
+    if (m && !/^the command|^command/.test(m[1])) {
+      return { kind: "remember", params: { text: m[1] }, reply: "" };
+    }
+    if (/^(what do you remember|what'?s in (your )?memory|show (your )?memory)$/.test(t)) {
+      return { kind: "recall", params: { query: "", all: true }, reply: "" };
+    }
+    if (/^(forget everything|clear (your )?memory|wipe (your )?memory)$/.test(t)) {
+      return { kind: "forgetFacts", params: {}, reply: "" };
+    }
+    m = t.match(/^(?:recall|remind me (about|of)) (.+)$/);
+    if (m) {
+      return { kind: "recall", params: { query: m[2] }, reply: "" };
+    }
     return null;
   },
 
@@ -53,7 +69,7 @@ const skill: Skill = {
         const text = String(intent.params.text ?? "").trim();
         if (!text) return false;
         await invoke("facts_append", { text, tags: null });
-        ctx.reply(`Запомнил: «${text}». Скажите «что ты помнишь про …» — напомню.`, "ok", "Запомнил");
+        ctx.reply(L(`Запомнил: «${text}». Скажите «что ты помнишь про …» — напомню.`, `Remembered: «${text}». Say «what do you remember about …» and I will recall it.`), "ok", L("Запомнил", "Remembered"));
         return true;
       }
       case "recall": {
@@ -61,31 +77,31 @@ const skill: Skill = {
         if (intent.params.all) {
           const count = await invoke<number>("facts_count").catch(() => 0);
           if (!count) {
-            ctx.reply("Постоянная память пуста. Скажите «запомни …» — сохраню.", "");
+            ctx.reply(L("Постоянная память пуста. Скажите «запомни …» — сохраню.", "Long-term memory is empty. Say «remember …» and I will store it."), "");
           } else {
             const facts = await invoke<Fact[]>("facts_list");
             ctx.addMsg(
               "artus",
-              `В памяти ${count} фактов:\n\n${facts.slice(0, 15).map((f) => `• ${f.text}`).join("\n")}`,
+              `${L("В памяти", "In memory")} ${count} ${L("фактов", "facts")}:\n\n${facts.slice(0, 15).map((f) => `• ${f.text}`).join("\n")}`,
               "ok",
             );
-            ctx.reply("", "ok", `В памяти ${count} фактов`);
+            ctx.reply("", "ok", `${count} ${L("фактов в памяти", "facts in memory")}`);
           }
           return true;
         }
         if (!query) return false;
         const hits = await invoke<Fact[]>("facts_search", { query, limit: 3 }).catch(() => []);
         if (!hits.length) {
-          ctx.reply("Про это ничего не помню. Скажите «запомни …» — сохраню.", "");
+          ctx.reply(L("Про это ничего не помню. Скажите «запомни …» — сохраню.", "I do not remember anything about that. Say «remember …» and I will store it."), "");
         } else {
-          ctx.reply(`Помню: ${hits.map((h) => h.text).join(" • ")}`, "ok");
+          ctx.reply(`${L("Помню", "I remember")}: ${hits.map((h) => h.text).join(" • ")}`, "ok");
         }
         return true;
       }
       case "forgetFacts": {
-        if (await ctx.askConfirm("Стереть ВСЮ постоянную память (все факты)?")) {
+        if (await ctx.askConfirm(L("Стереть ВСЮ постоянную память (все факты)?", "Erase ALL long-term memory (every fact)?"))) {
           await invoke("facts_clear");
-          ctx.reply("Постоянная память очищена.", "ok", "Память очищена");
+          ctx.reply(L("Постоянная память очищена.", "Long-term memory cleared."), "ok", L("Память очищена", "Memory cleared"));
         }
         return true;
       }

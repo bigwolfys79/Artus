@@ -33,6 +33,17 @@ const skill: Skill = {
     if (m) {
       return { kind: "searchDocs", params: { query: m[1] }, reply: "" };
     }
+    // английские команды (этап 33)
+    if (/^(re-?index|rebuild) (the )?documents?$/.test(t)) {
+      return { kind: "reindexDocs", params: {}, reply: "" };
+    }
+    if (/^(documents?|library) status$|^(what'?s in (the|my) (library|documents))$/.test(t)) {
+      return { kind: "docsStatus", params: {}, reply: "" };
+    }
+    m = t.match(/^(?:what do (my|the) documents say about|search (my|the) documents? (for|about)|find in documents?)\s+(.+)$/);
+    if (m) {
+      return { kind: "searchDocs", params: { query: m[m.length - 1] }, reply: "" };
+    }
     return null;
   },
 

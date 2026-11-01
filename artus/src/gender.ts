@@ -43,10 +43,11 @@ const NOT_VERB = new Set([
   "уровень", "случай", "минус", "балл", "бар", "зал", "шал", "базал",
 ]);
 
-/** «запомнил и нашёл» → «запомнила и нашла» (только для женского голоса). */
+/** «запомнил и нашёл» → «запомнила и нашла» (только для женского голоса).
+ *  ВАЖНО: (?![а-яё]), не \b — в JS \b не работает с кириллицей (этап 33). */
 export function artusVoice(text: string): string {
   if (!text || !isFemaleVoice()) return text;
-  return text.replace(/[а-яё]+(?:л|л[ао]?)\b/gi, (word) => {
+  return text.replace(/[а-яё]+(?:л|л[ао]?)(?![а-яё])/gi, (word) => {
     const low = word.toLowerCase();
     if (IRREGULAR[low]) {
       const rep = IRREGULAR[low];

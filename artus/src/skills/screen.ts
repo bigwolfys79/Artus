@@ -14,6 +14,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
 import { loadSettings } from "../settings";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -75,7 +76,7 @@ async function getSelected(ctx: SkillContext): Promise<SelectedResult | null> {
   }
   if (!r.text.trim()) {
     ctx.logChat("artus", "Выделенный текст: буфер пуст после Ctrl+C — ничего не выделено", true, "screen:selected");
-    ctx.reply("Ничего не выделено. Выделите текст и повторите.", "");
+    ctx.reply(L("Ничего не выделено. Выделите текст и повторите.", "Nothing selected. Select some text and try again."), "");
     return null;
   }
   ctx.logChat(
@@ -85,7 +86,7 @@ async function getSelected(ctx: SkillContext): Promise<SelectedResult | null> {
     "screen:selected",
   );
   if (!r.restored) {
-    ctx.addMsg("artus", "⚠ Старое содержимое буфера было не текстом — восстановить его не удалось.");
+    ctx.addMsg("artus", L("⚠ Старое содержимое буфера было не текстом — восстановить его не удалось.", "⚠ The previous clipboard content was not text — could not restore it."));
   }
   return r;
 }
@@ -100,6 +101,7 @@ const skill: Skill = {
     if (/^(что (сейчас )?на экране|что на мониторе|что тут написано|что здесь написано|прочитай экран)$/.test(t)) {
       return { kind: "screenText", params: {}, reply: "" };
     }
+    // английские команды (этап 33): «what's on the screen» — ниже, рядом с буфером
     if (/^(прочитай выделенн[а-яё]*|что выделено|прочитай выделение)$/.test(t)) {
       return { kind: "readSelected", params: {}, reply: "" };
     }
@@ -112,6 +114,31 @@ const skill: Skill = {
     // («что в буфере» — ядро clipboardRead; «скопируй X» — clipboardWrite)
     if (/^(что я скопировал|что у меня в буфере|покажи буфер)$/.test(t)) {
       return { kind: "clipboardShow", params: {}, reply: "" };
+    }
+    // английские команды (этап 33)
+    if (/^(what did i copy|what'?s (in|on) (the|my) clipboard|show (the )?clipboard)$/.test(t)) {
+      return { kind: "clipboardShow", params: {}, reply: "" };
+    }
+    if (/^(read|show) (the )?screen$/.test(t)) {
+      return { kind: "screenText", params: {}, reply: "" };
+    }
+    if (/^(read (the )?(selection|selected( text)?)|what'?s selected)$/.test(t)) {
+      return { kind: "readSelected", params: {}, reply: "" };
+    }
+    m = t.match(/^translate (the )?(selection|selected( text)?)( into| to)? (english|russian|german|french|spanish|italian|chinese|japanese|turkish|ukrainian|polish)?$/);
+    if (m) {
+      const langMap: Record<string, string> = { english: "English", russian: "Russian", german: "German", french: "French", spanish: "Spanish", italian: "Italian", chinese: "Chinese", japanese: "Japanese", turkish: "Turkish", ukrainian: "Ukrainian", polish: "Polish" };
+      return { kind: "translateSelected", params: { lang: m[5] ? langMap[m[5]] ?? "" : "" }, reply: "" };
+    }
+    if (/^(explain (the )?(selection|selected( text)?)|what (does the )?selected (text )?mean)$/.test(t)) {
+      return { kind: "explainSelected", params: {}, reply: "" };
+    }
+    m = t.match(/^(?:summarize|recap|brief me on) (the )?clipboard$/);
+    if (m) return { kind: "clipboardSummary", params: {}, reply: "" };
+    m = t.match(/^translate (the )?clipboard( into| to)? (english|russian|german|french|spanish|italian|chinese|japanese|turkish|ukrainian|polish)?$/);
+    if (m) return { kind: "clipboardTranslate", params: { lang: m[3] ? m[3].charAt(0).toUpperCase() + m[3].slice(1) : "" }, reply: "" };
+    if (/^explain (the )?clipboard$/.test(t)) {
+      return { kind: "clipboardExplain", params: {}, reply: "" };
     }
     m = t.match(/^(?:перескажи|суммируй|кратко|о чём)\s+(?:из\s+)?буфер[а-яё]*$/);
     if (m) return { kind: "clipboardSummary", params: {}, reply: "" };
@@ -151,11 +178,11 @@ const skill: Skill = {
         ctx.typing(false);
         if (!text.trim()) {
           ctx.logChat("artus", "OCR экрана: текст не найден (картинка/видео?)", true, "screen:ocr");
-          ctx.reply("Текста на экране не нашла — похоже, там картинка или видео.", "");
+          ctx.reply(L("Текста на экране не нашла — похоже, там картинка или видео.", "No text on the screen — it looks like an image or a video."), "");
           return true;
         }
         ctx.logChat("artus", `OCR экрана: ${text.length} символов`, true, "screen:ocr");
-        ctx.addMsg("artus", `Текст с экрана:\n${text.slice(0, 1500)}${text.length > 1500 ? "…" : ""}`);
+        ctx.addMsg("artus", `${L("Текст с экрана", "Text from the screen")}:\n${text.slice(0, 1500)}${text.length > 1500 ? "…" : ""}`);
         try {
           const answer = await llmText(
             [
@@ -170,11 +197,11 @@ const skill: Skill = {
             "что на экране",
             ctx,
           );
-          ctx.reply(answer || "На экране, судя по тексту, ничего осмысленного.", "ok", answer);
+          ctx.reply(answer || L("На экране, судя по тексту, ничего осмысленного.", "Judging by the text, there is nothing meaningful on the screen."), "ok", answer);
         } catch (e) {
           ctx.logChat("artus", `LLM по экрану: ошибка (${e})`, false, "screen:llm");
           // LLM недоступна — честно отдаём сырой OCR-текст
-          ctx.reply(`Экран без описания, вот что распознала:\n${text.slice(0, 800)}`, "");
+          ctx.reply(`${L("Экран без описания, вот что распознала", "No description — here is what I recognized")}:\n${text.slice(0, 800)}`, "");
         }
         return true;
       }

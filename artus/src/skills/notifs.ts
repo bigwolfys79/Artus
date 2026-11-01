@@ -12,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Intent } from "../brain";
 import { saveSettings } from "../settings";
+import { L } from "../i18n";
 import { speak } from "../tts";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
@@ -99,6 +100,16 @@ const skill: Skill = {
     if (/^(читай уведомления|озвучивай уведомления|включи уведомления)$/.test(t)) {
       return { kind: "notifsMode", params: { on: true }, reply: "" };
     }
+    // английские команды (этап 33)
+    if (/^(read( out)?( my)? notifications|what notifications( do i have)?|show (my )?notifications)$/.test(t)) {
+      return { kind: "notifsRead", params: {}, reply: "" };
+    }
+    if (/^(announce|read out) (new )?notifications$/.test(t)) {
+      return { kind: "notifsMode", params: { on: true }, reply: "" };
+    }
+    if (/^(stop (reading|announcing) notifications|do ?n'?t disturb|don'?t disturb|stop notifying me)$/.test(t)) {
+      return { kind: "notifsMode", params: { on: false }, reply: "" };
+    }
     if (/^(не читай уведомления|не озвучивай уведомления|выключи уведомления|не беспокои[а-яё]*|хватит уведомлений)$/.test(t)) {
       return { kind: "notifsMode", params: { on: false }, reply: "" };
     }
@@ -132,15 +143,15 @@ const skill: Skill = {
           "notifs:read",
         );
         if (!items.length) {
-          ctx.reply("Уведомлений сейчас нет.", "ok", "Уведомлений нет");
+          ctx.reply(L("Уведомлений сейчас нет.", "No notifications right now."), "ok", L("Уведомлений нет", "No notifications"));
           return true;
         }
         const lines = items.slice(0, 10).map((i) =>
           `• [${i.app}] ${i.time} — ${i.title}${i.body && i.body !== i.title ? ` — ${i.body}` : ""}`,
         );
-        ctx.addMsg("artus", `Уведомления (${items.length}):\n${lines.join("\n")}`, "ok");
+        ctx.addMsg("artus", `${L("Уведомления", "Notifications")} (${items.length}):\n${lines.join("\n")}`, "ok");
         const top = items[0];
-        const spoken = `Уведомлений ${items.length}. Свежее от ${top.app}: ${top.title || top.body}`.slice(0, 250);
+        const spoken = `${items.length} ${L("уведомлений", "notifications")}. ${L("Свежее от", "Latest from")} ${top.app}: ${top.title || top.body}`.slice(0, 250);
         ctx.reply("", "ok", spoken);
         for (const it of items) addSeen(it.id);
         return true;
@@ -154,10 +165,10 @@ const skill: Skill = {
         if (on) startPolling();
         ctx.reply(
           on
-            ? "Буду озвучивать новые уведомления."
-            : "Хорошо, не беспокою. Уведомления по-прежнему пишу в журнал.",
+            ? L("Буду озвучивать новые уведомления.", "I will announce new notifications.")
+            : L("Хорошо, не беспокою. Уведомления по-прежнему пишу в журнал.", "Fine, do-not-disturb. Notifications are still written to the journal."),
           "ok",
-          on ? "Буду озвучивать новые уведомления" : "Не беспокою",
+          on ? L("Буду озвучивать новые уведомления", "I will announce new notifications") : L("Не беспокою", "Do not disturb"),
         );
         return true;
       }

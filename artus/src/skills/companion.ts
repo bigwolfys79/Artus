@@ -9,6 +9,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -26,6 +27,9 @@ const skill: Skill = {
     if (/^(найди|поищи|где)\s+(мой\s+)?телефон$/.test(t)) {
       return { kind: "phoneFind", params: {}, reply: "" };
     }
+    if (/^(find (my )?phone|where('s| is) (my )?phone( at)?)$/.test(t)) {
+      return { kind: "phoneFind", params: {}, reply: "" };
+    }
     return null;
   },
 
@@ -40,7 +44,7 @@ const skill: Skill = {
     try {
       const msg = await invoke<string>("phone_find", { serial: ctx.settings.phoneSerial || null });
       ctx.logChat("artus", `Найди телефон: ${msg}`, true, "companion:find");
-      ctx.reply(`Телефон нашла: ${msg}.`, "ok", "Телефон звенит");
+      ctx.reply(`${L("Телефон нашла", "Found the phone")}: ${msg}.`, "ok", L("Телефон звенит", "The phone is ringing"));
     } catch (e) {
       ctx.typing(false);
       ctx.logChat("artus", `Найди телефон: не удалось (${e})`, false, "companion:find");

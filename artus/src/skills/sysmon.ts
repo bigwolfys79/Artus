@@ -12,6 +12,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
 import { plural } from "../ru-speech";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -46,6 +47,19 @@ function parseDelay(t: string): number | null {
   return null;
 }
 
+/** «in an hour» / «in 30 minutes» / «in half an hour» → минуты (этап 33). */
+function parseDelayEn(t: string): number | null {
+  const m = t.match(/in\s+(a|an)?\s*(\d+|half an hour)\s*(seconds?|minutes?|hours?)?/);
+  if (!m) return null;
+  if (m[2] === "half an hour") return 30;
+  const n = parseInt(m[2], 10);
+  if (!n) return null;
+  const unit = m[3] ?? "minutes";
+  if (unit.startsWith("hour")) return n * 60;
+  if (unit.startsWith("second")) return Math.max(1, Math.round(n / 60));
+  return n;
+}
+
 /** Минуты → «1 час», «30 минут», «2 часа 30 минут» — для подтверждения и ответа. */
 function humanDelay(min: number): string {
   const h = Math.floor(min / 60);
@@ -54,6 +68,16 @@ function humanDelay(min: number): string {
   if (h) parts.push(`${h} ${plural(h, ["час", "часа", "часов"])}`);
   if (m) parts.push(`${m} ${plural(m, ["минуту", "минуты", "минут"])}`);
   return parts.join(" ") || "1 минуту";
+}
+
+/** Минуты → «1 hour», «30 minutes» (этап 33). */
+function humanDelayEnMinutes(min: number): string {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  const parts: string[] = [];
+  if (h) parts.push(`${h} hour${h > 1 ? "s" : ""}`);
+  if (m) parts.push(`${m} minute${m > 1 ? "s" : ""}`);
+  return parts.join(" ") || "1 minute";
 }
 
 const skill: Skill = {
@@ -65,7 +89,7 @@ const skill: Skill = {
     const t = norm(text);
 
     // отложенное выключение/перезагрузка — ПЕРВЫМ: забирает у brain.ts
-    // только фразы с «через N»; обычное «выключи компьютер» остаётся ядру
+    // только фразы с «через»; обычное «выключи компьютер» остаётся ядру
     if (/выключи|перезагруз|выруб|shutdown/i.test(t)) {
       const delay = parseDelay(t);
       if (delay) {
@@ -77,10 +101,25 @@ const skill: Skill = {
     if (/(сколько|есть ли|хватит ли)\s+(свободного\s+)?места|место на диск|статус диск|проверь диск|емкость диск/.test(t)) {
       return { kind: "sysDisk", params: {}, reply: "" };
     }
-    if (/температур/.test(t)) {
+    if (/температур|temperature/.test(t)) {
       return { kind: "sysTemp", params: {}, reply: "" };
     }
     if (/^(как (там )?(компьютер|комп|пк)|полный статус( системы)?|вс[её] ли в порядке|как ты себя чувств)/.test(t)) {
+      return { kind: "sysStatus", params: {}, reply: "" };
+    }
+    // английские команды (этап 33)
+    let m = t.match(/(?:shut ?down|turn off|restart|reboot)(?: the)? (?:computer|pc|machine) in\s+(.+)$/);
+    if (m) {
+      const delay = parseDelayEn(m[1]);
+      if (delay) {
+        const action = /restart|reboot/.test(t) ? "restart" : "shutdown";
+        return { kind: "delayedPower", params: { action, minutes: delay }, reply: "" };
+      }
+    }
+    if (/space (on|left on) (the )?disks?|disk (space|usage)|how much (free )?space/.test(t)) {
+      return { kind: "sysDisk", params: {}, reply: "" };
+    }
+    if (/^(how('s| is) (the |my )?(computer|pc|machine)|full (system )?status|system status|how are you doing(,? (computer|artus))?)$/.test(t)) {
       return { kind: "sysStatus", params: {}, reply: "" };
     }
     return null;
@@ -101,14 +140,14 @@ const skill: Skill = {
           const disks = await invoke<DiskInfo[]>("sys_disk");
           const lines = disks.map((d) => {
             const usedPct = Math.round((1 - d.free_gb / d.total_gb) * 100);
-            return `• ${d.drive}: свободно ${d.free_gb.toFixed(1)} из ${d.total_gb.toFixed(1)} ГБ (${usedPct}% занято)`;
+            return `• ${d.drive}: ${L("свободно", "free")} ${d.free_gb.toFixed(1)} ${L("из", "of")} ${d.total_gb.toFixed(1)} GB (${usedPct}% ${L("занято", "used")})`;
           });
           ctx.logChat("artus", `Диски: ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb} ГБ`).join(", ")}`, true, "sysmon:disk");
-          ctx.reply(lines.join("\n"), "ok", `Свободно ${disks[0].free_gb.toFixed(0)} из ${disks[0].total_gb.toFixed(0)} гигабайт на диске Ц`);
+          ctx.reply(lines.join("\n"), "ok", L(`${disks[0].free_gb.toFixed(0)} из ${disks[0].total_gb.toFixed(0)} гигабайт свободно на диске Ц`, `${disks[0].free_gb.toFixed(0)} of ${disks[0].total_gb.toFixed(0)} gigabytes free on drive C`));
           return true;
         } catch (e) {
           ctx.logChat("artus", `Диски: не удалось (${e})`, false, "sysmon:disk");
-          ctx.reply("Не смог узнать состояние дисков.", "error");
+          ctx.reply(L("Не смог узнать состояние дисков.", "Could not check the disks."), "error");
           return true;
         }
       }
@@ -117,7 +156,7 @@ const skill: Skill = {
         const temp = await invoke<number | null>("sys_temp").catch(() => "err" as const);
         if (typeof temp === "number") {
           ctx.logChat("artus", `Температура: ${temp}°C`, true, "sysmon:temp");
-          ctx.reply(`Температура системы: ${temp}°C`, "ok", `Температура ${temp} градусов`);
+          ctx.reply(`${L("Температура системы", "System temperature")}: ${temp}°C`, "ok", `${L("Температура", "Temperature")} ${temp} ${L("градусов", "degrees")}`);
         } else {
           ctx.logChat(
             "artus",
@@ -125,7 +164,7 @@ const skill: Skill = {
             false,
             "sysmon:temp",
           );
-          ctx.reply("Датчик температуры недоступен — платформа его не отдаёт. Это норма для многих десктопов.", "");
+          ctx.reply(L("Датчик температуры недоступен — платформа его не отдаёт. Это норма для многих десктопов.", "The temperature sensor is unavailable — the platform does not expose it. This is normal for many desktops."), "");
         }
         return true;
       }
@@ -156,7 +195,7 @@ const skill: Skill = {
         }
         ctx.typing(false);
         if (!sys && !disks && temp === null) {
-          ctx.reply("Систему проверить не удалось — ни один компонент не ответил.", "error");
+          ctx.reply(L("Систему проверить не удалось — ни один компонент не ответил.", "Could not check the system — no component responded."), "error");
           return true;
         }
         const lines: string[] = [];
@@ -164,21 +203,21 @@ const skill: Skill = {
           const memUsed = sys.mem_total_gb !== null && sys.mem_free_gb !== null
             ? (sys.mem_total_gb - sys.mem_free_gb).toFixed(1) : "?";
           lines.push(
-            `Компьютер: ${sys.computer} (пользователь ${sys.user})`,
-            `CPU: ${sys.cpu_load ?? "?"}% загрузка`,
-            `Память: ${memUsed} / ${sys.mem_total_gb ?? "?"} ГБ занято`,
+            L("Компьютер", "Computer") + `: ${sys.computer} (${L("пользователь", "user")} ${sys.user})`,
+            `CPU: ${sys.cpu_load ?? "?"}% ${L("загрузка", "load")}`,
+            L("Память", "Memory") + `: ${memUsed} / ${sys.mem_total_gb ?? "?"} GB`,
           );
           if (sys.battery_percent !== null) {
-            lines.push(`Батарея: ${sys.battery_percent}%${sys.battery_charging ? " (заряжается)" : ""}`);
+            lines.push(L("Батарея", "Battery") + `: ${sys.battery_percent}%${sys.battery_charging ? L(" (заряжается)", " (charging)") : ""}`);
           }
         }
         if (disks) {
           for (const d of disks) {
             const usedPct = Math.round((1 - d.free_gb / d.total_gb) * 100);
-            lines.push(`Диск ${d.drive}: свободно ${d.free_gb.toFixed(1)} из ${d.total_gb.toFixed(1)} ГБ (${usedPct}% занято)`);
+            lines.push(`${L("Диск", "Disk")} ${d.drive}: ${L("свободно", "free")} ${d.free_gb.toFixed(1)} / ${d.total_gb.toFixed(1)} GB (${usedPct}% ${L("занято", "used")})`);
           }
         }
-        lines.push(`Температура: ${temp !== null ? `${temp}°C` : "датчик недоступен"}`);
+        lines.push(`${L("Температура", "Temperature")}: ${temp !== null ? `${temp}°C` : L("датчик недоступен", "sensor unavailable")}`);
         const spoken = sys
           ? `Процессор загружен на ${sys.cpu_load ?? 0} процентов, температура ${temp !== null ? `${temp} градусов` : "неизвестна"}`
           : lines[0];
@@ -189,19 +228,22 @@ const skill: Skill = {
       case "delayedPower": {
         const action = String(intent.params.action ?? "shutdown") === "restart" ? "restart" : "shutdown";
         const minutes = Math.max(1, Math.round(Number(intent.params.minutes) || 0));
-        const label = action === "restart" ? "Перезагрузить" : "Выключить";
-        if (await ctx.askConfirm(`${label} компьютер через ${humanDelay(minutes)}?`)) {
+        const label = L(action === "restart" ? "Перезагрузить" : "Выключить", action === "restart" ? "Restart" : "Shut down");
+        const inMin = L(`через ${humanDelay(minutes)}`, `in ${humanDelayEnMinutes(minutes)}`);
+        if (await ctx.askConfirm(`${label} ${L("компьютер", "the computer")} ${inMin}?`)) {
           try {
             await invoke("power_action", { action, confirmed: true, delaySecs: minutes * 60 });
             ctx.logChat("artus", `${label} запланировано через ${humanDelay(minutes)} (shutdown /t ${minutes * 60})`, true, "sysmon:delayed");
             ctx.reply(
-              `${label === "Перезагрузить" ? "Перезагрузка" : "Выключение"} запланировано через ${humanDelay(minutes)}. Отменить — скажите «отмени выключение».`,
+              action === "restart"
+                ? L(`Перезагрузка запланирована через ${humanDelay(minutes)}. Отменить — скажите «отмени выключение».`, `Restart scheduled ${inMin}. To cancel, say «cancel the shutdown».`)
+                : L(`Выключение запланировано через ${humanDelay(minutes)}. Отменить — скажите «отмени выключение».`, `Shutdown scheduled ${inMin}. To cancel, say «cancel the shutdown».`),
               "ok",
-              `Запланировала через ${humanDelay(minutes)}`,
+              L(`Запланировала через ${humanDelay(minutes)}`, `Scheduled ${inMin}`),
             );
           } catch (e) {
             ctx.logChat("artus", `Отложенное ${action}: не удалось (${e})`, false, "sysmon:delayed");
-            ctx.reply(`Не смог запланировать: ${e}`, "error");
+            ctx.reply(`${L("Не смог запланировать", "Could not schedule")}: ${e}`, "error");
           }
         } else {
           ctx.logChat("artus", `Отложенное ${action} через ${humanDelay(minutes)}: пользователь отменил`, true, "sysmon:delayed:declined");
