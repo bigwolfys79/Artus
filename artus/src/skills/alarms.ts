@@ -1,0 +1,255 @@
+/**
+ * Этап 13: будильники, повторяющиеся напоминания и рутины по времени.
+ * «разбуди в 7:30», «напоминай пить воду каждый час», «каждый день в 9:00 — работа»
+ * (рутина ссылается на пользовательскую команду из этапа 8).
+ * Переживают перезапуск (localStorage), проверка раз в 20 секунд.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Intent } from "../brain";
+import { speak } from "../tts";
+import { registerSkill } from "./registry";
+import type { Skill, SkillContext } from "./types";
+import { runCommandByName } from "./userCommands";
+
+interface Alarm { h: number; m: number; text: string; enabled: boolean }
+interface Routine { h: number; m: number; command: string; lastRun: number }
+
+const ALARM_KEY = "artus.alarms";
+const ROUTINE_KEY = "artus.routines";
+
+function loadAlarms(): Alarm[] {
+  try { return JSON.parse(localStorage.getItem(ALARM_KEY) ?? "[]") as Alarm[]; } catch { return []; }
+}
+function saveAlarms(a: Alarm[]): void { localStorage.setItem(ALARM_KEY, JSON.stringify(a)); }
+function loadRoutines(): Routine[] {
+  try { return JSON.parse(localStorage.getItem(ROUTINE_KEY) ?? "[]") as Routine[]; } catch { return []; }
+}
+function saveRoutines(r: Routine[]): void { localStorage.setItem(ROUTINE_KEY, JSON.stringify(r)); }
+
+const REPEAT_KEY = "artus.repeatReminders";
+interface RepeatReminder { everyMs: number; text: string; nextAt: number }
+function loadRepeats(): RepeatReminder[] {
+  try { return JSON.parse(localStorage.getItem(REPEAT_KEY) ?? "[]") as RepeatReminder[]; } catch { return []; }
+}
+function saveRepeats(r: RepeatReminder[]): void { localStorage.setItem(REPEAT_KEY, JSON.stringify(r)); }
+
+let ctxRef: SkillContext | null = null;
+let lastMinuteChecked = -1;
+
+function hhmm(h: number, m: number): string {
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function tick(): void {
+  const now = new Date();
+  const minute = now.getHours() * 60 + now.getMinutes();
+  if (minute === lastMinuteChecked) return;
+  lastMinuteChecked = minute;
+  const ctx = ctxRef;
+  if (!ctx) return;
+
+  // будильники: срабатывают в свою минуту
+  let alarms = loadAlarms();
+  let changed = false;
+  for (const a of alarms) {
+    if (!a.enabled || a.h * 60 + a.m !== minute) continue;
+    const msg = `⏰ Будильник ${hhmm(a.h, a.m)}: ${a.text || "подъём!"}`;
+    ctx.addMsg("artus", msg, "ok");
+    speak(msg, true);
+    void invoke("notify", { title: "АРТУС · будильник", body: a.text || "Подъём!" }).catch(() => {});
+    a.enabled = false; // одноразовый: прозвенел — выключился
+    changed = true;
+  }
+  if (changed) saveAlarms(alarms);
+
+  // повторяющиеся напоминания
+  const nowMs = Date.now();
+  let repeats = loadRepeats();
+  let rchanged = false;
+  for (const r of repeats) {
+    if (r.nextAt > nowMs) continue;
+    const msg = `⏰ ${r.text}`;
+    ctx.addMsg("artus", msg, "ok");
+    speak(msg, true);
+    void invoke("notify", { title: "АРТУС · напоминание", body: r.text }).catch(() => {});
+    while (r.nextAt <= nowMs) r.nextAt += r.everyMs;
+    rchanged = true;
+  }
+  if (rchanged) saveRepeats(repeats);
+
+  // рутины: команда пользователя в заданное время, раз в сутки
+  let routines = loadRoutines();
+  let ch2 = false;
+  for (const rt of routines) {
+    if (rt.h * 60 + rt.m !== minute) continue;
+    if (nowMs - rt.lastRun < 20 * 3600_000) continue;
+    const intent = runCommandByName(rt.command);
+    if (intent) {
+      ctx.addMsg("artus", `⏰ Рутина «${rt.command}» — запускаю.`, "ok");
+      void ctx.runIntent(intent);
+    } else {
+      ctx.addMsg("artus", `Рутина «${rt.command}»: команда не найдена — удалите её.`, "error");
+    }
+    rt.lastRun = nowMs;
+    ch2 = true;
+  }
+  if (ch2) saveRoutines(routines);
+}
+
+function parseHm(h: string, m: string): { h: number; m: number } | null {
+  const H = parseInt(h, 10);
+  const M = parseInt(m, 10);
+  if (Number.isNaN(H) || Number.isNaN(M) || H > 23 || M > 59) return null;
+  return { h: H, m: M };
+}
+
+function parseDuration(text: string): number | null {
+  const m = text.match(/(\d+|[а-яё ]+?)\s*(минут\w*|час\w*)/i);
+  if (!m) return null;
+  let n = 0;
+  const RU: Record<string, number> = { "пять": 5, "десять": 10, "пятнадцать": 15, "двадцать": 20, "тридцать": 30, "полчаса": 30 };
+  if (/^\d+$/.test(m[1].trim())) n = parseInt(m[1].trim(), 10);
+  else if (RU[m[1].trim()]) n = RU[m[1].trim()];
+  else if (m[1].includes("полчаса")) n = 30;
+  if (!n) return null;
+  return m[2].toLowerCase().startsWith("час") ? n * 3600_000 : n * 60_000;
+}
+
+const skill: Skill = {
+  id: "alarms",
+  name: "Будильники и рутины",
+  desc: "«разбуди в 7:30», «напоминай каждый час», «каждый день в 9:00 — работа»",
+
+  match(text: string): Intent | null {
+    const t = text.toLowerCase().replace(/ё/g, "е");
+    let m = t.match(/^(?:разбуди(?: меня)?|будильник)(?:\s+(?:в|на))?\s+(\d{1,2})[:.](\d{2})(?:\s+(.*))?$/);
+    if (m) {
+      const hm = parseHm(m[1], m[2]);
+      if (hm) return { kind: "alarm", params: { h: hm.h, m: hm.m, text: (m[3] ?? "").trim() }, reply: "" };
+    }
+    if (/^(мои будильники|список будильников|какие будильники)$/.test(t)) {
+      return { kind: "myAlarms", params: {}, reply: "" };
+    }
+    m = t.match(/^(?:отмени|убери|выключи|сними)\s+будильник(?:\s+(?:в|на))?\s+(\d{1,2})[:.](\d{2})$/);
+    if (m) {
+      const hm = parseHm(m[1], m[2]);
+      if (hm) return { kind: "delAlarm", params: { h: hm.h, m: hm.m }, reply: "" };
+    }
+    // повторяющееся напоминание: «напоминай пить воду каждый час»
+    m = t.match(/^(?:напоминай|повторяй)\s+(.+?)\s+каждые?\s+(.+)$/);
+    if (m) {
+      const d = parseDuration(m[2]);
+      if (d) return { kind: "repeatReminder", params: { every: d, text: m[1] }, reply: "" };
+    }
+    // рутина: «каждый день в 9:00 — работа»
+    m = t.match(/^каждый день в (\d{1,2})[:.](\d{2})\s*(?:—|–|-|:)?\s*(.+)$/);
+    if (m) {
+      const hm = parseHm(m[1], m[2]);
+      if (hm) return { kind: "routine", params: { h: hm.h, m: hm.m, command: m[3].trim() }, reply: "" };
+    }
+    if (/^(мои рутины|список рутин|какие рутины)$/.test(t)) {
+      return { kind: "myRoutines", params: {}, reply: "" };
+    }
+    m = t.match(/^удали рутину\s+(.+)$/);
+    if (m) return { kind: "delRoutine", params: { command: m[1].trim() }, reply: "" };
+    return null;
+  },
+
+  tools: [
+    { sig: "alarm {at, text}", desc: "будильник на сегодня: at — «HH:MM», text — подпись (опционально)" },
+    { sig: "myAlarms {}", desc: "показать будильники" },
+    { sig: "delAlarm {at}", desc: "отменить будильник; at — «HH:MM»" },
+    { sig: "routine {time, command}", desc: "рутина: каждый день в time («HH:MM») выполнять сохранённую команду пользователя по имени command" },
+  ],
+  kinds: ["alarm", "myAlarms", "delAlarm", "routine", "myRoutines", "delRoutine", "repeatReminder"],
+
+  async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
+    switch (intent.kind) {
+      case "alarm": {
+        const h = Number(intent.params.h);
+        const m = Number(intent.params.m);
+        const text = String(intent.params.text ?? "");
+        const list = loadAlarms();
+        list.push({ h, m, text, enabled: true });
+        saveAlarms(list);
+        ctx.reply(`Будильник на ${hhmm(h, m)} поставил${text ? `: ${text}` : ""}.`, "ok", `Будильник на ${hhmm(h, m)}`);
+        return true;
+      }
+      case "myAlarms": {
+        const list = loadAlarms().filter((a) => a.enabled);
+        ctx.addMsg(
+          "artus",
+          list.length
+            ? `Будильники:\n${list.map((a) => `• ${hhmm(a.h, a.m)}${a.text ? ` — ${a.text}` : ""}`).join("\n")}`
+            : "Будильников нет. Скажите «разбуди в 7:30».",
+          "ok",
+        );
+        ctx.reply("", "ok", `Активных будильников: ${list.length}`);
+        return true;
+      }
+      case "delAlarm": {
+        const h = Number(intent.params.h);
+        const m = Number(intent.params.m);
+        const list = loadAlarms().filter((a) => !(a.h === h && a.m === m && a.enabled));
+        saveAlarms(list);
+        ctx.reply(`Будильник на ${hhmm(h, m)} отменил.`, "ok", "Будильник отменил");
+        return true;
+      }
+      case "repeatReminder": {
+        const every = Number(intent.params.every);
+        const text = String(intent.params.text ?? "Напоминание");
+        if (every > 0) {
+          const repeats = loadRepeats();
+          repeats.push({ everyMs: every, text, nextAt: Date.now() + every });
+          saveRepeats(repeats);
+          const min = Math.round(every / 60000);
+          ctx.reply(`Буду напоминать «${text}» каждые ${min} мин.`, "ok", `Буду напоминать каждые ${min} минут`);
+          return true;
+        }
+        return false;
+      }
+      case "routine": {
+        const h = Number(intent.params.h);
+        const m = Number(intent.params.m);
+        const command = String(intent.params.command ?? "").trim();
+        if (!runCommandByName(command)) {
+          ctx.reply(`Команды «${command}» нет. Сначала создайте её: «запомни команду …».`, "error");
+          return true;
+        }
+        const routines = loadRoutines().filter((r) => r.command !== command);
+        routines.push({ h, m, command, lastRun: 0 });
+        saveRoutines(routines);
+        ctx.reply(`Рутина: каждый день в ${hhmm(h, m)} — «${command}».`, "ok", `Рутину на ${hhmm(h, m)} поставил`);
+        return true;
+      }
+      case "myRoutines": {
+        const list = loadRoutines();
+        ctx.addMsg(
+          "artus",
+          list.length
+            ? `Рутины:\n${list.map((r) => `• ${hhmm(r.h, r.m)} — «${r.command}»`).join("\n")}`
+            : "Рутин нет. Скажите «каждый день в 9:00 — работа».",
+          "ok",
+        );
+        ctx.reply("", "ok", `Рутин: ${list.length}`);
+        return true;
+      }
+      case "delRoutine": {
+        const command = String(intent.params.command ?? "");
+        saveRoutines(loadRoutines().filter((r) => r.command !== command));
+        ctx.reply(`Рутину «${command}» удалил.`, "ok", "Рутину удалил");
+        return true;
+      }
+      default:
+        return false;
+    }
+  },
+
+  init(ctx: SkillContext): void {
+    ctxRef = ctx;
+    window.setInterval(tick, 20_000);
+  },
+};
+
+registerSkill(skill);

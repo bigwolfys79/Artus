@@ -1,0 +1,129 @@
+//! «Включи музыку на ютубе / на твиче» → сразу играет первый результат.
+//! YouTube: страница поиска → первый videoId → youtube.com/watch?v=…
+//! Twitch: публичный GQL (client-id веб-приложения) → первый канал →
+//! twitch.tv/<login> — трансфер стартует сам.
+//! Если разбор не удался, фронтенд откатывается на страницу результатов.
+
+use crate::util::CreationFlags;
+use serde_json::json;
+use std::time::Duration;
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Все «videoRenderer» на странице результатов: (id, название) по порядку.
+fn collect_videos(html: &str) -> Vec<(String, String)> {
+    const MARKER: &str = r#""videoRenderer":{"videoId":""#;
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(found) = html[pos..].find(MARKER) {
+        let abs = pos + found + MARKER.len();
+        let id: String = html[abs..].chars().take_while(|c| *c != '"').collect();
+        if id.len() != 11 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            pos = abs;
+            continue;
+        }
+        let title = html[abs..]
+            .find(r#""title":{"runs":[{"text":""#)
+            .and_then(|p| {
+                let ts = abs + p + r#""title":{"runs":[{"text":""#.len();
+                let raw: String = html[ts..].chars().take_while(|c| *c != '"').collect();
+                (!raw.is_empty()).then(|| raw)
+            })
+            .unwrap_or_else(|| "ролик".into())
+            .replace(r"\u0026", "&")
+            .replace(r#"\""#, "\"")
+            .replace("\\/", "/");
+        out.push((id, title));
+        pos = abs;
+    }
+    out
+}
+
+/// Открыть ролик с порядковым номером `skip` (0 — первый, 1 — «следующий»).
+fn yt_play_blocking(query: &str, skip: u32) -> Result<String, String> {
+    let url = format!("https://www.youtube.com/results?search_query={}", urlencode(query));
+    let resp = ureq::get(&url)
+        .set(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        )
+        .set("Accept-Language", "ru,en;q=0.8")
+        .timeout(Duration::from_secs(20))
+        .call()
+        .map_err(|e| format!("youtube не ответил: {e}"))?;
+    let html = resp.into_string().map_err(|e| format!("ответ youtube: {e}"))?;
+    let videos = collect_videos(&html);
+    let (id, title) = videos
+        .get(skip as usize)
+        .ok_or("по этому запросу больше нечего включать")?;
+    let watch = format!("https://www.youtube.com/watch?v={id}");
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", &watch])
+        .creation_flags(0x08000000)
+        .spawn()
+        .map_err(|e| format!("не открыть браузер: {e}"))?;
+    Ok(title.clone())
+}
+
+/// Найти ролик по запросу и открыть. `skip` — сколько результатов пропустить
+/// («следующий» = 1). Возвращает название.
+#[tauri::command]
+pub async fn yt_play(query: String, skip: Option<u32>) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || yt_play_blocking(&query, skip.unwrap_or(0)))
+        .await
+        .map_err(|e| format!("задача отменена: {e}"))?
+}
+
+const TWITCH_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+
+/// Первый канал Twitch по запросу, начиная с позиции `skip` («следующий» = 1).
+fn first_twitch_channel(query: &str, skip: u32) -> Result<(String, String), String> {
+    let gql = format!(
+        "{{ searchFor(userQuery: {}, platform: \"all\") {{ channels {{ items {{ login displayName }} }} }} }}",
+        serde_json::to_string(query).unwrap_or_else(|_| "\"\"".into())
+    );
+    let body = json!({ "query": gql });
+    let resp = ureq::post("https://gql.twitch.tv/gql")
+        .set("client-id", TWITCH_CLIENT_ID)
+        .timeout(Duration::from_secs(15))
+        .send_json(body)
+        .map_err(|e| format!("twitch не ответил: {e}"))?;
+    let v: serde_json::Value = resp.into_json().map_err(|e| format!("ответ twitch: {e}"))?;
+    let items = v["data"]["searchFor"]["channels"]["items"]
+        .as_array()
+        .ok_or("twitch вернул неожиданный ответ")?;
+    let first = items
+        .get(skip as usize)
+        .ok_or("на twitch больше нечего включать")?;
+    let login = first["login"].as_str().ok_or("у канала нет логина")?;
+    let name = first["displayName"].as_str().unwrap_or(login);
+    Ok((login.to_string(), name.to_string()))
+}
+
+/// «Включи … на твиче»: открыть канал с номером `skip` — трансляция заиграет сама.
+#[tauri::command]
+pub async fn twitch_play(query: String, skip: Option<u32>) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let (login, name) = first_twitch_channel(&query, skip.unwrap_or(0))?;
+        let url = format!("https://www.twitch.tv/{login}");
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("не открыть браузер: {e}"))?;
+        Ok::<String, String>(name.to_string())
+    })
+    .await
+    .map_err(|e| format!("задача отменена: {e}"))?
+}

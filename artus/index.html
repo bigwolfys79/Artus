@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>АРТУС</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- ── Нейро-ядро (анимация + статус; перетаскивание окна) ── -->
+      <section id="core" data-tauri-drag-region>
+        <canvas id="neural"></canvas>
+        <div id="coreOverlay">
+          <h1>АРТУС</h1>
+          <div id="stateLabel">готов</div>
+          <div id="statusLine">личный ассистент · готов</div>
+        </div>
+      </section>
+
+      <!-- ── Чат: скрыт по умолчанию, «покажи свой чат» ── -->
+      <div id="chatPanel" class="hidden">
+        <section id="chatWrap">
+          <main id="chat"></main>
+        </section>
+
+        <!-- ── Ввод ── -->
+        <footer>
+          <div id="confirmBar" class="hidden">
+            <span id="confirmText"></span>
+            <button id="confirmYes">Да</button>
+            <button id="confirmNo">Отмена</button>
+          </div>
+          <div id="suggestions"></div>
+          <div class="input-row">
+            <button id="btnMic" class="icon-btn" title="Голосовой ввод: нажмите — говорите, нажмите ещё раз — отправить (офлайн)">🎙</button>
+            <input id="input" type="text" placeholder="Скажите или напишите команду…" autocomplete="off" />
+            <button id="btnSend" title="Отправить">➤</button>
+            <button id="btnTts" class="icon-btn active" title="Голосовые ответы">🔊</button>
+            <button id="btnSettings" class="icon-btn" title="Настройки (откроются отдельным окном)">⚙</button>
+          </div>
+        </footer>
+      </div>
+
+      <!-- ── Диалог разрешения на сканирование программ ── -->
+      <div id="permissionDialog" class="hidden">
+        <div class="perm-card">
+          <h3>Разрешить сканирование программ?</h3>
+          <p>АРТУС соберёт <b>только названия</b> ярлыков из меню «Пуск», чтобы запускать
+          любые программы голосом — например, «запусти Steam». Файлы и содержимое программ
+          не читаются, данные никуда не отправляются.</p>
+          <div class="perm-actions">
+            <button id="permAllow">Разрешить</button>
+            <button id="permDeny">Не сейчас</button>
+          </div>
+        </div>
+      </div>
+
+      <aside id="helpPanel" class="hidden">
+        <h2>АРТУС — что я умею</h2>
+        <section>
+          <h3>🖥 ПК</h3>
+          <ul>
+            <li>«запусти стим» / «открой хром» — любая программа из меню Пуск</li>
+            <li>«открой youtube.com» / «открой сайт твич»</li>
+            <li>«найди в интернете беспроводные наушники»</li>
+            <li>«погода в Москве», «погода завтра»</li>
+            <li>«громче» / «тише» / «выключи звук» / «яркость 50»</li>
+            <li>«пауза» / «продолжай» / «перемотай на минуту вперед» — видео в фокусе</li>
+            <li>«разверни видео» / «выйди из полного экрана» — фулскрин плеера</li>
+            <li>«скриншот», «процессы», «убей процесс notepad»</li>
+            <li>«статус системы», «выключи компьютер», «заблокируй»</li>
+          </ul>
+        </section>
+        <section>
+          <h3>📺 Видео голосом</h3>
+          <ul>
+            <li>«включи музыку на ютубе» — сразу играет первый ролик</li>
+            <li>«следующий» / «дальше» — следующий по запросу</li>
+            <li>«разверни видео» — двойной клик по плееру (YouTube, VK, IptvPlayer…)</li>
+            <li>«перемотай назад на 30 секунд», «промотай на 2 минуты вперед»</li>
+          </ul>
+        </section>
+        <section>
+          <h3>📱 Телефон (через ADB)</h3>
+          <ul>
+            <li>«статус телефона», «позвони +7916…», «напиши … сообщение»</li>
+            <li>«открой whatsapp на телефоне», «скрин с телефона»</li>
+          </ul>
+        </section>
+        <section>
+          <h3>🧠 Умный режим</h3>
+          <ul>
+            <li>любая свободная фраза — «включи что-нибудь спокойное»</li>
+            <li>диалог с контекстом: «а теперь погоду, но на завтра»</li>
+            <li>«забудь разговор» — очистить контекст</li>
+          </ul>
+        </section>
+        <section>
+          <h3>🧩 Модули</h3>
+          <ul>
+            <li>«запомни …» / «что ты помнишь про …» — постоянная память</li>
+            <li>«диктуй» — голос печатается в активное окно (Ctrl+Alt+D — стоп)</li>
+            <li>«запомни команду „работа“: открой почту и погоду» — своя команда</li>
+            <li>«сверни всё» / «закрой окно» / «кликни 100, 200»</li>
+            <li>«напомни через 10 минут выключить плиту» / «разбуди в 7:30»</li>
+            <li>«что в документах про …» — поиск по библиотеке</li>
+            <li>«включи пульт» — телефон как микрофон по Wi-Fi</li>
+            <li>Перебивание голосом: громко скажите во время ответа — я замолчу</li>
+          </ul>
+        </section>
+        <section>
+          <h3>⌨ Горячие клавиши</h3>
+          <ul>
+            <li><b>Ctrl+Alt+A</b> — показать/скрыть АРТУСА</li>
+            <li><b>Ctrl+Alt+D</b> — вкл/выкл диктовку</li>
+            <li><b>Ctrl+Alt+M</b> — пауза прослушивания (приватность)</li>
+          </ul>
+        </section>
+        <button id="helpClose">Закрыть</button>
+      </aside>
+      <aside id="settingsPanel" class="hidden">
+        <h2>Настройки</h2>
+        <div id="settingsBody">
+          <section>
+            <h3>🎙 Речь и голос</h3>
+            <label>Распознавание речи (Whisper-совместимый API)
+              <input id="setSttUrl" placeholder="https://api.openai.com" />
+            </label>
+            <label>API-ключ для распознавания
+              <input id="setSttKey" type="password" placeholder="sk-…" />
+            </label>
+            <label>Голос ответов
+              <select id="setTtsMode">
+                <option value="silero">Силеро — естественный голос, ударения (офлайн)</option>
+                <option value="piper">Piper — быстрый локальный (проще качество)</option>
+                <option value="edge">Голос Джарвиса (Edge, нужен интернет)</option>
+                <option value="off">Без озвучки</option>
+              </select>
+            </label>
+            <label>Голос Силеро
+              <select id="setSileroVoice">
+                <option value="baya">Baya — женский, спокойный</option>
+                <option value="xenia">Xenia — женский, мягкий</option>
+                <option value="kseniya">Kseniya — женский, бодрый</option>
+                <option value="eugene">Eugene — мужской</option>
+                <option value="aidar">Aidar — мужской, низкий</option>
+              </select>
+            </label>
+            <label>Тембр локального голоса (Piper)
+              <select id="setPiperVoice"></select>
+            </label>
+            <label>Скорость речи
+              <select id="setSpeechRate">
+                <option value="0.75">Медленнее (0.75×)</option>
+                <option value="1">Обычная (1×)</option>
+                <option value="1.25">Быстрее (1.25×)</option>
+                <option value="1.5">Ещё быстрее (1.5×)</option>
+                <option value="2">Очень быстро (2×)</option>
+              </select>
+            </label>
+            <label>Громкость речи
+              <select id="setSpeechVolume">
+                <option value="0.4">Тихо (40%)</option>
+                <option value="0.7">Средне (70%)</option>
+                <option value="1">Полная (100%)</option>
+              </select>
+            </label>
+            <label class="check">
+              <input id="setWake" type="checkbox" /> Голосовая активация «Артус, …»
+              (постоянное прослушивание; пауза — Ctrl+Alt+M)
+            </label>
+            <label class="check">
+              <input id="setBargeIn" type="checkbox" /> Перебивание голосом: громко
+              скажите во время ответа — АРТУС замолчит и дослушает команду
+            </label>
+            <label>Микрофон
+              <select id="setMic"></select>
+            </label>
+            <button id="setMicTest">Проверить микрофон (скажи что-нибудь)</button>
+            <label>Модель распознавания (whisper, офлайн)
+              <select id="setSttModel">
+                <option value="small">Small — быстрая, ~470 МБ (рекомендуется)</option>
+                <option value="base">Base — самая быстрая, ~142 МБ</option>
+                <option value="medium">Medium — точнее, ~1.5 ГБ</option>
+                <option value="large-v3-turbo">Large-v3 Turbo — самая точная, ~1.6 ГБ</option>
+              </select>
+            </label>
+            <label class="check">
+              <input id="setSttGpu" type="checkbox" /> Считать на видеокарте NVIDIA (GPU, если есть CUDA)
+            </label>
+            <p class="hint">Модель распознавания скачается автоматически при сохранении, если её нет. Отсутствующая модель CUDA-режима откатится на процессор.</p>
+          </section>
+
+          <section>
+            <h3>🧠 Умный режим</h3>
+            <label>Умный режим (свободная речь, локальная LLM)
+              <select id="setLlmMode">
+                <option value="off">Выключен (только команды по правилам)</option>
+                <option value="on">Включён (свободная речь и диалог)</option>
+              </select>
+            </label>
+            <label>Движок умного режима
+              <select id="setLlmEngine">
+                <option value="builtin">Встроенный (движок уже в программе)</option>
+                <option value="ollama">Ollama (если уже установлена)</option>
+              </select>
+            </label>
+            <label>Модель умного режима
+              <select id="setLlmModel">
+                <option value="qwen2.5-1.5b-instruct">Qwen 1.5B — быстрая, ~1.1 ГБ</option>
+                <option value="qwen3-4b-instruct-2507">Qwen 4B (2507) — умная и быстрая, ~2.4 ГБ (рекомендуется)</option>
+                <option value="qwen2.5-3b-instruct">Qwen 3B (старое поколение) — ~2 ГБ</option>
+              </select>
+            </label>
+            <p class="hint">Своя модель: скачайте любой GGUF (например, Qwen 3 с Hugging Face),
+            положите в папку моделей и нажмите «Обновить список» — она появится в списке выше.</p>
+            <button id="setLlmModelsOpen">Открыть папку моделей</button>
+            <button id="setLlmModelsReload">Обновить список моделей</button>
+          </section>
+
+          <section>
+            <h3>💻 Программы</h3>
+            <label class="check">
+              <input id="setScan" type="checkbox" /> Сканировать программы для запуска («запусти Steam»)
+            </label>
+            <button id="setRescan">Пересканировать программы</button>
+          </section>
+
+          <section>
+            <h3>🧩 Память</h3>
+            <label class="check">
+              👍 под ответами и «молодец» голосом — запоминают действия; выученное
+              выполняется мгновенно, без модели
+            </label>
+            <button id="setMemClear">Забыть выученное</button>
+            <p class="hint" id="factsCount"></p>
+            <button id="setFactsClear">Очистить постоянную память («запомни…»)</button>
+          </section>
+
+          <section>
+            <h3>⚙️ Модули (этапы 5–13)</h3>
+            <div id="skillList"></div>
+            <p class="hint">Пользовательские навыки — TOML-файлы: фраза-триггер → шаги каталога.</p>
+            <button id="setSkillsOpen">Открыть папку навыков</button>
+            <button id="setSkillsSample">Создать пример навыка</button>
+            <button id="setSkillsReload">Перечитать навыки</button>
+            <p class="hint" id="skillsStatus"></p>
+          </section>
+
+          <section>
+            <h3>📞 Пульт с телефона</h3>
+            <p class="hint" id="remoteStatus">Пульт выключен.</p>
+            <button id="setRemoteToggle">Включить / выключить пульт</button>
+            <p class="hint" id="remoteUrl"></p>
+          </section>
+
+          <section>
+            <h3>📚 Библиотека документов</h3>
+            <p class="hint" id="docsStatusText">Библиотека не индексирована.</p>
+            <button id="setDocsOpen">Открыть папку библиотеки</button>
+            <button id="setDocsReindex">Переиндексировать</button>
+          </section>
+
+          <section>
+            <h3>🗣 Свои команды</h3>
+            <div id="cmdList"></div>
+            <p class="hint">Создаются голосом в умном режиме: «запомни команду „работа“: открой почту и погоду».</p>
+          </section>
+
+          <section>
+            <h3>📱 Телефон и город</h3>
+            <label>Серийный номер телефона (adb devices), пусто = первый
+              <input id="setSerial" placeholder="напр. R58N123ABC" />
+            </label>
+            <label>Город по умолчанию (для погоды)
+              <input id="setCity" placeholder="напр. Москва" />
+            </label>
+          </section>
+        </div>
+        <div id="settingsFooter">
+          <button id="setSave">Сохранить</button>
+          <button id="setClose">Закрыть</button>
+        </div>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

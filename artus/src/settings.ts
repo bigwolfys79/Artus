@@ -1,0 +1,88 @@
+export type TtsMode = "silero" | "piper" | "edge" | "off";
+export type LlmMode = "off" | "on";
+export type LlmEngine = "builtin" | "ollama";
+
+export interface Settings {
+  sttUrl: string;
+  sttKey: string;
+  phoneSerial: string;
+  city: string;
+  ttsMode: TtsMode;
+  tts: boolean;
+  neuralTts: boolean;
+  piperVoice: string;
+  wakeMode: boolean;
+  llmMode: LlmMode;
+  llmEngine: LlmEngine;
+  llmModel: string;
+  speechRate: number;
+  speechVolume: number;
+  speechVolumeMigrated: boolean;
+  micDevice: string;
+  sttModel: string;
+  sttGpu: boolean;
+  sileroVoice: string;
+  /** Перебивание голосом во время ответа (barge-in). */
+  bargeIn: boolean;
+}
+
+const BUILTIN_MODELS = [
+  "qwen2.5-1.5b-instruct",
+  "qwen3-4b-instruct-2507",
+  "qwen2.5-3b-instruct",
+];
+
+const KEY = "artus.settings";
+
+export function loadSettings(): Settings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const s = { ...defaults(), ...JSON.parse(raw) } as Settings;
+      // миграция со старого формата: выключенная озвучка → режим "off"
+      if (!s.tts) s.ttsMode = "off";
+      // разовая миграция громкости: дефолт 100% оказался слишком громким
+      if (!s.speechVolumeMigrated) {
+        s.speechVolume = 0.7;
+        s.speechVolumeMigrated = true;
+      }
+      // миграция этапа 4: у встроенного движка только известные модели
+      // (плюс пользовательские GGUF из папки моделей — их не трогаем)
+      if (
+        s.llmEngine !== "ollama" &&
+        !BUILTIN_MODELS.includes(s.llmModel) &&
+        !s.llmModel.startsWith("custom:")
+      ) {
+        s.llmModel = "qwen2.5-1.5b-instruct";
+      }
+      return s;
+    }
+  } catch {
+    // ignore
+  }
+  return defaults();
+}
+
+function defaults(): Settings {
+  return {
+    sttUrl: "", sttKey: "", phoneSerial: "", city: "",
+    ttsMode: "silero", tts: true, neuralTts: true,
+    piperVoice: "ru_RU-denis-medium.onnx",
+    wakeMode: false,
+    llmMode: "off",
+    llmEngine: "builtin",
+    llmModel: "qwen2.5-1.5b-instruct",
+    speechRate: 1,
+    speechVolume: 0.7,
+    speechVolumeMigrated: false,
+    micDevice: "",
+    sttModel: "small",
+    sttGpu: true,
+    sileroVoice: "baya",
+    bargeIn: true,
+  };
+}
+
+export function saveSettings(s: Settings): void {
+  localStorage.setItem(KEY, JSON.stringify(s));
+}

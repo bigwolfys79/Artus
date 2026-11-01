@@ -1,0 +1,507 @@
+/**
+ * Умный режим (этап 4): всё, что не распознали регулярки brain.ts, уходит
+ * в локальную модель Ollama. Модель выбирает инструмент из каталога
+ * (действия = те же kind из brain.ts) или отвечает свободным текстом.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Intent, Kind } from "./brain";
+import { CORE_ACTIONS } from "./brain";
+import { loadSettings, type Settings } from "./settings";
+import { skillActions, skillPromptBlocks, skillTools } from "./skills/registry";
+
+export interface OllamaStatus {
+  server_up: boolean;
+  model_installed: boolean;
+  models: string[];
+}
+
+interface LlmDecision {
+  action: string;
+  args: Record<string, unknown>;
+  text?: string;
+  confirm?: boolean;
+  actions?: { action: string; args?: Record<string, unknown>; confirm?: boolean }[];
+}
+
+// ── Каталог инструментов (действие = kind из brain.ts) ──
+// dangerous: действие требует подтверждения — confirm подставляем сами,
+// модели доверяем только выбор инструмента, не решение о безопасности.
+interface Tool {
+  sig: string;
+  desc: string;
+  dangerous?: boolean;
+}
+
+const TOOLS: Tool[] = [
+  { sig: "openApp {name}", desc: "запустить программу по названию (name — как в меню «Пуск»)" },
+  { sig: "openUrl {url}", desc: "открыть сайт" },
+  { sig: "search {query}", desc: "поиск в интернете" },
+  { sig: "weather {city?, tomorrow?}", desc: "погода; city можно опустить — берётся город по умолчанию" },
+  { sig: "volume {action}", desc: "звук: action = up | down | mute" },
+  { sig: "volumeSet {level}", desc: "установить громкость точно в N% (0–100)" },
+  { sig: "volumeDelta {delta}", desc: "изменить громкость относительно текущей на N процентов (−100..100); «уменьши звук на 10%» → delta −10, «сделай потише на 15» → −15, «на 10% громче» → 10" },
+  { sig: "brightness {level}", desc: "яркость экрана, 0–100" },
+  { sig: "screenshot {}", desc: "скриншот экрана" },
+  { sig: "media {action, count}", desc: "пауза/перемотка видео в плеере, который сейчас в фокусе: action = pause | resume | forward | back; count — сколько шагов по 5 секунд (только для forward/back)" },
+  { sig: "processes {}", desc: "самые тяжёлые процессы" },
+  { sig: "listApps {}", desc: "показать список установленных программ («какие программы установлены», «есть ли у меня игры»)" },
+  { sig: "kill {target}", desc: "принудительно завершить процесс по имени", dangerous: true },
+  { sig: "power {action}", desc: "action = shutdown | restart | sleep | lock | abort — питание КОМПЬЮТЕРА, не АРТУСА", dangerous: true },
+  { sig: "exit {}", desc: "закрыть сам АРТУС («выключись», «выключи АРТУСА») — только когда просят закрыть ассистента, а не компьютер" },
+  { sig: "sysinfo {}", desc: "состояние системы (CPU, память, батарея)" },
+  { sig: "reminder {at, text}", desc: "напоминание; at — дата и время ISO 8601" },
+  { sig: "note {text}", desc: "сохранить заметку НА ПАМЯТЬ («запиши, что…»); сочинить стих, письмо, текст — это chat: ты пишешь сам и отдаёшь в text" },
+  { sig: "notes {}", desc: "показать заметки" },
+  { sig: "findFile {name, dir?}", desc: "найти файл по имени (dir — где искать)" },
+  { sig: "delete {path}", desc: "удалить файл или папку", dangerous: true },
+  { sig: "openPath {path}", desc: "открыть папку" },
+  { sig: "listDir {path}", desc: "показать содержимое папки" },
+  { sig: "clipboardWrite {text}", desc: "скопировать текст в буфер" },
+  { sig: "clipboardRead {}", desc: "прочитать буфер обмена" },
+  { sig: "phoneStatus {}", desc: "статус телефона (подключение, батарея)" },
+  { sig: "phoneCall {number}", desc: "позвонить по номеру", dangerous: true },
+  { sig: "phoneSms {number, text}", desc: "подготовить SMS на номер" },
+  { sig: "phoneOpenApp {package}", desc: "открыть приложение на телефоне по package" },
+  { sig: "phoneScreen {on}", desc: "включить (true) или погасить (false) экран телефона" },
+  { sig: "phoneShot {}", desc: "скриншот экрана телефона" },
+  { sig: "showChat {}", desc: "показать чат АРТУСа (по умолчанию он скрыт — окно-оверлей)" },
+  { sig: "hideChat {}", desc: "скрыть чат АРТУСа (вернуться в режим оверлея)" },
+  { sig: "openSettings {}", desc: "открыть окно настроек АРТУСа («открой свои настройки»)" },
+  { sig: "openHelp {}", desc: "открыть окно справки со списком всех возможностей АРТУСа («справка», «что ты умеешь подробно»)" },
+  { sig: "closeHelp {}", desc: "закрыть окно справки («закрой справку»)" },
+  { sig: "webAnswer {query}", desc: "быстрый ответ из интернета БЕЗ браузера: «найди, с каким счётом сыграл Спартак», результаты матчей, факты — поисковый запрос в query, ответ придёт голосом" },
+  { sig: "currencyRate {base, target?}", desc: "курс валюты: base — код (USD, EUR, KZT…), target — код, в которой считать (не указан — валюта страны пользователя). Для «курс доллара», «сколько стоит евро»" },
+  { sig: "chat {text}", desc: "обычный ответ без действия (вопросы, шутки, разговор)" },
+];
+
+const ACTIONS: ReadonlySet<string> = new Set(TOOLS.map((t) => t.sig.split(" ")[0]));
+
+/** Полный каталог: ядро + инструменты модулей (skills). */
+function allTools(): Tool[] {
+  return [...TOOLS, ...skillTools().map((t) => ({ sig: t.sig, desc: t.desc, dangerous: t.dangerous }))];
+}
+
+/** Все имена действий, которые модель вправе выбрать. */
+function allActions(): Set<string> {
+  return new Set([...ACTIONS, ...CORE_ACTIONS, ...skillActions()]);
+}
+
+/**
+ * JSON-схема для structured outputs: action зажат enum'ом каталога —
+ * грамматика движка физически не даст модели выбрать чужое имя.
+ * actions — массив шагов (этап 6): до 5 последовательных действий.
+ */
+function decisionSchema(): string {
+  const actions = [...allActions()];
+  const step = {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: actions },
+      args: { type: "object" },
+      confirm: { type: "boolean" },
+    },
+    required: ["action"],
+  };
+  return JSON.stringify({
+    type: "object",
+    properties: {
+      action: { type: "string", enum: [...actions, "chat"] },
+      args: { type: "object" },
+      text: { type: "string" },
+      confirm: { type: "boolean" },
+      actions: { type: "array", maxItems: 5, items: step },
+    },
+    required: ["action"],
+  });
+}
+
+async function systemPrompt(): Promise<string> {
+  const now = new Date().toLocaleString("ru-RU", { dateStyle: "full", timeStyle: "short" });
+  const tools = allTools().map((t) => `  ${t.sig} — ${t.desc}`).join("\n");
+  const promptBlocks = await skillPromptBlocks();
+  return [
+    "Ты АРТУС — голосовой ассистент на компьютере пользователя. Твоя задача: понять фразу и либо вызвать инструмент, либо просто ответить.",
+    "Отвечай ТОЛЬКО одним JSON-объектом без пояснений:",
+    '  {"action": "<имя>", "args": {...}} — выполнить действие;',
+    '  {"action": "chat", "text": "<ответ>"} — обычный ответ;',
+    '  {"action": "chain", "actions": [{"action": "<имя>", "args": {...}}, …]} — НЕСКОЛЬКО шагов подряд (до 5), когда пользователь просит именно последовательность: «найди отчёт, открой его и сделай скриншот». Не используй chain для одного действия.',
+    "Правила:",
+    "- Используй только инструменты из списка, ничего не выдумывай.",
+    "- Для вопросов, просьб рассказать/пошутить/просто поговорить — action \"chat\" с готовым ответом (отвечай по-русски, кратко, 1–3 предложения).",
+    "- ВАЖНО: рассказать что-то, пошутить, ответить на вопрос — это всегда \"chat\", программы для этого запускать нельзя. Действие — только когда пользователь хочет, чтобы компьютер что-то сделал.",
+    "- Не повторяй то, что уже сказал в этом разговоре: просят «ещё», «другой», «а теперь» — предложи новый вариант.",
+    "- Если просят сочинить (стихотворение, письмо, поздравление) — напиши сам и отдай в chat.",
+    "- НЕ перечисляй установленные программы в text: вопросы про приложения и игры решай вызовом listApps. Назвать 2–3 подходящих можно.",
+    "- listApps вызывай ТОЛЬКО когда прямо просят список. Пожелания вроде «хочу посмотреть кино», «включи что-нибудь», «чем открыть…» решай сам: найди подходящую программу в списке установленных и вызови openApp, либо открой подходящий сайт через openUrl.",
+    '  Пример: «хочу посмотреть кино», в списке есть VLC → {"action": "openApp", "args": {"name": "VLC media player"}}',
+    "- Если не уверен в точном названии программы — всё равно вызыви openApp с наиболее вероятным названием, система сама предложит варианты.",
+    "- Даты считай от текущего момента:",
+    `  сейчас: ${now}`,
+    "- Громкость: «уменьши/сделай тише на N%» → volumeDelta с отрицательным delta (−10 значит −10%); «на N% громче» → volumeDelta с положительным; «поставь громкость N» → volumeSet.",
+    "- ВАЖНО про delta: бери число ровно из фразы. «ещё меньше на 10» — это delta −10, а не −20; не суммируй с предыдущими шагами.",
+    "- Пользователь просит «запомни …» → remember; спрашивает «что ты помнишь / вспомни …» → recall.",
+    "- Просят сохранить свою команду («запомни команду …») → saveCommand с массивом фраз и шагами из этого каталога.",
+    '- Для опасных действий (kill, delete, power shutdown/restart/sleep, phoneCall) добавь "confirm": true.',
+    "Инструменты:",
+    tools,
+    promptBlocks,
+  ].filter(Boolean).join("\n");
+}
+
+// ── Подтверждения опасных действий (тексты как в brain.ts) ──
+function confirmLabel(action: Kind, args: Record<string, unknown>): string | undefined {
+  const s = (k: string) => String(args[k] ?? "");
+  switch (action) {
+    case "kill": return `Принудительно завершить процесс «${s("target")}»?`;
+    case "delete": return `Удалить «${s("path")}» безвозвратно?`;
+    case "phoneCall": return `Набрать номер ${s("number")} на телефоне?`;
+    case "power":
+      return { shutdown: "Выключить компьютер через 10 секунд?", restart: "Перезагрузить компьютер через 10 секунд?", sleep: "Усыпить компьютер?" }[s("action")];
+    default: return undefined;
+  }
+}
+
+const DANGEROUS_REPLIES: Partial<Record<Kind, string>> = {
+  kill: "Готовлю завершение процесса",
+  delete: "Готовлю удаление",
+  phoneCall: "Готовлю вызов",
+  power: "Готовлю действие с питанием",
+};
+
+// Обязательные аргументы: если модель их не дала — это не команда, а недоразумение.
+const REQUIRED_ARGS: Partial<Record<Kind, string[]>> = {
+  openApp: ["name"], openUrl: ["url"], search: ["query"], volume: ["action"],
+  media: ["action"],
+  volumeSet: ["level"], volumeDelta: ["delta"],
+  brightness: ["level"], kill: ["target"], power: ["action"], reminder: ["at"],
+  exit: [],
+  note: ["text"], findFile: ["name"], delete: ["path"], openPath: ["path"],
+  listDir: ["path"], clipboardWrite: ["text"], phoneCall: ["number"],
+  phoneSms: ["number", "text"], phoneOpenApp: ["package"], phoneScreen: ["on"],
+  // модули (этапы 5–13)
+  remember: ["text"], recall: ["query"],
+  saveCommand: ["name"], delCommand: ["name"],
+  alarm: ["at"], delAlarm: ["at"],
+  routine: ["time", "command"],
+  winAction: ["action"], mouseClick: ["x", "y"], mouseScroll: ["amount"],
+  searchDocs: ["query"], remoteMic: ["action"],
+};
+
+/** Решение модели → Intent для существующего исполнителя. */
+function intentFromDecision(dec: LlmDecision): Intent {
+  const action = dec.action.trim();
+  // цепочка шагов (этап 6): каждый шаг прогоняем через ту же нормализацию
+  if (action === "chain" || (Array.isArray(dec.actions) && dec.actions.length > 1)) {
+    const steps = (dec.actions ?? [])
+      .filter((s) => s && typeof s.action === "string")
+      .map((s) => intentFromDecision({ action: s.action, args: s.args ?? {}, confirm: s.confirm }))
+      .filter((i) => i.kind !== "chat");
+    if (steps.length >= 2) {
+      return { kind: "chain", params: {}, steps, reply: "" };
+    }
+    if (steps.length === 1) return steps[0];
+    return {
+      kind: "chat",
+      params: {},
+      reply: (dec.text ?? "").trim() || "Не разобрал шаги — повторите, пожалуйста.",
+    };
+  }
+  const known = allActions();
+  if (action === "chat" || (!ACTIONS.has(action) && !known.has(action))) {
+    const text = action === "chat" ? (dec.text ?? "").trim() : "";
+    const reply = text || "Что-то я потерял мысль — повторите, пожалуйста, вопрос.";
+    return { kind: "chat", params: {}, reply };
+  }
+  const kind = action as Kind;
+  const params: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(dec.args ?? {})) {
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") params[k] = v;
+  }
+  // напоминание: модель отдаёт ISO-строку — приводим к миллисекундам
+  if (kind === "reminder" && typeof params.at === "string") {
+    const t = Date.parse(params.at);
+    params.at = Number.isNaN(t) ? Date.now() : t;
+  }
+  if (kind === "brightness") {
+    params.level = Number(params.level) || 50;
+  }
+  // будильник/рутина: модель отдаёт «HH:MM» → переводим в h/m для модуля alarms
+  const parseHm = (v: unknown): { h: number; m: number } | null => {
+    const m = String(v ?? "").match(/(\d{1,2})[:.](\d{2})/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    return h <= 23 && mm <= 59 ? { h, m: mm } : null;
+  };
+  if ((kind === "alarm" || kind === "delAlarm") && params.at !== undefined) {
+    const hm = parseHm(params.at);
+    if (hm) {
+      params.h = hm.h;
+      params.m = hm.m;
+    }
+  }
+  if (kind === "routine" && params.time !== undefined) {
+    const hm = parseHm(params.time);
+    if (hm) {
+      params.h = hm.h;
+      params.m = hm.m;
+    }
+  }
+  if ((kind === "alarm" || kind === "delAlarm" || kind === "routine") && params.h === undefined) {
+    return {
+      kind: "chat",
+      params: {},
+      reply: "Не разобрал время — назовите его в формате «7:30».",
+    };
+  }
+  // без обязательных аргументов действие неисполнимо — не роняем invoke,
+  // а отвечаем текстом модели или просим уточнить
+  const missing = (REQUIRED_ARGS[kind] ?? []).filter(
+    (k) => params[k] === undefined || params[k] === "",
+  );
+  if (missing.length) {
+    return {
+      kind: "chat",
+      params: {},
+      reply:
+        (dec.text ?? "").trim() ||
+        "Не разобрал деталей — уточните, пожалуйста, что именно нужно.",
+    };
+  }
+  if (kind === "weather") {
+    if (params.tomorrow !== undefined) params.tomorrow = Boolean(params.tomorrow);
+  }
+  const confirm = confirmLabel(kind, params);
+  const reply =
+    DANGEROUS_REPLIES[kind] ??
+    // без этого открытый сайтом ход оставляет в чате пустую пузырьку
+    (kind === "openUrl" ? `Открываю ${params.url}` : "");
+  return {
+    kind,
+    params,
+    // флаг confirm от модели раньше терялся из-за приоритета операторов:
+    // «dec.confirm || confirm ? confirm : undefined» игнорировал модель
+    confirm: dec.confirm === true ? (confirm ?? "Подтвердить действие?") : confirm,
+    reply,
+  };
+}
+
+// ── Контекст диалога: последние 6 реплик (12 сообщений) ──
+const HIST_KEY = "artus.llm.history";
+const MAX_MESSAGES = 12;
+
+type Msg = { role: "user" | "assistant"; content: string };
+
+function loadHistory(): Msg[] {
+  try {
+    const raw = localStorage.getItem(HIST_KEY);
+    if (raw) return JSON.parse(raw) as Msg[];
+  } catch { /* ignore */ }
+  return [];
+}
+
+function saveHistory(h: Msg[]): void {
+  // подрезаем: длинные сообщения (справка, дампы) съедают контекст модели
+  const trimmed = h
+    .slice(-MAX_MESSAGES)
+    .map((m) => ({ ...m, content: m.content.slice(0, 300) }));
+  localStorage.setItem(HIST_KEY, JSON.stringify(trimmed));
+}
+
+/** Запомнить фразу пользователя (вызывает main для всех путей разбора). */
+export function rememberPhrase(text: string): void {
+  if (!text) return;
+  const h = loadHistory();
+  h.push({ role: "user", content: text });
+  saveHistory(h);
+}
+
+/** Запомнить ответ АРТУСА (вызывает main после исполнения любой команды). */
+export function rememberReply(text: string): void {
+  if (!text) return;
+  const h = loadHistory();
+  h.push({ role: "assistant", content: text });
+  saveHistory(h);
+}
+
+/** «Забудь разговор» — очистить контекст диалога. */
+export function forgetConversation(): void {
+  localStorage.removeItem(HIST_KEY);
+}
+
+export interface MissedAppResolution {
+  action: "openApp" | "openUrl" | "search" | "none";
+  name: string;
+  url: string;
+  query: string;
+}
+
+/**
+ * Программа не нашлась: спрашиваем у модели, что это вообще — сайт или
+ * Windows-программа, и как она называется точно. «ютуб» → YouTube-сайт,
+ * «солитера» → Solitaire.
+ */
+export async function resolveMissedApp(target: string): Promise<MissedAppResolution> {
+  const settings: Settings = loadSettings();
+  const dec = await withTimeout(
+    invoke<LlmDecision>("llm_decide", {
+    engine: settings.llmEngine ?? "builtin",
+    model: settings.llmModel,
+    schema: JSON.stringify({
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["openApp", "openUrl", "search", "none"] },
+        args: {
+          type: "object",
+          properties: { name: { type: "string" }, url: { type: "string" }, query: { type: "string" } },
+        },
+      },
+      required: ["action"],
+    }),
+    system: [
+      "Пользователь попросил открыть что-то на компьютере, но в меню «Пуск» Windows такой программы нет.",
+      "Выбери одно из четырёх и ответь ТОЛЬКО JSON:",
+      '1. Известный сайт — открывай сразу: ютуб → {"action":"openUrl","args":{"url":"https://www.youtube.com"}}; кинопоиск → url "https://www.kinopoisk.ru"; вконтакте → vk.com; википедия → wikipedia.org; гугл → google.com.',
+      '2. Программа для Windows (солитера, дискорд, стим, блокнот…) → {"action":"openApp","args":{"name":"Solitaire"}} (точное английское название).',
+      '3. Слово тебе незнакомо (опечатка, редкий бренд) → {"action":"search","args":{"query":"<слово пользователя как есть, без изменений>"}}.',
+      '4. Совсем ничего не понял → {"action":"none"}.',
+    ].join("\n"),
+    history: [],
+    phrase: target,
+    }),
+    120_000,
+    "Модель не ответила за 2 минуты — ищу в интернете без неё.",
+  );
+  // модель кладёт данные то в args, то на верхний уровень — принимаем оба варианта
+  const raw = dec as unknown as { url?: unknown; name?: unknown; query?: unknown };
+  const url = String(dec.args?.url ?? raw.url ?? "");
+  const name = String(dec.args?.name ?? raw.name ?? "");
+  const query = String(dec.args?.query ?? raw.query ?? "").trim();
+  if (dec.action === "openUrl" && /^https:\/\/[\wа-яё.-]+\.\w{2,}/i.test(url)) {
+    return { action: "openUrl", name: "", url, query: "" };
+  }
+  if (dec.action === "openApp" && /^[A-Za-z0-9 ._&+()-]{2,40}$/.test(name)) {
+    return { action: "openApp", name: name.trim(), url: "", query: "" };
+  }
+  if (dec.action === "search" && query && query.length <= 120) {
+    return { action: "search", name: "", url: "", query };
+  }
+  return { action: "none", name: "", url: "", query: "" };
+}
+
+// ── Список установленных программ для промта ─────────────────────────
+// Кэш на 2 минуты: пересканирование случается редко, а перечитать файл дёшево.
+let appNamesCache: { names: string[]; at: number } | null = null;
+
+async function appNamesBlock(): Promise<string> {
+  const now = Date.now();
+  if (!appNamesCache || now - appNamesCache.at > 120_000) {
+    appNamesCache = {
+      names: await invoke<string[]>("apps_names").catch(() => []),
+      at: now,
+    };
+  }
+  const names = appNamesCache.names;
+  if (!names.length) return "";
+  return (
+    "\nУстановленные программы (для openApp используй ТОЧНОЕ название из списка):\n" +
+    names.join(", ")
+  );
+}
+
+/** Ограничение времени ожидания промиса — зависший движок не должен блокировать обработку фраз. */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error(label)), ms);
+    p.then(
+      (v) => { window.clearTimeout(t); resolve(v); },
+      (e) => { window.clearTimeout(t); reject(e); },
+    );
+  });
+}
+
+/**
+ * Спросить модель. Бросает исключение с готовым текстом ошибки для чата.
+ * Реплику пользователя в историю пишем только после успешного ответа.
+ */
+export async function askLlm(phrase: string): Promise<Intent> {
+  const settings: Settings = loadSettings();
+  const system = (await systemPrompt()) + (await appNamesBlock());
+  const dec = await withTimeout(
+    invoke<LlmDecision>("llm_decide", {
+      engine: settings.llmEngine ?? "builtin",
+      model: settings.llmModel,
+      schema: decisionSchema(),
+      system,
+      history: loadHistory(),
+      phrase,
+    }),
+    120_000,
+    "Модель не ответила за 2 минуты. Попробуйте ещё раз или перезапустите умный режим.",
+  );
+  return intentFromDecision(dec);
+}
+
+/** Проверить Ollama и модель; человекочитаемая готовность для чата. */
+export async function checkLlmReadiness(model: string): Promise<string> {
+  const st = await invoke<OllamaStatus>("ollama_status", { model });
+  if (!st.server_up) {
+    return "Ollama не запущена. Установите её с ollama.com и запустите — без неё умный режим не работает.";
+  }
+  if (!st.model_installed) {
+    return `Модели «${model}» нет на диске. Откройте терминал и выполните: ollama pull ${model}`;
+  }
+  return "";
+}
+
+// ── Встроенный движок llama.cpp ──────────────────────────────────────────────
+
+interface BuiltinStatus { engine: boolean; model: boolean; running: boolean }
+type LlmEvent = { type: string; stage?: string; got?: number; total?: number };
+
+function fmtMb(n: number): string {
+  return `${(n / 1_048_576).toFixed(0)} МБ`;
+}
+
+/**
+ * Готовит умный режим к работе: докачивает движок/модель (с прогрессом через
+ * onProgress), поднимает сервер. Для Ollama — только проверка.
+ * Бросает ошибку с готовым текстом для чата.
+ */
+export async function ensureLlmReady(
+  model: string,
+  engine: string,
+  onProgress?: (msg: string) => void,
+): Promise<void> {
+  if (engine === "ollama") {
+    const problem = await checkLlmReadiness(model);
+    if (problem) throw new Error(problem);
+    return;
+  }
+
+  const st = await invoke<BuiltinStatus>("llm_status", { model });
+  if (st.engine && st.model && st.running) return;
+
+  if (!st.engine) onProgress?.("Скачиваю движок (~24 МБ)…");
+  else if (!st.model) onProgress?.("Скачиваю модель — это один раз, дальше всё офлайн…");
+  else onProgress?.("Запускаю модель…");
+
+  const off = await listen<LlmEvent>("llm", (e) => {
+    const p = e.payload;
+    if (p.type !== "progress") return;
+    if (p.stage === "unzip") {
+      onProgress?.("Распаковываю движок…");
+    } else if (p.total && p.got !== undefined) {
+      const pct = Math.round((100 * p.got) / p.total);
+      const what = p.stage === "engine" ? "движок" : "модель";
+      onProgress?.(`Скачиваю ${what}: ${fmtMb(p.got)} из ${fmtMb(p.total)} (${pct}%)`);
+    }
+  });
+  try {
+    await invoke<BuiltinStatus>("llm_prepare", { model });
+  } finally {
+    off();
+  }
+}

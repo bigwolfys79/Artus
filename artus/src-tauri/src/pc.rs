@@ -1,0 +1,432 @@
+use serde::Serialize;
+
+use crate::util::{open_in_shell, ps, CreationFlags};
+
+#[derive(Serialize)]
+pub struct ProcessInfo {
+    pub name: String,
+    pub pid: u32,
+    pub mem_kb: u64,
+}
+
+#[derive(Serialize)]
+pub struct SystemInfo {
+    pub cpu_load: Option<f64>,
+    pub mem_total_gb: Option<f64>,
+    pub mem_free_gb: Option<f64>,
+    pub battery_percent: Option<u32>,
+    pub battery_charging: Option<bool>,
+    pub user: String,
+    pub computer: String,
+}
+
+/// Только системные программы с известными именами — без запуска вслепую.
+pub fn open_app_known(name: &str) -> Result<String, String> {
+    let known: &[(&str, &str)] = &[
+        ("калькулятор", "calc.exe"),
+        ("блокнот", "notepad.exe"),
+        ("пейнт", "mspaint.exe"),
+        ("paint", "mspaint.exe"),
+        ("проводник", "explorer.exe"),
+        ("диспетчер задач", "taskmgr.exe"),
+        ("календарь", "wab.exe"),
+        ("терминал", "wt.exe"),
+        ("cmd", "cmd.exe"),
+    ];
+    for (ru, exe) in known {
+        if name.eq_ignore_ascii_case(ru) {
+            open_in_shell(exe)?;
+            return Ok(format!("Открываю {ru}"));
+        }
+    }
+    Err(format!("неизвестная системная программа «{name}»"))
+}
+
+#[tauri::command(async)]
+pub fn open_app(name: &str) -> Result<String, String> {
+    if let Ok(msg) = open_app_known(name) {
+        return Ok(msg);
+    }
+    open_in_shell(name)
+        .map_err(|_| format!("не удалось найти приложение «{name}»"))?;
+    Ok(format!("Открываю {name}"))
+}
+
+#[tauri::command(async)]
+pub fn web_search(query: &str) -> Result<String, String> {
+    let encoded = utf8_percent(query);
+    open_in_shell(&format!("https://duckduckgo.com/?q={encoded}"))?;
+    Ok(format!("Ищу: {query}"))
+}
+
+pub fn utf8_percent(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+#[tauri::command(async)]
+pub fn volume(action: &str) -> Result<String, String> {
+    // 174 = Volume Down, 175 = Volume Up, 173 = Mute toggle
+    let key = match action {
+        "up" => 175,
+        "down" => 174,
+        "mute" => 173,
+        _ => return Err("неизвестное действие громкости".into()),
+    };
+    ps(&format!(
+        "(New-Object -ComObject WScript.Shell).SendKeys([char]{key})"
+    ))?;
+    Ok(match action {
+        "up" => "Громче".into(),
+        "down" => "Тише".into(),
+        _ => "Переключил звук".into(),
+    })
+}
+
+/// Медиа-клавиши плееру в фокусе: пробел — пауза/продолжить,
+/// стрелки — перемотка (шаг стрелки ≈ 5 секунд у YouTube и Twitch).
+/// Клавиши получит то окно, что сейчас в фокусе — сам АРТУС ничего не ищет.
+#[tauri::command(async)]
+pub fn media_key(action: &str, count: u32) -> Result<String, String> {
+    let (key, label) = match action {
+        "pause" | "resume" => (" ".to_string(), if action == "pause" { "Пауза" } else { "Продолжаю" }),
+        "forward" => ("{RIGHT}".to_string(), "Мотаю вперёд"),
+        "back" => ("{LEFT}".to_string(), "Мотаю назад"),
+        // Esc для «выйди из полного экрана» без BiDi (fallback браузера)
+        "esc" => ("{ESC}".to_string(), "Вышла из полного экрана"),
+        // F11 — полноэкранный режим САМОГО браузера: обрабатывается оболочкой,
+        // а не страницей — расширения и фокус внутри страницы не перехватят.
+        // Страничная «f» (хоткей YouTube) ненадёжна: обрабатчики страниц
+        // могут перематывать видео вместо фулскрина.
+        "f11" => ("{F11}".to_string(), "Полноэкранный режим браузера"),
+        // хоткеи плеера настоящими виртуальными клавишами (SendKeys):
+        // unicode-ввод (VK_PACKET) браузеры понимают хуже — «f» могла не
+        // дойти до обработчика YouTube
+        "f" | "fullscreen" => ("f".to_string(), "Разворачиваю видео на весь экран"),
+        "m" => ("m".to_string(), "Звук видео"),
+        "k" => ("k".to_string(), "Пауза/продолжить"),
+        _ => return Err("неизвестное медиа-действие".into()),
+    };
+    // 240 стрелок × 5 с = 20 минут максимум: «промотай на 20 минут» — валидный запрос
+    let count = count.clamp(1, 240);
+    let seq = if key.starts_with('{') {
+        // Синтаксис SendKeys: число повторов ВНУТРИ скобок — «{RIGHT 8}».
+        // «{RIGHT} 8» означало бы стрелку ПЛЮС набранную цифру «8»: YouTube
+        // воспринимает цифру как «прыжок на 80% ролика» — отсюда скачки
+        // «перемотал на 40 минут» при просьбе «на 40 секунд».
+        let inner = key
+            .trim_start_matches('{')
+            .trim_end_matches('}');
+        format!("{{{inner} {count}}}")
+    } else {
+        key.repeat(count as usize)
+    };
+    ps(&format!(
+        "(New-Object -ComObject WScript.Shell).SendKeys('{seq}')"
+    ))?;
+    Ok(match action {
+        "forward" | "back" => format!("{label} на {} секунд", count * 5),
+        _ => label.to_string(),
+    })
+}
+
+// Точная громкость через Core Audio (IAudioEndpointVolume) — C#-интероп,
+// компилируется PowerShell'ом на каждый вызов (~0.5 с; команды async —
+// блокируют пул потоков, а не главный поток UI).
+const VOL_CS: &str = r#"
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+class MMDeviceEnumeratorCom { }
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
+    [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+}
+[Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceCollection {
+    [PreserveSig] int GetCount(out int count);
+    [PreserveSig] int Item(int index, out IMMDevice device);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+    [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, out IAudioEndpointVolume iface);
+}
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+    [PreserveSig] int RegisterControlChangeNotify(IntPtr notify);
+    [PreserveSig] int UnregisterControlChangeNotify(IntPtr notify);
+    [PreserveSig] int GetChannelCount(out uint channels);
+    [PreserveSig] int SetMasterVolumeLevel(float level, Guid ctx);
+    [PreserveSig] int SetMasterVolumeLevelScalar(float level, Guid ctx);
+    [PreserveSig] int GetMasterVolumeLevel(out float level);
+    [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+    [PreserveSig] int SetMute(bool mute, Guid ctx);
+    [PreserveSig] int GetMute(out bool mute);
+}
+public class Vol {
+    public static double Get() {
+        var en = (IMMDeviceEnumerator)(object)new MMDeviceEnumeratorCom();
+        IMMDevice dev;
+        en.GetDefaultAudioEndpoint(0, 0, out dev);
+        Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
+        IAudioEndpointVolume v;
+        dev.Activate(ref iid, 1, IntPtr.Zero, out v);
+        float l; v.GetMasterVolumeLevelScalar(out l);
+        return Math.Round(l * 100.0);
+    }
+    public static void Set(double p) {
+        var en = (IMMDeviceEnumerator)(object)new MMDeviceEnumeratorCom();
+        IMMDevice dev;
+        en.GetDefaultAudioEndpoint(0, 0, out dev);
+        Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
+        IAudioEndpointVolume v;
+        dev.Activate(ref iid, 1, IntPtr.Zero, out v);
+        v.SetMasterVolumeLevelScalar((float)(p / 100.0), Guid.Empty);
+    }
+}
+"@
+"#;
+
+/// Текущая громкость основного устройства вывода, 0–100.
+#[tauri::command(async)]
+pub fn volume_get() -> Result<u32, String> {
+    let out = ps(&format!("{VOL_CS}[Vol]::Get()"))?;
+    out.parse::<f64>()
+        .map(|v| v.round() as u32)
+        .map_err(|_| format!("не удалось прочитать громкость: {out:?}"))
+}
+
+/// Установить громкость точно (0–100).
+#[tauri::command(async)]
+pub fn volume_set(level: u32) -> Result<String, String> {
+    let level = level.clamp(0, 100);
+    ps(&format!("{VOL_CS}[Vol]::Set({level})"))?;
+    Ok(format!("Громкость: {level}%"))
+}
+
+/// Изменить громкость относительно текущей (−100..100).
+#[tauri::command(async)]
+pub fn volume_delta(delta: i32) -> Result<String, String> {
+    let cur = volume_get()? as i32;
+    let target = (cur + delta).clamp(0, 100);
+    volume_set(target as u32)?;
+    Ok(format!("Громкость {cur}% → {target}%"))
+}
+
+#[tauri::command(async)]
+pub fn brightness(level: u32) -> Result<String, String> {
+    let level = level.clamp(0, 100);
+    ps(&format!(
+        "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{level})"
+    ))?;
+    Ok(format!("Яркость: {level}%"))
+}
+
+#[tauri::command(async)]
+pub fn screenshot(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = crate::util::data_dir(&app).join("screenshots");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir
+        .join(format!("shot_{}.png", chrono_like_now()))
+        .to_string_lossy()
+        .replace('\\', "/");
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+         $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
+         $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height; \
+         $g=[Drawing.Graphics]::FromImage($bmp); \
+         $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); \
+         $bmp.Save('{}',[Drawing.Imaging.ImageFormat]::Png); \
+         Write-Output ok",
+        // PowerShell-строка в одинарных кавычках: ' экранируется удвоением —
+        // иначе путь вроде C:\Users\O'Brien\... разорвёт скрипт
+        path.replace('\'', "''")
+    );
+    ps(&script)?;
+    Ok(path)
+}
+
+fn chrono_like_now() -> String {
+    // Простой таймштамп без внешних крейтов: секунды с эпохи.
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    secs.to_string()
+}
+
+#[tauri::command(async)]
+pub fn list_processes() -> Result<Vec<ProcessInfo>, String> {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH"])
+        .creation_flags(0x08000000)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut result = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<String> = parse_csv_line(line);
+        if parts.len() >= 5 {
+            let pid = parts[1].trim().parse().unwrap_or(0);
+            let mem: String = parts[4]
+                .trim()
+                .trim_end_matches(" K")
+                .replace(' ', "")
+                .replace(',', "");
+            let mem_kb = mem.parse().unwrap_or(0);
+            if pid > 0 {
+                result.push(ProcessInfo {
+                    name: parts[0].trim().to_string(),
+                    pid,
+                    mem_kb,
+                });
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in line.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ',' if !in_quotes => {
+                parts.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(ch),
+        }
+    }
+    parts.push(cur);
+    parts
+}
+
+#[tauri::command(async)]
+pub fn kill_process(target: &str) -> Result<String, String> {
+    // По PID или по имени.
+    if let Ok(pid) = target.parse::<u32>() {
+        let out = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .creation_flags(0x08000000)
+            .output()
+            .map_err(|e| e.to_string())?;
+        return if out.status.success() {
+            Ok(format!("Процесс {pid} завершён"))
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        };
+    }
+    let name = if target.contains('.') {
+        target.to_string()
+    } else {
+        format!("{target}.exe")
+    };
+    let out = std::process::Command::new("taskkill")
+        .args(["/F", "/IM", &name])
+        .creation_flags(0x08000000)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(format!("Процесс {name} завершён"))
+    } else {
+        Err(format!(
+            "не удалось завершить {name}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+#[tauri::command(async)]
+pub fn power_action(action: &str, confirmed: bool) -> Result<String, String> {
+    if !confirmed {
+        return Err("ТРЕБУЕТСЯ_ПОДТВЕРЖДЕНИЕ".into());
+    }
+    match action {
+        "sleep" => {
+            std::process::Command::new("rundll32")
+                .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok("Уходлю в спящий режим".into())
+        }
+        "lock" => {
+            std::process::Command::new("rundll32")
+                .args(["user32.dll,LockWorkStation"])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok("Экран заблокирован".into())
+        }
+        "shutdown" => {
+            std::process::Command::new("shutdown")
+                .args(["/s", "/t", "10"])
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok("Компьютер выключится через 10 секунд".into())
+        }
+        "restart" => {
+            std::process::Command::new("shutdown")
+                .args(["/r", "/t", "10"])
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok("Перезагрузка через 10 секунд".into())
+        }
+        "abort" => {
+            std::process::Command::new("shutdown")
+                .args(["/a"])
+                .creation_flags(0x08000000)
+                .output()
+                .map_err(|e| e.to_string())?;
+            Ok("Выключение отменено".into())
+        }
+        _ => Err("неизвестное действие питания".into()),
+    }
+}
+
+#[tauri::command(async)]
+pub fn system_info() -> Result<SystemInfo, String> {
+    let script = "\
+$cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; \
+$os=Get-CimInstance Win32_OperatingSystem; \
+$batt=Get-CimInstance Win32_Battery | Select-Object -First 1; \
+[pscustomobject]@{cpu=$cpu; memTotal=$os.TotalVisibleMemorySize; memFree=$os.FreePhysicalMemory; \
+batt=$batt.EstimatedChargeRemaining; battStatus=$batt.BatteryStatus; \
+user=$env:USERNAME; computer=$env:COMPUTERNAME} | ConvertTo-Json -Compress";
+    let raw = ps(script)?;
+    let v: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора: {e}"))?;
+    let f = |k: &str| v.get(k).and_then(|x| x.as_f64());
+    Ok(SystemInfo {
+        cpu_load: f("cpu"),
+        mem_total_gb: f("memTotal").map(|m| (m / 1048576.0 * 10.0).round() / 10.0),
+        mem_free_gb: f("memFree").map(|m| (m / 1048576.0 * 10.0).round() / 10.0),
+        battery_percent: f("batt").and_then(|b| Some(b as u32)),
+        battery_charging: v
+            .get("battStatus")
+            .and_then(|s| s.as_i64())
+            .map(|s| matches!(s, 2 | 6..=9)),
+        user: v
+            .get("user")
+            .and_then(|x| x.as_str())
+            .unwrap_or("?")
+            .to_string(),
+        computer: v
+            .get("computer")
+            .and_then(|x| x.as_str())
+            .unwrap_or("?")
+            .to_string(),
+    })
+}

@@ -1,0 +1,280 @@
+import { invoke } from "@tauri-apps/api/core";
+import { loadSettings } from "./settings";
+import { setState } from "./core";
+import { artusVoice } from "./gender";
+import { dayToOrdinalNeuter, yearToRuGen } from "./ru-speech";
+
+let voice: SpeechSynthesisVoice | null = null;
+let currentAudio: HTMLAudioElement | null = null;
+
+function pickVoice(): SpeechSynthesisVoice | null {
+  const voices = speechSynthesis.getVoices();
+  const ru = voices.filter((v) => v.lang.toLowerCase().startsWith("ru"));
+  return (
+    // предпочтение мужским русским голосам, чтобы fallback не отличался тембром
+    ru.find((v) => /pavel|yuri|dmitri|male|мужск/i.test(v.name)) ??
+    ru[0] ??
+    null
+  );
+}
+
+speechSynthesis.onvoiceschanged = () => {
+  voice = pickVoice();
+};
+
+/** Последний рубеж — системный голос Windows (SAPI). */
+function speakLocal(text: string, rate: number, volume: number): Promise<void> {
+  return new Promise((resolve) => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g, "ссылка"));
+    if (!voice) voice = pickVoice();
+    if (voice) u.voice = voice;
+    u.lang = "ru-RU";
+    u.rate = 1.05 * rate;
+    u.volume = Math.min(1, Math.max(0, volume));
+    u.onstart = () => setState("speaking");
+    u.onend = () => {
+      setState("idle");
+      resolve();
+    };
+    u.onerror = () => {
+      setState("idle");
+      resolve();
+    };
+    speechSynthesis.speak(u);
+  });
+}
+
+/** resolve зависящего воспроизведения — дергается из stopSpeaking(). */
+let currentPlayResolve: (() => void) | null = null;
+
+function playDataUrl(dataUrl: string, volume: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const audio = new Audio(dataUrl);
+    audio.volume = Math.min(1, Math.max(0, volume));
+    currentAudio = audio;
+    currentPlayResolve = resolve;
+    audio.onplay = () => setState("speaking");
+    audio.onended = () => {
+      if (currentAudio === audio) {
+        currentAudio = null;
+        currentPlayResolve = null;
+      }
+      setState("idle");
+      resolve();
+    };
+    audio.onerror = () => {
+      if (currentAudio === audio) {
+        currentAudio = null;
+        currentPlayResolve = null;
+      }
+      setState("idle");
+      reject(new Error("воспроизведение не удалось"));
+    };
+    audio.play().catch(reject);
+  });
+}
+
+/**
+ * Антиэхо: во время озвучки глушим голосовую активацию, чтобы АРТУС не
+ * услышал сам себя. Счётчик, а не булев флаг: конкурентные speak() не
+ * снимают глушение друг друга (старый speak() мог бы «открыть микрофон»
+ * посреди новой озвучки — раньше это приводило к эху).
+ */
+let pauseCount = 0;
+
+function micPauseAcquire(): void {
+  pauseCount++;
+  void invoke("stt_set_paused", { paused: true }).catch(() => {});
+}
+
+function micPauseRelease(): void {
+  pauseCount = Math.max(0, pauseCount - 1);
+  void invoke("stt_set_paused", { paused: pauseCount > 0 }).catch(() => {});
+}
+
+/** Принудительно открыть микрофон (stopSpeaking): зависшие озвучки не должны глушить навсегда. */
+function micPauseForceRelease(): void {
+  pauseCount = 0;
+  void invoke("stt_set_paused", { paused: false }).catch(() => {});
+}
+
+/** Ограничение времени ожидания промиса — зависший движок не должен глушить микрофон вечно. */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error(label)), ms);
+    p.then(
+      (v) => { window.clearTimeout(t); resolve(v); },
+      (e) => { window.clearTimeout(t); reject(e); },
+    );
+  });
+}
+
+/** Токен текущей озвучки: новая команда speak() отменяет предыдущую. */
+let speakToken = 0;
+
+/** Разбить текст на куски по предложениям (≤450 символов) — Silero лучше
+ *  справляется с короткими фразами, и ответ начинает звучать раньше. */
+function splitForSpeech(text: string, maxChars = 450, maxTotal = 8000): string[] {
+  const cleanText = text.replace(/https?:\/\/\S+/g, "ссылка").replace(/\s+/g, " ").trim();
+  if (!cleanText) return [];
+  const sentences = cleanText.match(/[^.!?…]+[.!?…]*["»)]*\s*/g) ?? [cleanText];
+  const parts: string[] = [];
+  let cur = "";
+  let total = 0;
+  for (const s of sentences) {
+    if (total + s.length > maxTotal) break;
+    if (cur && cur.length + s.length > maxChars) {
+      parts.push(cur.trim());
+      total += cur.length;
+      cur = "";
+    }
+    cur += s;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+/** Синтез одной части цепочкой движков: silero → piper → edge → системный.
+ *  Каждый уровень ограничен по времени: зависший движок передаёт эстафету следующему,
+ *  иначе микрофон остался бы заглушенным навсегда. */
+async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Promise<string | null> {
+  if (s.ttsMode === "piper" || s.ttsMode === "silero") {
+    try {
+      return await withTimeout(
+        invoke<string>("silero_speak", { text, speaker: s.sileroVoice }),
+        20_000,
+        "Silero не ответил за 20 секунд",
+      );
+    } catch {
+      // Silero не установлен или завис — пробуем Piper
+    }
+  }
+  if (s.ttsMode === "piper") {
+    try {
+      return await withTimeout(
+        invoke<string>("piper_speak", { text, voice: s.piperVoice, rate: s.speechRate }),
+        20_000,
+        "Piper не ответил за 20 секунд",
+      );
+    } catch {
+      // Piper недоступен — пробуем Edge
+    }
+  }
+  if (s.ttsMode === "piper" || s.ttsMode === "edge") {
+    try {
+      return await withTimeout(
+        invoke<string>("tts_speak", { text, rate: s.speechRate }),
+        15_000,
+        "Сетевой синтез не ответил за 15 секунд",
+      );
+    } catch {
+      // нет сети/сервиса — говорим системно
+    }
+  }
+  return null; // системный голос обрабатывается на месте
+}
+
+// Константы речевой нормализации — вынесены из speechNormalize,
+// чтобы не пересоздавать RegExp на каждую озвучку
+const MONTHS_ALT =
+  "января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря";
+const MONTHS_GAPS_RE = new RegExp(
+  `(\\d{1,2})\\s*[-–]?\\s*(?:го|ого|е|ое)\\s+(${MONTHS_ALT})\\b`, "gi");
+const MONTHS_SPACE_RE = new RegExp(`(\\d{1,2})\\s+(${MONTHS_ALT})\\b`, "gi");
+
+/**
+ * Речевая нормализация: TTS плохо читает счёт «0:2» (пауза на двоеточии)
+ * и годы «2026» (поразрядно «2 0 2 6»). Только для голоса — текст в чате
+ * остаётся как есть.
+ */
+function speechNormalize(t: string): string {
+  return t
+    // время 21:00 → «21 час 00 минут» — ДО правила счёта, иначе портится
+    .replace(/(\d{1,2}):(\d{2})\b/g, (_m, h: string, mm: string) =>
+      `${h} час ${mm} минут`)
+    // счёт: 0:2 → «0 2,» — TTS: «ноль два» + естественная пауза-запятая
+    .replace(/(\d)\s*[:;]\s*(\d)/g, "$1 $2,")
+    // «2026 года» → «две тысячи двадцать шестого года»
+    .replace(/(\d{4})\s*(года|году)/g, (_m, y: string, g: string) =>
+      `${yearToRuGen(Number(y))} ${g}`)
+    // «30.10.2026» / «30.10» → «тридцатого октября (две тысячи…)»
+    .replace(/(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})\b/g, (_m, d: string, mo: string, y: string) =>
+      `${dayToOrdinalNeuter(Number(d))} ${monthGen(Number(mo))} ${yearToRuGen(Number(y))}`)
+    .replace(/(\d{1,2})[.\/](\d{1,2})\b(?!\.\d)/g, (_m, d: string, mo: string) =>
+      `${dayToOrdinalNeuter(Number(d))} ${monthGen(Number(mo))}`)
+    // «30-го октября» / «30 го октября» → «тридцатого октября»
+    .replace(MONTHS_GAPS_RE,
+      (_m, d: string, mon: string) => `${dayToOrdinalNeuter(Number(d))} ${mon.toLowerCase()}`)
+    // «30 октября» → «тридцатое октября»
+    .replace(MONTHS_SPACE_RE, (_m, d: string, mon: string) =>
+      `${dayToOrdinalNeuter(Number(d))} ${mon.toLowerCase()}`);
+}
+
+/** Номер месяца (1–12) → родительный падеж («октября»). */
+function monthGen(m: number): string {
+  const gen = [
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+  ];
+  return gen[(m - 1) % 12] ?? "";
+}
+
+/**
+ * Озвучить ответ целиком: делим на предложения и читаем последовательно.
+ * Цепочка по настройке ttsMode; каждый уровень при сбое передаёт следующему.
+ */
+export async function speak(text: string, force = false): Promise<void> {
+  // окно настроек не озвучивает: голос должен быть только у главного окна,
+  // иначе «Настройки сохранены» прозвучит дважды
+  if (location.hash === "#settings") return;
+  const s = loadSettings();
+  if (!force && (s.ttsMode === "off" || !s.tts)) return;
+  stopSpeaking();
+  const my = ++speakToken;
+  micPauseAcquire();
+  const parts = splitForSpeech(artusVoice(speechNormalize(text))); // женский голос → женский род
+  if (!parts.length) {
+    micPauseRelease();
+    // нечего озвучивать — но статус «думаю/отвечаю» сбросить надо:
+    // иначе он живёт до следующего колбэка onend, которого не будет
+    if (my === speakToken) setState("idle");
+    return;
+  }
+  try {
+    for (const part of parts) {
+      if (my !== speakToken) return; // начата новая озвучка — finally снимет глушение по счётчику
+      const dataUrl = await synthChain(part, s);
+      if (my !== speakToken) return;
+      if (dataUrl) {
+        await playDataUrl(dataUrl, s.speechVolume);
+      } else {
+        // системный голос: ждём окончания реплики, чтобы части не наложились
+        await speakLocal(part, s.speechRate, s.speechVolume);
+      }
+    }
+  } finally {
+    // снимаем глушение только если мы всё ещё актуальная озвучка:
+    // устаревшую уже «отпустил» stopSpeaking() внутри новой speak()
+    if (my === speakToken) micPauseRelease();
+  }
+}
+
+export function stopSpeaking(): void {
+  speakToken++;
+  speechSynthesis.cancel();
+  // resolve зависшего воспроизведения: audio.pause() не вызывает onended,
+  // без этого await в speak() висел бы вечно (утечка промиса)
+  const resolve = currentPlayResolve;
+  currentPlayResolve = null;
+  if (currentAudio) {
+    currentAudio.onended = null;
+    currentAudio.onerror = null;
+    currentAudio.pause();
+    currentAudio = null;
+  }
+  resolve?.();
+  // озвучка прервана целиком — микрофон обязан снова слушаться,
+  // даже если предыдущий speak() застрял в synthChain
+  micPauseForceRelease();
+}

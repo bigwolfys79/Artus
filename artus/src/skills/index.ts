@@ -1,0 +1,23 @@
+/**
+ * Сборка всех модулей АРТУСА: импорт регистрирует каждый в реестре.
+ * Порядок импортов = приоритет матчеров (кто первый распознал — тот и прав).
+ */
+
+import "./userCommands"; // 8: свои команды — первыми, их триггеры главнее
+import "./dictation"; // 7: диктовка («диктуй» не должен уйти в «открой программу»)
+import "./winmouse"; // 12: окна и мышь
+import "./remotemic"; // 10: пульт с телефона
+import "./alarms"; // 13: будильники и рутины
+import "./facts"; // 5: постоянная память
+import "./docs"; // 9: библиотека документов
+import "./ytplay"; // YouTube: «включи музыку на ютубе» — играет ролик
+import "./word"; // Word: создать/записать/прочитать/сохранить документ через COM
+import "./excel"; // Excel: формулы и значения через COM + диапазоны/книги/листы/CSV
+import "./browser"; // Firefox: вкладки, чтение страницы, ввод текста (WebDriver BiDi)
+import "./webanswer"; // ответы из интернета голосом: счёт матчей, факты — без браузера
+import "./chains"; // 6: исполнитель цепочек (без матчеров, только exec)
+
+export { isSkillOn, setSkillOn, allSkills, skillMatch, skillTools, skillExecutor, skillActions, skillPromptBlocks } from "./registry";
+export { reloadTomlSkills, listTomlSkills } from "./tomlSkills";
+export { runStartupCommands, allCommands, setStartup, deleteCommand } from "./userCommands";
+export type { SkillContext } from "./types";
