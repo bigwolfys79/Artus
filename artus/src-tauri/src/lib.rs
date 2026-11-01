@@ -113,6 +113,7 @@ pub fn run() {
             meta::clipboard_read,
             notifs::notifications_list,
             music::music_scan,
+            phone::phone_find,
             hass::hass_states,
             hass::hass_call,
             meta::open_settings,

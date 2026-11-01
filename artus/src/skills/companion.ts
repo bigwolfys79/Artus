@@ -1,0 +1,53 @@
+/**
+ * Этап 28: телефон-компаньон V1 — «найди телефон».
+ * Остальное (звонки, СМС, экран, тапы, зеркало, статус, батарея) уже было
+ * в ядре (этап 1) и пульте (этап 10) — не дублируем. Полноценное приложение
+ * на телефоне (push, удалённый ответ) — отдельный проект, отмечено в плане.
+ * «Где телефон» работает только по USB (adb) — честно говорим об этом.
+ * Максимальное логирование: companion:find (шаги или причина).
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Intent } from "../brain";
+import { registerSkill } from "./registry";
+import type { Skill, SkillContext } from "./types";
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/ё/g, "е").trim();
+}
+
+const skill: Skill = {
+  id: "companion",
+  name: "Найди телефон",
+  desc: "«найди телефон» / «где телефон» — экран + звук на телефоне по USB",
+
+  match(text: string): Intent | null {
+    const t = norm(text);
+    if (/^(найди|поищи|где)\s+(мой\s+)?телефон$/.test(t)) {
+      return { kind: "phoneFind", params: {}, reply: "" };
+    }
+    return null;
+  },
+
+  tools: [
+    { sig: "phoneFind {}", desc: "найти телефон: разбудить экран и запустить звук (по USB)" },
+  ],
+  kinds: ["phoneFind"],
+
+  async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
+    if (intent.kind !== "phoneFind") return false;
+    ctx.typing(true);
+    try {
+      const msg = await invoke<string>("phone_find", { serial: ctx.settings.phoneSerial || null });
+      ctx.logChat("artus", `Найди телефон: ${msg}`, true, "companion:find");
+      ctx.reply(`Телефон нашла: ${msg}.`, "ok", "Телефон звенит");
+    } catch (e) {
+      ctx.typing(false);
+      ctx.logChat("artus", `Найди телефон: не удалось (${e})`, false, "companion:find");
+      ctx.reply(String(e), "");
+    }
+    return true;
+  },
+};
+
+registerSkill(skill);

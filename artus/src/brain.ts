@@ -14,6 +14,7 @@ export type Kind =
   | "findFile" | "delete" | "openPath" | "listDir"
   | "phoneStatus" | "phoneCall" | "phoneSms" | "phoneOpenApp"
   | "phoneScreen" | "phoneShot" | "phonePkgs"
+  | "phoneFind"                                  // 28: «найди телефон» (USB/adb)
   | "clipboardWrite" | "clipboardRead"
   | "listApps" | "rescanApps" | "nextApps" | "clearLog"
   | "log" | "clear" | "chat" | "forget" | "like" | "dislike" | "exit"

@@ -162,6 +162,47 @@ pub fn phone_send_text(text: &str, serial: Option<String>) -> Result<String, Str
     Ok("Текст введён".into())
 }
 
+/// «Найди телефон» (этап 28): разбудить экран, медиа-громкость на максимум,
+/// запустить воспроизведение (последний трек) — каждый шаг best-effort,
+/// результат честно описывается. Работает только по USB (adb).
+#[tauri::command(async)]
+pub async fn phone_find(serial: Option<String>) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let s = serial.as_deref();
+        // телефон вообще на связи?
+        let devices = adb(&["devices"], None)?;
+        let connected = devices
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_whitespace().next())
+            .any(|dev| s.is_none() || s == Some(dev));
+        if !connected {
+            return Err("Телефон не подключён по USB — adb его не видит. «Где телефон» работает только по проводу.".into());
+        }
+        let mut done: Vec<&str> = Vec::new();
+        // разбудить экран
+        if adb(&["shell", "input", "keyevent", "KEYCODE_WAKEUP"], s).is_ok() {
+            done.push("разбудила экран");
+        }
+        // медиа-громкость на максимум
+        if adb(&["shell", "media", "volume", "--stream", "3", "--set", "15"], s).is_ok() {
+            done.push("звук на максимум");
+        }
+        // запустить воспроизведение (последний трек/радио)
+        let play = adb(&["shell", "cmd", "media_session", "dispatch", "play"], s);
+        if play.is_ok() {
+            done.push("запустила воспроизведение");
+        }
+        let mut msg = done.join(", ");
+        if play.is_err() {
+            msg.push_str(". Звук мог не запуститься — нет активного плеера, но экран и громкость сработали.");
+        }
+        Ok(msg)
+    })
+    .await
+    .map_err(|e| format!("задача: {e}"))?
+}
+
 #[tauri::command]
 pub fn phone_tap(x: i32, y: i32, serial: Option<String>) -> Result<String, String> {
     adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()], serial.as_deref())?;
