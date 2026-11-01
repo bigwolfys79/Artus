@@ -69,7 +69,25 @@ function speakLocal(text: string, rate: number, volume: number, langCode = "ru-R
 /** resolve зависящего воспроизведения — дергается из stopSpeaking(). */
 let currentPlayResolve: (() => void) | null = null;
 
-function playDataUrl(dataUrl: string, volume: number): Promise<void> {
+async function playDataUrl(dataUrl: string, volume: number): Promise<void> {
+  // WAV (Silero/Piper) — системный вывод через WASAPI (audio.rs): аудиоэлемент
+  // WebView2 отдавал тишину при валидном WAV (приёмка 01.11.2026).
+  // MP3 (Edge) — через аудиоэлемент, как раньше.
+  if (dataUrl.startsWith("data:audio/wav")) {
+    setState("speaking");
+    ttsLog(`Озвучка: вывод WAV через WASAPI, громкость ${volume.toFixed(2)}`, true, "tts:play");
+    try {
+      await invoke("play_wav_data", { dataUrl, volume });
+    } finally {
+      ttsLog("Озвучка: воспроизведение закончилось", true, "tts:play");
+      setState("idle");
+    }
+    return;
+  }
+  return playDataUrlElement(dataUrl, volume);
+}
+
+function playDataUrlElement(dataUrl: string, volume: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const audio = new Audio(dataUrl);
     audio.volume = Math.min(1, Math.max(0, volume));
@@ -327,6 +345,7 @@ export async function speak(text: string, force = false): Promise<void> {
 
 export function stopSpeaking(): void {
   speakToken++;
+  void invoke("stop_wav").catch(() => {}); // прервать WASAPI-воспроизведение (audio.rs)
   speechSynthesis.cancel();
   // resolve зависшего воспроизведения: audio.pause() не вызывает onended,
   // без этого await в speak() висел бы вечно (утечка промиса)

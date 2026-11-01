@@ -1,4 +1,5 @@
 mod apps;
+mod audio;
 mod browser;
 mod dictation;
 mod dl;
@@ -112,6 +113,8 @@ pub fn run() {
             meta::clipboard_write,
             meta::clipboard_read,
             notifs::notifications_list,
+            audio::play_wav_data,
+            audio::stop_wav,
             music::music_scan,
             phone::phone_find,
             hass::hass_states,
