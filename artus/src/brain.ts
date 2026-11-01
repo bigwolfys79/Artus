@@ -40,7 +40,8 @@ export type Kind =
   | "browserReadAloud" | "browserType" | "browserPressKey"
   | "browserVideo" | "browserCloseBrowser"
   | "webAnswer" | "currencyRate"                 // ответы из интернета голосом
-  | "briefing";                                  // 14: проактивная сводка
+  | "briefing"                                   // 14: проактивная сводка
+  | "voiceVolume";                               // 18: громкость голоса (шёпот)
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

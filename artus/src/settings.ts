@@ -24,6 +24,8 @@ export interface Settings {
   sileroVoice: string;
   /** Перебивание голосом во время ответа (barge-in). */
   bargeIn: boolean;
+  /** Ночной шёпот: авто-тихая озвучка с 22:00 до 8:00 (этап 18). */
+  nightWhisper: boolean;
 }
 
 const BUILTIN_MODELS = [
@@ -80,6 +82,7 @@ function defaults(): Settings {
     sttGpu: true,
     sileroVoice: "baya",
     bargeIn: true,
+    nightWhisper: false,
   };
 }
 

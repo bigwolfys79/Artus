@@ -113,6 +113,32 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 /** Токен текущей озвучки: новая команда speak() отменяет предыдущую. */
 let speakToken = 0;
 
+/**
+ * Ночной шёпот (этап 18): если включён в ⚙, с 22:00 до 8:00 озвучка автоматически
+ * не громче 0.35 — независимо от speechVolume. Одна запись в журнал за ночь
+ * (не на каждую фразу): флаг сбрасывается при выходе из ночного окна.
+ */
+let nightLogged = false;
+function effectiveVolume(s: ReturnType<typeof loadSettings>): number {
+  const h = new Date().getHours();
+  const night = s.nightWhisper && (h >= 22 || h < 8);
+  if (!night) {
+    nightLogged = false;
+    return s.speechVolume;
+  }
+  const vol = Math.min(s.speechVolume, 0.35);
+  if (!nightLogged) {
+    nightLogged = true;
+    void invoke("log_command", {
+      text: `Ночной шёпот: говорю тише (${vol.toFixed(2)} вместо ${s.speechVolume.toFixed(2)})`,
+      ok: true,
+      kind: "artus",
+      detail: "tts:nightwhisper",
+    }).catch(() => {});
+  }
+  return vol;
+}
+
 /** Разбить текст на куски по предложениям (≤450 символов) — Silero лучше
  *  справляется с короткими фразами, и ответ начинает звучать раньше. */
 function splitForSpeech(text: string, maxChars = 450, maxTotal = 8000): string[] {
@@ -241,16 +267,17 @@ export async function speak(text: string, force = false): Promise<void> {
     if (my === speakToken) setState("idle");
     return;
   }
+  const vol = effectiveVolume(s); // ночной шёпот (этап 18): 22:00–8:00 → ≤0.35
   try {
     for (const part of parts) {
       if (my !== speakToken) return; // начата новая озвучка — finally снимет глушение по счётчику
       const dataUrl = await synthChain(part, s);
       if (my !== speakToken) return;
       if (dataUrl) {
-        await playDataUrl(dataUrl, s.speechVolume);
+        await playDataUrl(dataUrl, vol);
       } else {
         // системный голос: ждём окончания реплики, чтобы части не наложились
-        await speakLocal(part, s.speechRate, s.speechVolume);
+        await speakLocal(part, s.speechRate, vol);
       }
     }
   } finally {

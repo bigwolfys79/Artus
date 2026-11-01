@@ -1367,6 +1367,7 @@ function fillSettingsForm(): void {
   $<HTMLSelectElement>("setTtsMode").value = settings.ttsMode;
   $<HTMLInputElement>("setWake").checked = settings.wakeMode;
   $<HTMLInputElement>("setBargeIn").checked = settings.bargeIn;
+  $<HTMLInputElement>("setNightWhisper").checked = settings.nightWhisper;
   $<HTMLSelectElement>("setSpeechRate").value = String(settings.speechRate);
   $<HTMLSelectElement>("setSpeechVolume").value = String(settings.speechVolume);
   void fillMicDevices();
@@ -1707,6 +1708,7 @@ $("setSave").addEventListener("click", () => {
       piperVoice: $<HTMLSelectElement>("setPiperVoice").value || settings.piperVoice,
       wakeMode: $<HTMLInputElement>("setWake").checked,
       bargeIn: $<HTMLInputElement>("setBargeIn").checked,
+      nightWhisper: $<HTMLInputElement>("setNightWhisper").checked,
       llmMode: $<HTMLSelectElement>("setLlmMode").value as Settings["llmMode"],
       llmEngine: $<HTMLSelectElement>("setLlmEngine").value as Settings["llmEngine"],
       llmModel: $<HTMLSelectElement>("setLlmModel").value,
@@ -1800,6 +1802,7 @@ if (!IS_SETTINGS) {
     } else if (p.type === "bargein") {
       // перебивание: пользователь заговорил громче озвучки — замолкаем
       // и дослушиваем команду (wake-движок уже в режиме «команда»)
+      logChat("artus", "Перебивание: услышала громкую речь во время ответа — замолкаю и слушаю", true, "stt:bargein");
       stopSpeaking();
       setState("listening", 10000);
     } else if (p.type === "command" && p.text) {
