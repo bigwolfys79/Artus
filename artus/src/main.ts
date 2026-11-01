@@ -449,7 +449,7 @@ async function execute(intent: Intent): Promise<void> {
     }
 
     case "help": {
-      const help = [
+      const HELP_RU = [
         "Вот что я умею:",
         "",
         "🖥 ПК:",
@@ -516,9 +516,63 @@ async function execute(intent: Intent): Promise<void> {
         "• «нажми на Файл» — клик по надписи на экране (с подтверждением)",
         "• «найди телефон» — экран и звук на телефоне (по USB)",
         "• умный дом (⚙ → адрес и токен Home Assistant): «включи свет на кухне», «выключи свет», «включи сцену вечер», «какая температура дома», «поставь 22 градуса», «список устройств»",
-      ].join("\n");
+      ];
+      const HELP_EN = [
+        "Here is what I can do:",
+        "",
+        "🖥 PC:",
+        "• «launch steam» — matches programs and offers a numbered choice",
+        "• «what's the weather in moscow» — by voice; «weather» — site",
+        "• «list programs» / «rescan programs»",
+        "• «open youtube.com»",
+        "• «google when was Arrival released» — answer with sources",
+        "• «volume up» / «volume down» / «mute»",
+        "• «take a screenshot»",
+        "• «pause» / «continue» — the focused player",
+        "• «list processes»",
+        "• «shut down the pc» / «restart» / «go to sleep» / «lock»",
+        "• «system status»",
+        "",
+        "📱 Phone (via ADB):",
+        "• «phone status»",
+        "• «call +79161234567» / «sms +79161234567 see you in an hour»",
+        "• «screenshot from phone» / «wake up the phone»",
+        "• «find my phone» — screen and sound over USB",
+        "",
+        "📝 Misc:",
+        "• «remind me in 10 minutes to turn off the stove»",
+        "• «read the clipboard» / «summarize the clipboard»",
+        "• «report» — the command journal, «clear log»",
+        "",
+        "🧠 Smart mode (⚙ → smart mode):",
+        "• any free phrase — «play something calm»",
+        "• dialogue with context: «and now the weather for tomorrow»",
+        "• ordinary questions and small talk — «tell me a joke»",
+        "",
+        "🧩 Skills:",
+        "• «remember …» / «what do you remember about …» — long-term memory",
+        "• «start dictation» — voice types into the active window",
+        "• «minimize everything» / «close window» / «switch window»",
+        "• «wake me up at 7:30» / «remind me to drink water every hour»",
+        "• «what do my documents say about …» — your document library",
+        "• chains: «find the report, open it and take a screenshot»",
+        "",
+        "✨ New:",
+        "• «what's on today» / «briefing» — weather + alarms + reminders + facts",
+        "• «whisper» / «speak louder» — the assistant's voice volume",
+        "• «how much space on the disks» / «temperature» / «how's the pc»",
+        "• «shut down the pc in an hour» / «restart in 30 minutes»",
+        "• «what's on the screen» / «read the selection» / «translate the selection»",
+        "• «what did I copy» / «summarize the clipboard» / «explain the clipboard»",
+        "• «read my notifications» / «don't disturb»",
+        "• «play the song …» / «next track» / «play radio …»",
+        "• «translate привет into english» — offline translator",
+        "• «switch to english» / «switch to russian» — interface language",
+        "• «click on File» — click a label on screen (with confirmation)",
+      ];
+      const help = getLang() === "en" ? HELP_EN.join("\n") : HELP_RU.join("\n");
       addMsg("artus", help);
-      speak("Показал список команд");
+      speak(L("Показал список команд", "Here is the list of commands"));
       break;
     }
 
