@@ -61,21 +61,21 @@ const skill: Skill = {
     }
     // английские команды переключения (этап 33)
     if (/^(switch to (english|english interface)|speak english|answer in english)$/.test(t)) {
-      return { kind: "answerLang", params: { lang: "English", ui: true }, reply: "" };
+      return { kind: "answerLang", params: { lang: "English" }, reply: "" };
     }
     if (/^(switch to (russian|russian interface)|speak russian|answer in russian|switch back to russian)$/.test(t)) {
-      return { kind: "answerLang", params: { lang: "", ui: true }, reply: "" };
+      return { kind: "answerLang", params: { lang: "" }, reply: "" };
     }
     const m = t.match(/^(?:говори|отвечай)\s+по-([а-я]+)$/);
     if (m) {
       const found = LANGS.find(([re]) => re.test(m[1]));
       if (found) return { kind: "answerLang", params: { lang: found[1] }, reply: "" };
     }
-    // «переключись на английский/русский» — интерфейс + команды + ответы разом
-    const m2 = t.match(/^переключи(?:сь|ть(?:ся)?)?\s+на\s+([а-я]+)$/);
+    // «переключись на английский» — и шёпот-whisper «на английский» без первого слова
+    const m2 = t.match(/^(?:переключи(?:сь|ть(?:ся)?)?\s+на|на)\s+([а-я]+)$/);
     if (m2) {
       const found = LANGS.find(([re]) => re.test(m2[1]));
-      if (found) return { kind: "answerLang", params: { lang: found[1], ui: true }, reply: "" };
+      if (found) return { kind: "answerLang", params: { lang: found[1] }, reply: "" };
     }
     return null;
   },
@@ -88,23 +88,20 @@ const skill: Skill = {
   async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
     if (intent.kind !== "answerLang") return false;
     const lang = String(intent.params.lang ?? "").trim();
-    const ui = Boolean(intent.params.ui); // переключение через en-команду — меняем и язык интерфейса
     const old = ctx.settings.answerLang;
     ctx.settings.answerLang = lang;
-    if (ui) {
-      // этап 33: язык интерфейса/команд следует за переключением
-      ctx.settings.uiLang = lang === "English" || lang === "en" ? "en" : lang === "" ? "ru" : ctx.settings.uiLang;
-      resetLangCache();
-      // обновить оверлей/кнопки/статус СРАЗУ (не после перезапуска)
-      applyStaticI18n();
-      setState("idle");
-      // окна настроек/справки тоже перерисовывают статические тексты
-      void emit("ui-lang").catch(() => {});
-    }
+    // этап 33/34: переключение языка — ВСЕГДА полный свитч (голос + интерфейс
+    // + команды): пользователь просит «переключись на английский» целиком
+    if (lang === "English" || lang === "en") ctx.settings.uiLang = "en";
+    else if (lang === "" || lang === "Russian" || lang === "ru") ctx.settings.uiLang = "ru";
+    resetLangCache();
+    applyStaticI18n();
+    setState("idle");
+    void emit("ui-lang").catch(() => {});
     saveSettings(ctx.settings);
     ctx.logChat(
       "artus",
-      `Язык ответов: ${old || "русский"} → ${lang || "русский"}${ui ? `, интерфейс: ${ctx.settings.uiLang}` : ""}`,
+      `Язык: ${old || "русский"} → ${lang || "русский"}, интерфейс: ${ctx.settings.uiLang}`,
       true,
       "multilang:lang",
     );

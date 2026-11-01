@@ -1248,12 +1248,12 @@ async function micStop(): Promise<void> {
         handleUserTextQueued(text);
       } else {
         setState("idle");
-        setStatus("готов");
+        setStatus(L("готов", "ready"));
         reply("Не расслышал. Попробуйте ещё раз.");
       }
     } catch (e) {
       setState("error", 2600);
-      setStatus("готов");
+      setStatus(L("готов", "ready"));
       reply(`Ошибка распознавания: ${e}`, "error");
     }
   } else {
@@ -1263,12 +1263,12 @@ async function micStop(): Promise<void> {
         handleUserTextQueued(text);
       } else {
         setState("idle");
-        setStatus("готов");
+        setStatus(L("готов", "ready"));
         reply("Не расслышал. Зажмите 🎙 и говорите чуть дольше.", "error");
       }
     } catch (e) {
       setState("error", 2600);
-      setStatus("готов");
+      setStatus(L("готов", "ready"));
       reply(`Ошибка распознавания: ${e}`, "error");
     }
   }
@@ -1356,7 +1356,7 @@ function fillSettingsForm(): void {
     const bad = files.filter((f) => f.error).length;
     $("skillsStatus").textContent = files.length
       ? `Файлов навыков: ${files.length} (рабочих ${ok}${bad ? `, с ошибками ${bad}` : ""}).`
-      : "Навыков нет — создайте пример.";
+      : L("Навыков нет — создайте пример.", "No skills yet — create the sample.");
   });
 }
 
@@ -1513,7 +1513,7 @@ async function renderFacts(): Promise<void> {
   const count = await invoke<number>("facts_count").catch(() => 0);
   $("factsCount").textContent = count
     ? `В постоянной памяти ${count} факт${count === 1 ? "" : count < 5 ? "а" : "ов"}.`
-    : "Постоянная память пуста — скажите «запомни …».";
+    : L("Постоянная память пуста — скажите «запомни …».", "Long-term memory is empty — say «remember …».");
 }
 $("setFactsClear").addEventListener("click", () => {
   void invoke("facts_clear")
@@ -1528,7 +1528,7 @@ function renderCommands(): void {
   box.innerHTML = "";
   const list = skills.allCommands();
   if (!list.length) {
-    box.textContent = "Команд пока нет.";
+    box.textContent = L("Команд пока нет.", "No commands yet.");
     return;
   }
   for (const c of list) {
@@ -1562,10 +1562,10 @@ function renderCommands(): void {
 async function renderRemote(): Promise<void> {
   try {
     const st = await invoke<{ running: boolean; url_with_token: string }>("remote_status");
-    $("remoteStatus").textContent = st.running ? "Пульт работает." : "Пульт выключен.";
+    $("remoteStatus").textContent = st.running ? L("Пульт работает.", "Remote is running.") : L("Пульт выключен.", "Remote is off.");
     $("remoteUrl").textContent = st.running && st.url_with_token ? `Ссылка для телефона: ${st.url_with_token}` : "";
   } catch {
-    $("remoteStatus").textContent = "Пульт выключен.";
+    $("remoteStatus").textContent = L("Пульт выключен.", "Remote is off.");
   }
 }
 $("setRemoteToggle").addEventListener("click", () => {

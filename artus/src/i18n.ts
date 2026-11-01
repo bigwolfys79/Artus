@@ -77,6 +77,44 @@ const STATIC_EN: Record<string, string> = {
   "💻 Программы": "💻 Programs",
   "🧩 Память": "🧩 Memory",
   "⚙️ Модули (этапы 5–13)": "⚙️ Modules (stages 5–13)",
+  "Сохранить": "Save",
+  "Закрыть": "Close",
+  "Настройки": "Settings",
+  "Распознавание речи (Whisper-совместимый API)": "Speech recognition (Whisper-compatible API)",
+  "Силеро — естественный голос, ударения (офлайн)": "Silero — natural voice, stress marks (offline)",
+  "Piper — быстрый локальный (проще качество)": "Piper — fast local (simpler quality)",
+  "Голос Джарвиса (Edge, нужен интернет)": "Jarvis voice (Edge, internet required)",
+  "Без озвучки": "No voice",
+  "Выключен (только команды по правилам)": "Off (rule-based commands only)",
+  "Включён (свободная речь и диалог)": "On (free speech and dialogue)",
+  "Встроенный (движок уже в программе)": "Built-in (engine is bundled)",
+  "Ollama (если уже установлена)": "Ollama (if already installed)",
+  "Медленнее (0.75×)": "Slower (0.75×)",
+  "Обычная (1×)": "Normal (1×)",
+  "Быстрее (1.25×)": "Faster (1.25×)",
+  "Ещё быстрее (1.5×)": "Even faster (1.5×)",
+  "Очень быстро (2×)": "Very fast (2×)",
+  "Тихо (40%)": "Quiet (40%)",
+  "Средне (70%)": "Medium (70%)",
+  "Полная (100%)": "Full (100%)",
+  "Серийный номер телефона (adb devices, пусто = первый)":
+    "Phone serial number (adb devices, empty = first)",
+  "Своя модель: скачайте любой GGUF (например, Qwen 3 с Hugging Face), положите в папку моделей и нажмите «Обновить список» — она появится в списке выше.":
+    "Custom model: download any GGUF (e.g. Qwen 3 from Hugging Face), put it into the models folder and press «Reload model list» — it will appear above.",
+  "Модель распознавания скачается автоматически при сохранении, если её нет. Отсутствующая модель CUDA-режима откатится на процессор.":
+    "The recognition model downloads automatically on save if missing. A missing CUDA-mode model falls back to the CPU.",
+  "Пользовательские навыки — TOML-файлы: фраза-триггер → шаги каталога.":
+    "Custom skills are TOML files: trigger phrase → catalog steps.",
+  "👍 под ответами и «молодец» голосом — запоминают действия; выученное выполняется мгновенно, без модели":
+    "👍 under replies and a spoken «well done» memorize actions; learned ones run instantly, without the model",
+  "Свои команды — свои фразы-триггеры с набором действий (создаются голосом или в ⚙)":
+    "My commands — custom trigger phrases with action sets (created by voice or in ⚙)",
+  "Создаются голосом в умном режиме: «запомни команду „работа“: открой почту и погоду».":
+    "Created by voice in smart mode: «remember the command „work“: open mail and weather».",
+  "📱 Пульт с телефона": "📱 Phone remote",
+  "📱 Телефон и город": "📱 Phone & city",
+  "💎 Свои команды": "💎 My commands",
+  "📚 Библиотека документов": "📚 Document library",
 };
 
 /** Оригиналы текстовых узлов — чтобы переключение ru↔en было обратимым. */
@@ -99,22 +137,24 @@ const OVERLAY_RU: Record<string, string> = {
  *  (переключение обратно на русский восстанавливает оригиналы). */
 export function applyStaticI18n(root: ParentNode = document): void {
   const en = getLang() === "en";
+  // регистронезависимый поиск: заголовки секций капсом через CSS
+  const lower = Object.fromEntries(Object.entries(STATIC_EN).map(([k, v]) => [k.toLowerCase(), v]));
   const walk = (el: Element): void => {
     for (const node of Array.from(el.childNodes)) {
       if (node.nodeType === Node.TEXT_NODE) {
         const textNode = node as Text;
         if (!ORIGINALS.has(textNode)) ORIGINALS.set(textNode, textNode.textContent ?? "");
         const orig = ORIGINALS.get(textNode) ?? "";
-        const key = orig.replace(/\s+/g, " ").trim();
+        const key = orig.replace(/\s+/g, " ").trim().toLowerCase();
         if (!key) continue;
-        const translated = en ? STATIC_EN[key] : null; // ru — оригинал
+        const translated = en ? lower[key] : null; // ru — оригинал
         textNode.textContent = translated ?? orig;
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         walk(node as Element);
       }
     }
   };
-  root.querySelectorAll("label, h1, h2, h3, button, p.hint").forEach(walk);
+  root.querySelectorAll("label, h1, h2, h3, button, p.hint, option").forEach(walk);
   // точечные элементы оверлея (по id): input — placeholder, статус — префикс до «·»
   const byId = (id: string): HTMLElement | null => document.getElementById(id);
   const input = byId("input") as HTMLInputElement | null;

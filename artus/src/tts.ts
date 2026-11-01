@@ -41,7 +41,8 @@ function needsSystemVoice(part: string): boolean {
   return lat > 0 && lat >= cyr;
 }
 
-/** Английский голос Piper (этап 34). */
+/** Английский голос Piper (этап 34). ISO-коды — для системного голоса
+ *  других языков (answerLang ≠ English/Russian). */
 const PIPER_EN_VOICE = "en_US-ryan-medium.onnx";
 let piperEnOk: boolean | null = null;
 
@@ -357,24 +358,26 @@ export async function speak(text: string, force = false): Promise<void> {
   try {
     for (const part of parts) {
       if (my !== speakToken) return; // начата новая озвучка — finally снимет глушение по счётчику
-      const sysOnly = nonRu || needsSystemVoice(part);
+      // движок — по ЯЗЫКУ ТЕКСТА: кириллица → Silero, латиница → Piper-EN (этап 34)
+      const latin = nonRu || needsSystemVoice(part);
       let dataUrl: string | null = null;
-      if (!sysOnly) {
-        dataUrl = await synthChain(part, s);
-      } else {
-        // латиница: сначала Piper-английский (качество), затем системный
-        dataUrl = nonRu && s.answerLang !== "English" ? null : await synthPiperEn(part, s.speechRate);
-        if (!dataUrl && !nonRu) {
-          ttsLog("Озвучка: латиница в тексте → системный голос (silero только русский)", true, "tts:routing");
+      if (latin) {
+        dataUrl = await synthPiperEn(part, s.speechRate);
+        if (!dataUrl) {
+          ttsLog("Озвучка: латиница → системный голос (Piper en недоступен)", true, "tts:routing");
         }
+      } else {
+        dataUrl = await synthChain(part, s);
       }
       if (my !== speakToken) return;
       if (dataUrl) {
         ttsLog(`Озвучка: синтез ${dataUrl.length > 100_000 ? "large" : "ok"} (${dataUrl.length} b64), громкость ${vol.toFixed(2)}`, true, "tts:synth");
         await playDataUrl(dataUrl, vol);
       } else {
-        // системный голос: ждём окончания реплики, чтобы части не наложились
-        const code = nonRu ? (LANG_CODES[s.answerLang] ?? "en") : "en";
+        // системный голос: код языка — по содержимому части и answerLang
+        const code = latin
+          ? (nonRu && LANG_CODES[s.answerLang]) || "en"
+          : "ru-RU";
         await speakLocal(part, s.speechRate, vol, code);
       }
     }
