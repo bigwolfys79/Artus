@@ -79,29 +79,55 @@ const STATIC_EN: Record<string, string> = {
   "⚙️ Модули (этапы 5–13)": "⚙️ Modules (stages 5–13)",
 };
 
-/** Перевести статические тексты DOM (текстовые узлы) по карте выше,
- *  плюс точечные элементы оверлея (этап 34). */
+/** Оригиналы текстовых узлов — чтобы переключение ru↔en было обратимым. */
+const ORIGINALS = new WeakMap<Text, string>();
+
+const OVERLAY_EN: Record<string, string> = {
+  input: "Type or say a command…",
+  confirmYes: "Yes",
+  confirmNo: "Cancel",
+  statusLine: "personal assistant · ready",
+};
+const OVERLAY_RU: Record<string, string> = {
+  input: "Скажите или напишите команду…",
+  confirmYes: "Да",
+  confirmNo: "Отмена",
+  statusLine: "личный ассистент · готов",
+};
+
+/** Применить статические тексты DOM под текущий язык — В ОБЕ СТОРОНЫ
+ *  (переключение обратно на русский восстанавливает оригиналы). */
 export function applyStaticI18n(root: ParentNode = document): void {
-  if (getLang() !== "en") return;
+  const en = getLang() === "en";
   const walk = (el: Element): void => {
     for (const node of Array.from(el.childNodes)) {
       if (node.nodeType === Node.TEXT_NODE) {
-        const t = (node.textContent ?? "").replace(/\s+/g, " ").trim();
-        if (t && STATIC_EN[t]) node.textContent = STATIC_EN[t];
+        const textNode = node as Text;
+        if (!ORIGINALS.has(textNode)) ORIGINALS.set(textNode, textNode.textContent ?? "");
+        const orig = ORIGINALS.get(textNode) ?? "";
+        const key = orig.replace(/\s+/g, " ").trim();
+        if (!key) continue;
+        const translated = en ? STATIC_EN[key] : null; // ru — оригинал
+        textNode.textContent = translated ?? orig;
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         walk(node as Element);
       }
     }
   };
   root.querySelectorAll("label, h1, h2, h3, button, p.hint").forEach(walk);
-  // точечные элементы оверлея (по id — надёжнее текстового поиска)
+  // точечные элементы оверлея (по id): input — placeholder, статус — префикс до «·»
   const byId = (id: string): HTMLElement | null => document.getElementById(id);
   const input = byId("input") as HTMLInputElement | null;
-  if (input) input.placeholder = "Type or say a command…";
+  if (input) input.placeholder = en ? OVERLAY_EN.input : OVERLAY_RU.input;
   const yes = byId("confirmYes");
-  if (yes) yes.textContent = "Yes";
+  if (yes) yes.textContent = en ? OVERLAY_EN.confirmYes : OVERLAY_RU.confirmYes;
   const no = byId("confirmNo");
-  if (no) no.textContent = "Cancel";
+  if (no) no.textContent = en ? OVERLAY_EN.confirmNo : OVERLAY_RU.confirmNo;
   const status = byId("statusLine");
-  if (status && status.textContent?.includes("·")) status.textContent = "personal assistant · ready";
+  if (status) {
+    const suffix = (status.textContent ?? "").includes("·")
+      ? (status.textContent ?? "").split("·").slice(1).join("·")
+      : " · готов";
+    status.textContent = (en ? "personal assistant" : "личный ассистент") + suffix;
+  }
 }

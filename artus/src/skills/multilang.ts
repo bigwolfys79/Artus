@@ -8,9 +8,11 @@
  * Максимальное логирование: multilang:lang (старое → новое).
  */
 
+import { emit } from "@tauri-apps/api/event";
 import type { Intent } from "../brain";
+import { setState } from "../core";
 import { saveSettings } from "../settings";
-import { resetLangCache } from "../i18n";
+import { resetLangCache, applyStaticI18n } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -93,6 +95,11 @@ const skill: Skill = {
       // этап 33: язык интерфейса/команд следует за переключением
       ctx.settings.uiLang = lang === "English" || lang === "en" ? "en" : lang === "" ? "ru" : ctx.settings.uiLang;
       resetLangCache();
+      // обновить оверлей/кнопки/статус СРАЗУ (не после перезапуска)
+      applyStaticI18n();
+      setState("idle");
+      // окна настроек/справки тоже перерисовывают статические тексты
+      void emit("ui-lang").catch(() => {});
     }
     saveSettings(ctx.settings);
     ctx.logChat(

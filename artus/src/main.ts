@@ -49,6 +49,14 @@ const IS_SETTINGS =
   location.hash === "#settings";
 if (IS_SETTINGS) document.body.classList.add("settings-mode");
 
+// этап 33: окна настроек/справки перерисовывают статические тексты при смене языка
+if (IS_SETTINGS) {
+  void listen("ui-lang", () => {
+    applyStaticI18n();
+    if (IS_HELP) $<HTMLElement>("helpPanel").innerHTML = helpHtml();
+  });
+}
+
 // Память позиции главного окна: перетащил → закрыл → открылось там же.
 // Сохраняем с debounce при перемещении; кривые координаты (отключённый монитор)
 // отбрасываем — окно останется на месте по умолчанию.
@@ -419,23 +427,23 @@ async function execute(intent: Intent): Promise<void> {
     case "showChat":
       chatVisible = true;
       await applyChatVisible();
-      reply("Чат открыт. «скрой свой чат» — уберу.", "ok");
+      reply(L("Чат открыт. «скрой свой чат» — уберу.", "Chat opened. Say «hide the chat» to hide it."), "ok");
       break;
     case "hideChat":
       chatVisible = false;
       await applyChatVisible();
-      reply("Чат скрыл — работаю как оверлей. «покажи свой чат» — верну.", "ok");
+      reply(L("Чат скрыл — работаю как оверлей. «покажи свой чат» — верну.", "Chat hidden — overlay mode. Say «show the chat» to bring it back."), "ok");
       break;
     case "openSettings":
       await invoke("open_settings").catch((e) => reply(String(e), "error"));
       break;
     case "openHelp":
       await invoke("open_help").catch((e) => reply(String(e), "error"));
-      reply("Справка открыта", "ok", "Открыл справку");
+      reply(L("Справка открыта", "Help opened"), "ok", L("Открыл справку", "Opened the help"));
       break;
     case "closeHelp":
       await invoke("close_help").catch((e) => reply(String(e), "error"));
-      reply("Справку закрыл", "ok", "Выполняю");
+      reply(L("Справку закрыл", "Help closed"), "ok", L("Выполняю", "Done"));
       break;
     case "overlayPass": {
       passClicks = intent.params.pass !== false;
@@ -1004,7 +1012,7 @@ async function execute(intent: Intent): Promise<void> {
 
     case "exit":
       // закрываем окно; при выходе Rust гасит llama-server, whisper и Silero
-      reply("До свидания.", "ok");
+      reply(L("До свидания.", "Goodbye."), "ok");
       setTimeout(() => {
         getCurrentWindow()
           .close()
@@ -1702,7 +1710,7 @@ $("setSave").addEventListener("click", () => {
       return;
     }
     settingsPanel.classList.add("hidden");
-    reply("Настройки сохранены.");
+    reply(L("Настройки сохранены.", "Settings saved."));
     applySettingsSideEffects();
   })();
 });
@@ -1827,7 +1835,7 @@ if (!IS_SETTINGS) {
     settings = loadSettings();
     if (settings.ttsMode === "off") stopSpeaking();
     applySettingsSideEffects();
-    reply("Настройки сохранены.", "ok");
+    reply(L("Настройки сохранены.", "Settings saved."), "ok");
   });
 }
 $("confirmYes").addEventListener("click", () => resolveConfirm(true));

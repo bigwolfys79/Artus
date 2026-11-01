@@ -9,7 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Intent, Kind } from "./brain";
 import { CORE_ACTIONS } from "./brain";
 import { loadSettings, type Settings } from "./settings";
-import { getLang } from "./i18n";
+import { getLang, L } from "./i18n";
 import { skillActions, skillPromptBlocks, skillTools } from "./skills/registry";
 
 export interface OllamaStatus {
@@ -516,19 +516,19 @@ export async function ensureLlmReady(
   const st = await invoke<BuiltinStatus>("llm_status", { model });
   if (st.engine && st.model && st.running) return;
 
-  if (!st.engine) onProgress?.("Скачиваю движок (~24 МБ)…");
-  else if (!st.model) onProgress?.("Скачиваю модель — это один раз, дальше всё офлайн…");
-  else onProgress?.("Запускаю модель…");
+  if (!st.engine) onProgress?.(L("Скачиваю движок (~24 МБ)…", "Downloading the engine (~24 MB)…"));
+  else if (!st.model) onProgress?.(L("Скачиваю модель — это один раз, дальше всё офлайн…", "Downloading the model — once, then everything is offline…"));
+  else onProgress?.(L("Запускаю модель…", "Starting the model…"));
 
   const off = await listen<LlmEvent>("llm", (e) => {
     const p = e.payload;
     if (p.type !== "progress") return;
     if (p.stage === "unzip") {
-      onProgress?.("Распаковываю движок…");
+      onProgress?.(L("Распаковываю движок…", "Unpacking the engine…"));
     } else if (p.total && p.got !== undefined) {
       const pct = Math.round((100 * p.got) / p.total);
-      const what = p.stage === "engine" ? "движок" : "модель";
-      onProgress?.(`Скачиваю ${what}: ${fmtMb(p.got)} из ${fmtMb(p.total)} (${pct}%)`);
+      const what = p.stage === "engine" ? L("движок", "engine") : L("модель", "model");
+      onProgress?.(`${L("Скачиваю", "Downloading")} ${what}: ${fmtMb(p.got)} ${L("из", "of")} ${fmtMb(p.total)} (${pct}%)`);
     }
   });
   try {
