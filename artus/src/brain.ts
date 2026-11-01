@@ -43,7 +43,9 @@ export type Kind =
   | "briefing"                                   // 14: проактивная сводка
   | "voiceVolume"                                // 18: громкость голоса (шёпот)
   | "sysDisk" | "sysTemp" | "sysStatus"          // 22: контроль системы
-  | "delayedPower";                              // 22: выключение/перезагрузка через N минут
+  | "delayedPower"                               // 22: выключение/перезагрузка через N минут
+  | "screenText" | "readSelected"                // 15: экран — OCR и выделенный текст
+  | "translateSelected" | "explainSelected";     // 15: выделенное — перевод/объяснение
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

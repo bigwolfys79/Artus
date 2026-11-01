@@ -70,6 +70,7 @@ pub fn run() {
             pc::system_info,
             pc::sys_disk,
             pc::sys_temp,
+            pc::ocr_screen,
             // Программы (индекс меню Пуск)
             apps::get_apps_permission,
             apps::set_apps_permission,
@@ -180,6 +181,7 @@ pub fn run() {
             inputctl::video_click_focus,
             inputctl::mouse_click,
             inputctl::mouse_scroll,
+            inputctl::read_selected,
             // Excel: формулы и значения через COM
             excel::excel_write,
             excel::excel_read,

@@ -275,6 +275,32 @@ fn combo(
     Ok(())
 }
 
+/// Прочитать выделенный текст активного окна (этап 15): сохранить старый
+/// буфер → Ctrl+C → прочитать → восстановить буфер. Возвращает JSON
+/// {"text": ..., "restored": bool}: restored=false — старое содержимое было
+/// не текстом (картинка) или записать его не удалось; честно логируется на фронте.
+#[tauri::command]
+pub fn read_selected(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let old = app.clipboard().read_text().ok();
+    {
+        let mut en = enigo()?;
+        combo(&mut en, &[enigo::Key::Control], enigo::Key::Unicode('c'))?;
+    }
+    // приложению нужно время, чтобы обработать Ctrl+C и положить в буфер
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    let text = app.clipboard().read_text().unwrap_or_default();
+    let mut restored = old.is_none(); // не-текстовый буфер восстановить невозможно
+    if let Some(o) = &old {
+        if o != &text {
+            restored = app.clipboard().write_text(o.clone()).is_ok();
+        } else {
+            restored = true; // буфер уже содержал ровно это — восстанавливать нечего
+        }
+    }
+    Ok(serde_json::json!({ "text": text, "restored": restored }))
+}
+
 /// Действия над окнами:
 /// minimizeAll (Win+D), minimize (Win+↓), maximize (Win+↑), close (Alt+F4),
 /// next (Alt+Tab), desktopShow/desktopHide — то же Win+D.

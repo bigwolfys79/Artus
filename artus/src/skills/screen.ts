@@ -1,0 +1,227 @@
+/**
+ * Этап 15: контекст экрана — «что на экране», «прочитай выделенное»,
+ * «переведи выделенное», «объясни выделенное».
+ * Два механизма:
+ *  • экран целиком: скриншот (pc.rs capture_png) → Windows.Media.Ocr (WinRT
+ *    из PowerShell 5.1, офлайн, без зависимостей) → текст → LLM по запросу;
+ *  • выделенный текст: inputctl.read_selected — сохранить буфер → Ctrl+C в
+ *    активное окно → прочитать → восстановить буфер (универсально для всех
+ *    приложений; UIA TextPattern отброшен — поддерживается не везде).
+ * Максимальное логирование: screen:ocr, screen:selected (включая судьбу
+ * буфера), screen:llm — запрос/ошибка.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Intent } from "../brain";
+import { loadSettings } from "../settings";
+import { registerSkill } from "./registry";
+import type { Skill, SkillContext } from "./types";
+
+interface SelectedResult { text: string; restored: boolean }
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/ё/g, "е").trim();
+}
+
+/** Ограничение времени ожидания LLM — зависший движок не должен вешать skill. */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error(label)), ms);
+    p.then(
+      (v) => { window.clearTimeout(t); resolve(v); },
+      (e) => { window.clearTimeout(t); reject(e); },
+    );
+  });
+}
+
+/** Вопрос локальной модели по тексту (паттерн summarize из browser.ts). */
+async function llmText(system: string, phrase: string, ctx: SkillContext): Promise<string> {
+  const s = loadSettings();
+  ctx.logChat("artus", `LLM по экрану: запрос (${phrase.slice(0, 60)})`, true, "screen:llm");
+  const dec = await withTimeout(
+    invoke<{ action: string; text?: string }>("llm_decide", {
+      engine: s.llmEngine ?? "builtin",
+      model: s.llmModel,
+      schema: JSON.stringify({
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["chat"] },
+          text: { type: "string" },
+        },
+        required: ["action"],
+      }),
+      system,
+      history: [],
+      phrase,
+    }),
+    120_000,
+    "LLM не ответила за 120 секунд",
+  );
+  const out = dec.text ?? "";
+  ctx.logChat("artus", `LLM по экрану: ответ (${out.length} симв.)`, true, "screen:llm");
+  return out;
+}
+
+/** Выделенный текст: прочитать + залогировать судьбу буфера. null = пусто. */
+async function getSelected(ctx: SkillContext): Promise<SelectedResult | null> {
+  let r: SelectedResult;
+  try {
+    r = await invoke<SelectedResult>("read_selected");
+  } catch (e) {
+    ctx.logChat("artus", `Выделенный текст: Ctrl+C не удался (${e})`, false, "screen:selected");
+    ctx.reply("Не смог прочитать выделение — попробуйте ещё раз.", "error");
+    return null;
+  }
+  if (!r.text.trim()) {
+    ctx.logChat("artus", "Выделенный текст: буфер пуст после Ctrl+C — ничего не выделено", true, "screen:selected");
+    ctx.reply("Ничего не выделено. Выделите текст и повторите.", "");
+    return null;
+  }
+  ctx.logChat(
+    "artus",
+    `Выделенный текст: ${r.text.length} симв., буфер ${r.restored ? "восстановлен" : "восстановить не удалось (старое было не текстом)"}`,
+    true,
+    "screen:selected",
+  );
+  if (!r.restored) {
+    ctx.addMsg("artus", "⚠ Старое содержимое буфера было не текстом — восстановить его не удалось.");
+  }
+  return r;
+}
+
+const skill: Skill = {
+  id: "screen",
+  name: "Контекст экрана",
+  desc: "«что на экране», «прочитай/переведи/объясни выделенное» — OCR и буфер",
+
+  match(text: string): Intent | null {
+    const t = norm(text);
+    if (/^(что (сейчас )?на экране|что на мониторе|что тут написано|что здесь написано|прочитай экран)$/.test(t)) {
+      return { kind: "screenText", params: {}, reply: "" };
+    }
+    if (/^(прочитай выделенн\w+|что выделено|прочитай выделение)$/.test(t)) {
+      return { kind: "readSelected", params: {}, reply: "" };
+    }
+    let m = t.match(/^переведи выделенн\w+(?:\s+на\s+(\S+))?$/);
+    if (m) return { kind: "translateSelected", params: { lang: m[1] ?? "" }, reply: "" };
+    if (/^(объясни выделенн\w+|что такое выделенн\w+|что значит выделенн\w+)$/.test(t)) {
+      return { kind: "explainSelected", params: {}, reply: "" };
+    }
+    return null;
+  },
+
+  tools: [
+    { sig: "screenText {}", desc: "что сейчас на экране: скриншот → OCR → описание" },
+    { sig: "readSelected {}", desc: "прочитать выделенный пользователем текст в активном окне" },
+    { sig: "translateSelected {lang}", desc: "перевести выделенный текст (lang — необязательно, иначе авто)" },
+    { sig: "explainSelected {}", desc: "объяснить выделенный текст простыми словами" },
+  ],
+  kinds: ["screenText", "readSelected", "translateSelected", "explainSelected"],
+
+  async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
+    switch (intent.kind) {
+      case "screenText": {
+        ctx.typing(true);
+        let text: string;
+        try {
+          text = await invoke<string>("ocr_screen");
+        } catch (e) {
+          ctx.typing(false);
+          ctx.logChat("artus", `OCR экрана: ошибка (${e})`, false, "screen:ocr");
+          ctx.reply(`Не смог распознать экран: ${e}`, "error");
+          return true;
+        }
+        ctx.typing(false);
+        if (!text.trim()) {
+          ctx.logChat("artus", "OCR экрана: текст не найден (картинка/видео?)", true, "screen:ocr");
+          ctx.reply("Текста на экране не нашла — похоже, там картинка или видео.", "");
+          return true;
+        }
+        ctx.logChat("artus", `OCR экрана: ${text.length} символов`, true, "screen:ocr");
+        ctx.addMsg("artus", `Текст с экрана:\n${text.slice(0, 1500)}${text.length > 1500 ? "…" : ""}`);
+        try {
+          const answer = await llmText(
+            [
+              "Ты АРТУС. Пользователь спрашивает, что у него на экране компьютера.",
+              "Ниже текст, распознанный с экрана (OCR, возможны ошибки распознавания).",
+              "Кратко опиши по-русски (2-4 предложения), что перед пользователем:",
+              "какая программа/сайт, что происходит. Если текст пуст или бессмысленный — скажи честно.",
+              "",
+              "ТЕКСТ С ЭКРАНА:",
+              text,
+            ].join("\n"),
+            "что на экране",
+            ctx,
+          );
+          ctx.reply(answer || "На экране, судя по тексту, ничего осмысленного.", "ok", answer);
+        } catch (e) {
+          ctx.logChat("artus", `LLM по экрану: ошибка (${e})`, false, "screen:llm");
+          // LLM недоступна — честно отдаём сырой OCR-текст
+          ctx.reply(`Экран без описания, вот что распознала:\n${text.slice(0, 800)}`, "");
+        }
+        return true;
+      }
+
+      case "readSelected": {
+        const r = await getSelected(ctx);
+        if (!r) return true;
+        ctx.reply(r.text, "ok", r.text);
+        return true;
+      }
+
+      case "translateSelected": {
+        const r = await getSelected(ctx);
+        if (!r) return true;
+        const lang = String(intent.params.lang ?? "").trim();
+        ctx.typing(true);
+        try {
+          const answer = await llmText(
+            [
+              "Ты переводчик. Переведи текст пользователя.",
+              lang ? `Целевой язык: ${lang}.` : "Если текст на русском — переведи на английский, иначе — на русский.",
+              "Верни ТОЛЬКО перевод, без пояснений.",
+            ].join(" "),
+            r.text,
+            ctx,
+          );
+          ctx.typing(false);
+          ctx.reply(answer || "Перевод не удался — модель вернула пусто.", "ok", answer);
+        } catch (e) {
+          ctx.typing(false);
+          ctx.logChat("artus", `Перевод выделенного: ошибка (${e})`, false, "screen:llm");
+          ctx.reply(`Перевод не удался: ${e}`, "error");
+        }
+        return true;
+      }
+
+      case "explainSelected": {
+        const r = await getSelected(ctx);
+        if (!r) return true;
+        ctx.typing(true);
+        try {
+          const answer = await llmText(
+            [
+              "Ты АРТУС. Объясни текст пользователя простыми словами по-русски (3-6 предложений):",
+              "что это такое, зачем нужно, на что обратить внимание.",
+              "Если текст непонятный или слишком короткий — честно скажи.",
+            ].join(" "),
+            r.text,
+            ctx,
+          );
+          ctx.typing(false);
+          ctx.reply(answer || "Не смог объяснить — модель вернула пусто.", "ok", answer);
+        } catch (e) {
+          ctx.typing(false);
+          ctx.logChat("artus", `Объяснение выделенного: ошибка (${e})`, false, "screen:llm");
+          ctx.reply(`Объяснение не удалось: ${e}`, "error");
+        }
+        return true;
+      }
+
+      default:
+        return false;
+    }
+  },
+};
+
+registerSkill(skill);

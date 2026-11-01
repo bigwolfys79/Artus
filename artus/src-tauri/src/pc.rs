@@ -240,9 +240,9 @@ pub fn brightness(level: u32) -> Result<String, String> {
     Ok(format!("Яркость: {level}%"))
 }
 
-#[tauri::command(async)]
-pub fn screenshot(app: tauri::AppHandle) -> Result<String, String> {
-    let dir = crate::util::data_dir(&app).join("screenshots");
+/// Снимок основного экрана в PNG (этапы 1/15): возвращает путь к файлу.
+fn capture_png(app: &tauri::AppHandle) -> Result<String, String> {
+    let dir = crate::util::data_dir(app).join("screenshots");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir
         .join(format!("shot_{}.png", chrono_like_now()))
@@ -262,6 +262,44 @@ pub fn screenshot(app: tauri::AppHandle) -> Result<String, String> {
     );
     ps(&script)?;
     Ok(path)
+}
+
+#[tauri::command(async)]
+pub fn screenshot(app: tauri::AppHandle) -> Result<String, String> {
+    capture_png(&app)
+}
+
+/// Распознать текст на экране (этап 15): скриншот → Windows.Media.Ocr
+/// (WinRT из PowerShell 5.1), полностью офлайн, без новых зависимостей.
+/// Языки: ru → en-US → языки профиля. Пустой текст = на экране нет текста
+/// (картинка/видео) — фронт отвечает честно.
+#[tauri::command(async)]
+pub fn ocr_screen(app: tauri::AppHandle) -> Result<String, String> {
+    let path = capture_png(&app)?;
+    // WinRT GetFileFromPathAsync надёжнее с обратными слэшами
+    let escaped = path.replace('/', "\\").replace('\'', "''");
+    // ВАЖНО: бэктик в "IAsyncOperation`1" внутри PowerShell-строк кавычками
+    // маскируется — собираем имя типа через [char]96, иначе Where-Object пуст.
+    let script = format!(
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime; \
+$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; \
+$null=[Windows.Globalization.Language,Windows.Foundation,ContentType=WindowsRuntime]; \
+$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]; \
+$null=[Windows.Storage.StorageFile,Windows.Foundation,ContentType=WindowsRuntime]; \
+$at=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1') }})[0]; \
+function Await($op,$t) {{ $m=$at.MakeGenericMethod($t); $tk=$m.Invoke($null,@($op)); $tk.Wait(-1) | Out-Null; $tk.Result }}; \
+$eng=$null; \
+foreach($tag in @('ru','en-US')) {{ $eng=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language($tag))); if($eng) {{ break }} }}; \
+if(-not $eng) {{ $eng=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }}; \
+if(-not $eng) {{ Write-Error 'OCR-движок недоступен: нет языковых пакетов OCR'; exit 1 }}; \
+$f=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile]); \
+$st=Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); \
+$dc=Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($st)) ([Windows.Graphics.Imaging.BitmapDecoder]); \
+$bm=Await ($dc.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); \
+$r=Await ($eng.RecognizeAsync($bm)) ([Windows.Media.Ocr.OcrResult]); \
+Write-Output $r.Text"
+    );
+    ps(&script)
 }
 
 fn chrono_like_now() -> String {
