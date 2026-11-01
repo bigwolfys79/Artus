@@ -4,6 +4,8 @@
  * thinking → speaking (ответ) или error
  */
 
+import { getLang } from "./i18n";
+
 export type CoreState = "idle" | "listening" | "thinking" | "speaking" | "searching" | "error";
 
 export const STATE_COLORS: Record<CoreState, string> = {
@@ -24,6 +26,16 @@ const STATE_LABELS: Record<CoreState, string> = {
   error: "команда не распознана",
 };
 
+/** Английские подписи состояния (этап 33: оверлей на uiLang). */
+const STATE_LABELS_EN: Record<CoreState, string> = {
+  idle: "ready",
+  listening: "listening",
+  thinking: "thinking",
+  speaking: "speaking",
+  searching: "searching",
+  error: "command not recognized",
+};
+
 let state: CoreState = "idle";
 let revertTimer: number | null = null;
 const listeners = new Set<(s: CoreState, color: string) => void>();
@@ -39,7 +51,7 @@ function apply(s: CoreState, autoRevertMs?: number): void {
   }
   const label = document.getElementById("stateLabel");
   if (label) {
-    label.textContent = STATE_LABELS[s];
+    label.textContent = getLang() === "en" ? STATE_LABELS_EN[s] : STATE_LABELS[s];
     label.dataset.state = s;
   }
   document.documentElement.style.setProperty("--state", STATE_COLORS[s]);

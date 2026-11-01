@@ -232,3 +232,108 @@ pub fn piper_voices(app: tauri::AppHandle) -> Vec<String> {
     out.sort();
     out
 }
+
+/// URL репозитория piper-voices по имени файла (этап 34):
+/// «en_US-ryan-medium.onnx» → en/en_US/ryan/medium/en_US-ryan-medium.onnx
+fn voice_url(name: &str, file: &str, mirror: bool) -> Result<String, String> {
+    let stem = name.trim_end_matches(".onnx");
+    let parts: Vec<&str> = stem.split('-').collect();
+    let [lang, locale, speaker, quality] = parts.as_slice() else {
+        return Err(format!("неверное имя голоса: {name}"));
+    };
+    let base = if mirror {
+        "https://hf-mirror.com/rhasspy/piper-voices/resolve/v1.0.0"
+    } else {
+        "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
+    };
+    Ok(format!("{base}/{lang}/{locale}/{speaker}/{quality}/{file}"))
+}
+
+/// Скачать файл с прогрессом (событие piper-dl, шаг 10%); HF → hf-mirror.
+fn download_voice_file(app: &tauri::AppHandle, name: &str, file: &str, dest: &std::path::Path) -> Result<(), String> {
+    let mut last_err = String::new();
+    for mirror in [false, true] {
+        let url = voice_url(name, file, mirror)?;
+        let resp = match ureq::get(&url)
+            .timeout(Duration::from_secs(900))
+            .call()
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("{e}");
+                continue;
+            }
+        };
+        let total = resp
+            .header("content-length")
+            .and_then(|v| v.parse::<usize>().ok());
+        let mut reader = resp.into_reader();
+        let mut out = match std::fs::File::create(dest) {
+            Ok(f) => f,
+            Err(e) => return Err(format!("{e}")),
+        };
+        let mut buf = [0u8; 65536];
+        let mut got = 0usize;
+        let mut last_pct = 0usize;
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if out.write_all(&buf[..n]).is_err() {
+                        return Err("не записать файл голоса".into());
+                    }
+                    got += n;
+                    if let Some(total) = total {
+                        let pct = (got * 100 / total).min(100);
+                        if pct >= last_pct + 10 {
+                            last_pct = pct;
+                            use tauri::Emitter;
+                            let _ = app.emit(
+                                "piper-dl",
+                                serde_json::json!({ "voice": name, "pct": pct }),
+                            );
+                        }
+                    }
+                }
+                Err(e) => return Err(format!("чтение потока: {e}")),
+            }
+        }
+        return Ok(());
+    }
+    Err(last_err)
+}
+
+/// Скачать голос Piper, если его нет (этап 34): onnx + json, HF → hf-mirror.
+#[tauri::command(async)]
+pub async fn piper_download_voice(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let name = name.trim().to_string();
+        if !name.ends_with(".onnx") || name.contains('/') || name.contains('\\') || name.contains("..") {
+            return Err("неверное имя голоса".into());
+        }
+        let dir = data_dir(&app).join("piper").join("voices");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{e}"))?;
+        let model = dir.join(&name);
+        if model.exists() {
+            return Ok(format!("голос {name} уже установлен"));
+        }
+        for file in [name.clone(), format!("{name}.json")] {
+            let dest = dir.join(&file);
+            if dest.exists() && file.ends_with(".json") {
+                continue; // json докачиваем только вместе с моделью
+            }
+            download_voice_file(&app, &name, &file, &dest)?;
+        }
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(data_dir(&app).join("notes.md"))
+            .and_then(|mut f| {
+                use std::io::Write;
+                writeln!(f, "\n\n[piper] voice installed: {name}")
+            });
+        Ok(format!("голос {name} установлен"))
+    })
+    .await
+    .map_err(|e| format!("задача скачивания: {e}"))?
+}

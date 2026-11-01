@@ -33,13 +33,36 @@ function isNonRu(lang: string): boolean {
   return Boolean(lang) && lang !== "Russian" && lang !== "ru" && lang !== "ru-RU";
 }
 
-/** Часть текста в основном латиница (переводы, коды, пути)? Silero/Piper —
- *  русские голоса: английский синтезируют молчанием или кашей (приёмка
- *  01.11: «переведи выделенное» при русском языке не озвучивался). */
+/** Часть текста в основном латиница (переводы, коды, пути)? Silero — русский;
+ *  английский берём голосом Piper (этап 34), при его отсутствии — системный. */
 function needsSystemVoice(part: string): boolean {
   const cyr = (part.match(/[а-яё]/gi) ?? []).length;
   const lat = (part.match(/[a-z]/gi) ?? []).length;
   return lat > 0 && lat >= cyr;
+}
+
+/** Английский голос Piper (этап 34). */
+const PIPER_EN_VOICE = "en_US-ryan-medium.onnx";
+let piperEnOk: boolean | null = null;
+
+/** Piper-синтез латиницы: true — данные получены, false — нет голоса/ошибка. */
+async function synthPiperEn(part: string, rate: number): Promise<string | null> {
+  if (piperEnOk === false) return null;
+  try {
+    const dataUrl = await withTimeout(
+      invoke<string>("piper_speak", { text: part, voice: PIPER_EN_VOICE, rate }),
+      20_000,
+      "Piper (en) не ответил за 20 секунд",
+    );
+    piperEnOk = true;
+    return dataUrl;
+  } catch {
+    if (piperEnOk === null) {
+      piperEnOk = false; // голоса нет — больше не пробуем до перезапуска
+      ttsLog(`Английский голос Piper (${PIPER_EN_VOICE}) недоступен — латиница пойдёт системным голосом`, true, "tts:routing");
+    }
+    return null;
+  }
 }
 
 speechSynthesis.onvoiceschanged = () => {
@@ -335,7 +358,16 @@ export async function speak(text: string, force = false): Promise<void> {
     for (const part of parts) {
       if (my !== speakToken) return; // начата новая озвучка — finally снимет глушение по счётчику
       const sysOnly = nonRu || needsSystemVoice(part);
-      const dataUrl = sysOnly ? null : await synthChain(part, s);
+      let dataUrl: string | null = null;
+      if (!sysOnly) {
+        dataUrl = await synthChain(part, s);
+      } else {
+        // латиница: сначала Piper-английский (качество), затем системный
+        dataUrl = nonRu && s.answerLang !== "English" ? null : await synthPiperEn(part, s.speechRate);
+        if (!dataUrl && !nonRu) {
+          ttsLog("Озвучка: латиница в тексте → системный голос (silero только русский)", true, "tts:routing");
+        }
+      }
       if (my !== speakToken) return;
       if (dataUrl) {
         ttsLog(`Озвучка: синтез ${dataUrl.length > 100_000 ? "large" : "ok"} (${dataUrl.length} b64), громкость ${vol.toFixed(2)}`, true, "tts:synth");
@@ -343,9 +375,6 @@ export async function speak(text: string, force = false): Promise<void> {
       } else {
         // системный голос: ждём окончания реплики, чтобы части не наложились
         const code = nonRu ? (LANG_CODES[s.answerLang] ?? "en") : "en";
-        if (!nonRu && sysOnly) {
-          ttsLog("Озвучка: латиница в тексте → системный голос (silero только русский)", true, "tts:routing");
-        }
         await speakLocal(part, s.speechRate, vol, code);
       }
     }

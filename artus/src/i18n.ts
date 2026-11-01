@@ -79,7 +79,8 @@ const STATIC_EN: Record<string, string> = {
   "⚙️ Модули (этапы 5–13)": "⚙️ Modules (stages 5–13)",
 };
 
-/** Перевести статические тексты DOM (текстовые узлы) по карте выше. */
+/** Перевести статические тексты DOM (текстовые узлы) по карте выше,
+ *  плюс точечные элементы оверлея (этап 34). */
 export function applyStaticI18n(root: ParentNode = document): void {
   if (getLang() !== "en") return;
   const walk = (el: Element): void => {
@@ -93,4 +94,14 @@ export function applyStaticI18n(root: ParentNode = document): void {
     }
   };
   root.querySelectorAll("label, h1, h2, h3, button, p.hint").forEach(walk);
+  // точечные элементы оверлея (по id — надёжнее текстового поиска)
+  const byId = (id: string): HTMLElement | null => document.getElementById(id);
+  const input = byId("input") as HTMLInputElement | null;
+  if (input) input.placeholder = "Type or say a command…";
+  const yes = byId("confirmYes");
+  if (yes) yes.textContent = "Yes";
+  const no = byId("confirmNo");
+  if (no) no.textContent = "Cancel";
+  const status = byId("statusLine");
+  if (status && status.textContent?.includes("·")) status.textContent = "personal assistant · ready";
 }

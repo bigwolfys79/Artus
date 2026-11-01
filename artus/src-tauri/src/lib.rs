@@ -116,6 +116,7 @@ pub fn run() {
             audio::play_wav_data,
             audio::stop_wav,
             music::music_scan,
+            piper::piper_download_voice,
             phone::phone_find,
             hass::hass_states,
             hass::hass_call,

@@ -245,7 +245,7 @@ function reply(text: string, cls = "", spoken = ""): void {
 }
 
 function setStatus(s: string): void {
-  statusLine.textContent = `личный ассистент · ${s}`;
+  statusLine.textContent = `${L("личный ассистент", "personal assistant")} · ${s}`;
 }
 
 // ── Прогресс подготовки умного режима (скачивание движка/модели) ──────
@@ -1375,28 +1375,40 @@ const VOICE_LABELS: Record<string, string> = {
   "ru_RU-dmitri-medium": "Дмитрий (мужской)",
   "ru_RU-irina-medium": "Ирина (женский)",
   "ru_RU-ruslan-medium": "Руслан (мужской)",
+  "en_US-ryan-medium": "Ryan — English (мужской)",
 };
 
-/** Заполнить список установленных голосов Piper в настройках. */
+/** Голоса, показываемые в списке всегда (при отсутствии скачаются). */
+const KNOWN_PIPER_VOICES = [
+  "ru_RU-denis-medium.onnx",
+  "ru_RU-dmitri-medium.onnx",
+  "ru_RU-irina-medium.onnx",
+  "ru_RU-ruslan-medium.onnx",
+  "en_US-ryan-medium.onnx",
+];
+
+/** Заполнить список голосов Piper: установленные + известные (со пометкой). */
 function fillPiperVoices(): Promise<void> {
   return invoke<string[]>("piper_voices")
-    .then((voices) => {
+    .then((installed) => {
       const sel = $<HTMLSelectElement>("setPiperVoice");
       const current = settings.piperVoice;
+      const all = [...new Set([...installed, ...KNOWN_PIPER_VOICES])].sort();
       sel.innerHTML = "";
-      if (!voices.length) {
+      if (!all.length) {
         sel.innerHTML = '<option value="">голоса не установлены</option>';
         return;
       }
-      for (const v of voices) {
+      for (const v of all) {
         const opt = document.createElement("option");
         opt.value = v;
         const base = v.replace(/\.onnx$/i, "");
-        opt.textContent = VOICE_LABELS[base] ?? base;
+        const missing = !installed.includes(v);
+        opt.textContent = (VOICE_LABELS[base] ?? base) + (missing ? " — скачается при сохранении" : "");
         sel.appendChild(opt);
       }
       // выбранный голос мог быть удалён из папки — тогда не подставляем мёртвое значение
-      sel.value = voices.includes(current) ? current : voices[0];
+      sel.value = installed.includes(current) || KNOWN_PIPER_VOICES.includes(current) ? current : installed[0];
     })
     .catch(() => {
       // Piper не установлен — пустой список не критичен
@@ -1700,6 +1712,33 @@ $("setSave").addEventListener("click", () => {
  *  закрытия нет голоса). */
 function applySettingsSideEffects(): void {
   void invoke("stt_set_barge", { enabled: settings.bargeIn }).catch(() => {});
+  // этап 34: выбранный голос Piper отсутствует → скачать с прогрессом
+  void (async () => {
+    try {
+      const installed = await invoke<string[]>("piper_voices");
+      if (installed.includes(settings.piperVoice)) return;
+      typing(true);
+      const el = addMsg("artus", `Скачиваю голос Piper ${settings.piperVoice}… 0%`, "progress");
+      const off = await listen<{ pct: number }>("piper-dl", (e) => {
+        el.textContent = `Скачиваю голос Piper ${settings.piperVoice}… ${e.payload.pct}%`;
+      });
+      try {
+        await invoke("piper_download_voice", { name: settings.piperVoice });
+        el.classList.remove("progress");
+        el.textContent = `Голос ${settings.piperVoice} установлен.`;
+        logChat("artus", `Голос Piper установлен: ${settings.piperVoice}`, true, "piper:voice");
+      } catch (e) {
+        el.classList.remove("progress");
+        el.textContent = `Голос Piper не скачался: ${e}`;
+        logChat("artus", `Голос Piper: ошибка скачивания (${e})`, false, "piper:voice");
+      } finally {
+        off();
+        typing(false);
+      }
+    } catch {
+      // piper_voices недоступен — не критично
+    }
+  })();
   // При включении умного режима сразу готовим движок (докачиваем, если нужно)
   if (settings.llmMode === "on" && !settingsPanelWasLlmOn) {
     typing(true);
