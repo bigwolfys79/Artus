@@ -41,7 +41,9 @@ export type Kind =
   | "browserVideo" | "browserCloseBrowser"
   | "webAnswer" | "currencyRate"                 // ответы из интернета голосом
   | "briefing"                                   // 14: проактивная сводка
-  | "voiceVolume";                               // 18: громкость голоса (шёпот)
+  | "voiceVolume"                                // 18: громкость голоса (шёпот)
+  | "sysDisk" | "sysTemp" | "sysStatus"          // 22: контроль системы
+  | "delayedPower";                              // 22: выключение/перезагрузка через N минут
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

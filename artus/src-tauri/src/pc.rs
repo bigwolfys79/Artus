@@ -20,6 +20,14 @@ pub struct SystemInfo {
     pub computer: String,
 }
 
+/// Диск: буква, объём и свободное место в ГБ (этап 22).
+#[derive(Serialize)]
+pub struct DiskInfo {
+    pub drive: String,
+    pub total_gb: f64,
+    pub free_gb: f64,
+}
+
 /// Только системные программы с известными именами — без запуска вслепую.
 pub fn open_app_known(name: &str) -> Result<String, String> {
     let known: &[(&str, &str)] = &[
@@ -349,10 +357,15 @@ pub fn kill_process(target: &str) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-pub fn power_action(action: &str, confirmed: bool) -> Result<String, String> {
+pub fn power_action(action: &str, confirmed: bool, delay_secs: Option<u64>) -> Result<String, String> {
     if !confirmed {
         return Err("ТРЕБУЕТСЯ_ПОДТВЕРЖДЕНИЕ".into());
     }
+    // Отложенное выключение/перезагрузка (этап 22): нативный `shutdown /t N`.
+    // Отмена любой запланированной — нативная: action "abort" (`shutdown /a`).
+    // Ядро (brain.ts) вызывает без delay_secs → прежние 10 секунд.
+    let delay = delay_secs.unwrap_or(10).clamp(1, 86_400);
+    let delayed = delay_secs.is_some();
     match action {
         "sleep" => {
             std::process::Command::new("rundll32")
@@ -370,19 +383,27 @@ pub fn power_action(action: &str, confirmed: bool) -> Result<String, String> {
         }
         "shutdown" => {
             std::process::Command::new("shutdown")
-                .args(["/s", "/t", "10"])
+                .args(["/s", "/t", &delay.to_string()])
                 .creation_flags(0x08000000)
                 .spawn()
                 .map_err(|e| e.to_string())?;
-            Ok("Компьютер выключится через 10 секунд".into())
+            Ok(if delayed {
+                format!("Выключение запланировано через {} с", delay)
+            } else {
+                "Компьютер выключится через 10 секунд".into()
+            })
         }
         "restart" => {
             std::process::Command::new("shutdown")
-                .args(["/r", "/t", "10"])
+                .args(["/r", "/t", &delay.to_string()])
                 .creation_flags(0x08000000)
                 .spawn()
                 .map_err(|e| e.to_string())?;
-            Ok("Перезагрузка через 10 секунд".into())
+            Ok(if delayed {
+                format!("Перезагрузка запланирована через {} с", delay)
+            } else {
+                "Перезагрузка через 10 секунд".into()
+            })
         }
         "abort" => {
             std::process::Command::new("shutdown")
@@ -429,4 +450,68 @@ user=$env:USERNAME; computer=$env:COMPUTERNAME} | ConvertTo-Json -Compress";
             .unwrap_or("?")
             .to_string(),
     })
+}
+
+/// Физические диски (DriveType=3): буква, объём, свободно (этап 22).
+#[tauri::command(async)]
+pub fn sys_disk() -> Result<Vec<DiskInfo>, String> {
+    let script = "\
+Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | \
+ForEach-Object { [pscustomobject]@{ drive=$_.DeviceID; total=$_.Size; free=$_.FreeSpace } } | \
+ConvertTo-Json -Compress";
+    let raw = ps(script)?;
+    // один диск → JSON-объект, не массив — нормализуем
+    let v: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора: {e}"))?;
+    let arr = match v {
+        serde_json::Value::Array(a) => a,
+        obj => vec![obj],
+    };
+    let mut out = Vec::new();
+    for item in arr {
+        let gb = |k: &str| {
+            item.get(k)
+                .and_then(|x| x.as_f64())
+                .map(|b| (b / 1073741824.0 * 10.0).round() / 10.0)
+        };
+        let drive = item
+            .get("drive")
+            .and_then(|x| x.as_str())
+            .unwrap_or("?")
+            .to_string();
+        if let (Some(total), Some(free)) = (gb("total"), gb("free")) {
+            if total > 0.0 {
+                out.push(DiskInfo { drive, total_gb: total, free_gb: free });
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err("диски не найдены".into());
+    }
+    Ok(out)
+}
+
+/// Температура ACPI-зоны в °C (этап 22). На многих десктопах датчик платформа
+/// не отдаёт — тогда честный None (не выдумываем значение).
+#[tauri::command(async)]
+pub fn sys_temp() -> Result<Option<f64>, String> {
+    let script = "\
+$t=Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | \
+Select-Object -First 1 -ExpandProperty CurrentTemperature; if ($null -eq $t) { '' } else { $t }";
+    let raw = match ps(script) {
+        Ok(r) => r.trim().to_string(),
+        // класс/namespace не поддерживается или PowerShell упал — датчика нет
+        Err(_) => return Ok(None),
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let tenths_kelvin: f64 = raw.parse().map_err(|e| format!("показание датчика: {e}"))?;
+    let c = tenths_kelvin / 10.0 - 273.15;
+    // правдоподобность: датчики иногда отдают мусор (0.1 K или 300 °C)
+    if (10.0..=110.0).contains(&c) {
+        Ok(Some((c * 10.0).round() / 10.0))
+    } else {
+        Ok(None)
+    }
 }

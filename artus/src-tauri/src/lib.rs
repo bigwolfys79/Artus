@@ -68,6 +68,8 @@ pub fn run() {
             pc::kill_process,
             pc::power_action,
             pc::system_info,
+            pc::sys_disk,
+            pc::sys_temp,
             // Программы (индекс меню Пуск)
             apps::get_apps_permission,
             apps::set_apps_permission,
