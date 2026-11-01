@@ -6,6 +6,7 @@ mod docs;
 mod excel;
 mod facts;
 mod files;
+mod hass;
 mod inputctl;
 mod job;
 mod llm;
@@ -111,6 +112,8 @@ pub fn run() {
             meta::clipboard_read,
             notifs::notifications_list,
             music::music_scan,
+            hass::hass_states,
+            hass::hass_call,
             meta::open_settings,
             meta::open_help,
             meta::close_help,

@@ -48,7 +48,9 @@ export type Kind =
   | "translateSelected" | "explainSelected"      // 15: выделенное — перевод/объяснение
   | "notifsRead" | "notifsMode"                 // 16: уведомления Windows
   | "musicPlay" | "musicNext" | "musicStatus"   // 21: локальная музыка
-  | "musicRescan" | "radioPlay" | "radioAdd";   // 21: библиотека и радио-закладки
+  | "musicRescan" | "radioPlay" | "radioAdd"    // 21: библиотека и радио-закладки
+  | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant
+  | "hassScene" | "hassClimate" | "hassSensor"; // 20: сцены, климат, сенсоры
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

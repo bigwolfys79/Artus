@@ -1,0 +1,233 @@
+/**
+ * Этап 20: умный дом через Home Assistant (REST API, локальная сеть).
+ * «включи свет на кухне», «включи сцену вечер», «какая температура дома»,
+ * «поставь 22 градуса», «список устройств». Нечёткий матч по friendly_name.
+ * Токен хранится в настройках и НИКОГДА не попадает в журнал/чат.
+ * Физические действия: выключить/включить ВСЕ светильники и сцены —
+ * только с подтверждением; точечные — сразу (журналируются всегда).
+ * Инструменты доступны рутинам: «каждый день в 9 — включи свет на кухне».
+ * Максимальное логирование: hass:call / hass:states / hass:list / hass:match-fail.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Intent } from "../brain";
+import { registerSkill } from "./registry";
+import type { Skill, SkillContext } from "./types";
+
+interface HassEntity { entity_id: string; name: string; domain: string; state: string; unit: string }
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/ё/g, "е").trim();
+}
+
+function cfg(ctx: SkillContext): { url: string; token: string } | null {
+  const url = (ctx.settings.haUrl ?? "").trim();
+  const token = (ctx.settings.haToken ?? "").trim();
+  if (!url || !token) {
+    ctx.logChat("artus", "HA: не настроен (нет адреса или токена)", false, "hass:cfg");
+    ctx.reply("Умный дом не настроен. Укажите адрес сервера и токен Home Assistant в ⚙.", "");
+    return null;
+  }
+  return { url, token };
+}
+
+/** Все световые/переключательные сущности. */
+async function loadEntities(ctx: SkillContext, kind: string): Promise<HassEntity[] | null> {
+  const c = cfg(ctx);
+  if (!c) return null;
+  try {
+    const all = await invoke<HassEntity[]>("hass_states", { url: c.url, token: c.token });
+    ctx.logChat("artus", `HA: получено ${all.length} сущностей`, true, "hass:states");
+    return all;
+  } catch (e) {
+    ctx.logChat("artus", `HA: список не получен (${e})`, false, kind);
+    ctx.reply(String(e), "error");
+    return null;
+  }
+}
+
+/** Нечёткий матч имени: все слова запроса в friendly_name (или entity_id). */
+function matchEntities(all: HassEntity[], domain: string, name: string): HassEntity[] {
+  const pool = all.filter((e) => e.domain === domain);
+  const q = norm(name);
+  if (!q) return pool;
+  const words = q.split(/\s+/).filter(Boolean);
+  return pool.filter((e) => {
+    const hay = norm(`${e.name} ${e.entity_id}`);
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+async function callService(
+  ctx: SkillContext,
+  domain: string,
+  service: string,
+  entity: string,
+  dataJson?: string,
+): Promise<boolean> {
+  const c = cfg(ctx);
+  if (!c) return false;
+  try {
+    await invoke("hass_call", { url: c.url, token: c.token, domain, service, entity, dataJson: dataJson ?? null });
+    ctx.logChat("artus", `HA: ${domain}.${service} → ${entity}${dataJson ? ` (${dataJson})` : ""}`, true, "hass:call");
+    return true;
+  } catch (e) {
+    ctx.logChat("artus", `HA: ${domain}.${service} → ${entity} не удалось (${e})`, false, "hass:call");
+    ctx.reply(String(e), "error");
+    return false;
+  }
+}
+
+const skill: Skill = {
+  id: "hass",
+  name: "Умный дом (Home Assistant)",
+  desc: "«включи свет на кухне», «включи сцену вечер», «какая температура дома», «список устройств»",
+
+  match(text: string): Intent | null {
+    const t = norm(text);
+    let m = t.match(/^(включи|выключи)\s+(свет\w*|ламп\w*|люстру|торшер)(?:\s+(.+))?$/);
+    if (m) {
+      return { kind: "hassToggle", params: { name: m[3] ?? "", on: m[1] === "включи" }, reply: "" };
+    }
+    m = t.match(/^включи сцену\s+(.+)$/);
+    if (m) return { kind: "hassScene", params: { name: m[1].trim() }, reply: "" };
+    if (/^(какая температура|сколько градусов)(\s+(дома|в доме|в квартире))?$/.test(t)) {
+      return { kind: "hassSensor", params: { name: "temperature" }, reply: "" };
+    }
+    m = t.match(/^(поставь|установи)\s+(?:температуру\s+)?(\d{1,2})(?:\s*градус\w*)?$/);
+    if (m) return { kind: "hassClimate", params: { temp: parseInt(m[2], 10) }, reply: "" };
+    if (/^(список устройств|что подключено)(\s+(умного дома|к умному дому))?$/.test(t)) {
+      return { kind: "hassList", params: {}, reply: "" };
+    }
+    return null;
+  },
+
+  tools: [
+    { sig: "hassList {}", desc: "список устройств Home Assistant по доменам" },
+    { sig: "hassToggle {name, on}", desc: 'включить/выключить светильник: name — место или имя ("кухня"), пусто — все светильники (с подтверждением); on — true|false' },
+    { sig: "hassScene {name}", desc: "включить сцену: name — имя сцены (с подтверждением)" },
+    { sig: "hassClimate {temp}", desc: "задать температуру термостата: temp — градусы" },
+    { sig: "hassSensor {name}", desc: 'показать показания сенсоров: name — "temperature"' },
+  ],
+  kinds: ["hassList", "hassToggle", "hassScene", "hassClimate", "hassSensor"],
+
+  async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
+    switch (intent.kind) {
+      case "hassToggle": {
+        const name = String(intent.params.name ?? "").trim();
+        const on = Boolean(intent.params.on);
+        const all = await loadEntities(ctx, "hass:states");
+        if (!all) return true;
+        let lights = matchEntities(all, "light", name);
+        if (name && !lights.length) {
+          // «на кухне» может быть switch (розетка) — второй шанс
+          lights = matchEntities(all, "switch", name);
+        }
+        if (!lights.length) {
+          ctx.logChat("artus", `HA: светильники по запросу «${name}» не найдены (света всего ${all.filter((e) => e.domain === "light").length})`, true, "hass:match-fail");
+          ctx.reply(name ? `Светильников «${name}» не нашла. Скажите «список устройств».` : "Светильников в HA нет.", "");
+          return true;
+        }
+        if (!name || lights.length > 5) {
+          const label = name ? `«${name}»` : "ВСЕ светильники";
+          if (!(await ctx.askConfirm(`${on ? "Включить" : "Выключить"} ${label} (${lights.length} шт.)?`))) {
+            ctx.logChat("artus", `HA: пользователь отменил (${label}, ${lights.length} шт.)`, true, "hass:call:declined");
+            return true;
+          }
+        }
+        const done: string[] = [];
+        for (const l of lights) {
+          if (await callService(ctx, "light", on ? "turn_on" : "turn_off", l.entity_id)) {
+            done.push(l.name);
+          }
+        }
+        if (done.length) {
+          ctx.reply(`${on ? "Включила" : "Выключила"}: ${done.join(", ")}.`, "ok", on ? "Включаю свет" : "Выключаю свет");
+        }
+        return true;
+      }
+
+      case "hassScene": {
+        const name = String(intent.params.name ?? "").trim();
+        const all = await loadEntities(ctx, "hass:states");
+        if (!all) return true;
+        const scenes = matchEntities(all, "scene", name);
+        if (!scenes.length) {
+          ctx.logChat("artus", `HA: сцена «${name}» не найдена`, true, "hass:match-fail");
+          ctx.reply(`Сцены «${name}» нет. Скажите «список устройств».`, "");
+          return true;
+        }
+        const sc = scenes[0];
+        if (await ctx.askConfirm(`Включить сцену «${sc.name}»? (изменит несколько устройств)`)) {
+          if (await callService(ctx, "scene", "turn_on", sc.entity_id)) {
+            ctx.reply(`Сцена «${sc.name}» включена.`, "ok", "Сцену включила");
+          }
+        } else {
+          ctx.logChat("artus", "HA: пользователь отменил сцену", true, "hass:call:declined");
+        }
+        return true;
+      }
+
+      case "hassClimate": {
+        const temp = Math.max(5, Math.min(35, Number(intent.params.temp) || 0));
+        if (!temp) return false;
+        const all = await loadEntities(ctx, "hass:states");
+        if (!all) return true;
+        const climates = all.filter((e) => e.domain === "climate");
+        if (!climates.length) {
+          ctx.logChat("artus", "HA: термостатов нет", true, "hass:match-fail");
+          ctx.reply("Термостатов в умном доме не нашла.", "");
+          return true;
+        }
+        for (const c of climates) {
+          await callService(ctx, "climate", "set_temperature", c.entity_id, JSON.stringify({ temperature: temp }));
+        }
+        ctx.reply(`Температуру поставила на ${temp}° (${climates.map((c) => c.name).join(", ")}).`, "ok", `Ставлю ${temp} градусов`);
+        return true;
+      }
+
+      case "hassSensor": {
+        const name = String(intent.params.name ?? "temperature");
+        const all = await loadEntities(ctx, "hass:states");
+        if (!all) return true;
+        const sensors = matchEntities(all, "sensor", name)
+          .filter((s) => s.state && s.state !== "unavailable" && s.state !== "unknown");
+        if (!sensors.length) {
+          ctx.logChat("artus", `HA: сенсоры «${name}» не найдены или молчат`, true, "hass:match-fail");
+          ctx.reply("Температурных сенсоров с данными не нашла.", "");
+          return true;
+        }
+        const lines = sensors.slice(0, 8).map((s) => `• ${s.name}: ${s.state}${s.unit}`);
+        ctx.logChat("artus", `HA: сенсоры — ${sensors.map((s) => `${s.name}=${s.state}${s.unit}`).join("; ")}`, true, "hass:states");
+        ctx.reply(lines.join("\n"), "ok", `${sensors[0].name}: ${sensors[0].state}${sensors[0].unit}`);
+        return true;
+      }
+
+      case "hassList": {
+        const all = await loadEntities(ctx, "hass:states");
+        if (!all) return true;
+        const byDomain = new Map<string, string[]>();
+        for (const e of all) {
+          const arr = byDomain.get(e.domain) ?? [];
+          arr.push(e.name);
+          byDomain.set(e.domain, arr);
+        }
+        ctx.logChat(
+          "artus",
+          `HA: устройства — ${[...byDomain.entries()].map(([d, list]) => `${d}:${list.length}`).join(", ")}`,
+          true,
+          "hass:list",
+        );
+        const lines = [...byDomain.entries()].map(([d, list]) => `${d} (${list.length}):\n${list.slice(0, 10).map((n) => `• ${n}`).join("\n")}${list.length > 10 ? "\n…" : ""}`);
+        ctx.addMsg("artus", lines.join("\n\n"), "ok");
+        ctx.reply("", "ok", `Устройств: ${all.length}`);
+        return true;
+      }
+
+      default:
+        return false;
+    }
+  },
+};
+
+registerSkill(skill);

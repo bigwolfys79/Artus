@@ -30,6 +30,10 @@ export interface Settings {
   notifsSpeak: boolean;
   /** Папка музыкальной библиотеки (этап 21); пусто = «Музыка» Windows. */
   musicDir: string;
+  /** Умный дом Home Assistant: адрес сервера (этап 20). */
+  haUrl: string;
+  /** Long-lived access token HA (этап 20). В журнал не попадает. */
+  haToken: string;
 }
 
 const BUILTIN_MODELS = [
@@ -89,6 +93,8 @@ function defaults(): Settings {
     nightWhisper: false,
     notifsSpeak: false,
     musicDir: "",
+    haUrl: "",
+    haToken: "",
   };
 }
 
