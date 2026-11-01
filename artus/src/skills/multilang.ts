@@ -65,10 +65,17 @@ const skill: Skill = {
       return { kind: "answerLang", params: { lang: "", ui: true }, reply: "" };
     }
     const m = t.match(/^(?:говори|отвечай)\s+по-([а-я]+)$/);
-    if (!m) return null;
-    const found = LANGS.find(([re]) => re.test(m[1]));
-    if (!found) return null;
-    return { kind: "answerLang", params: { lang: found[1] }, reply: "" };
+    if (m) {
+      const found = LANGS.find(([re]) => re.test(m[1]));
+      if (found) return { kind: "answerLang", params: { lang: found[1] }, reply: "" };
+    }
+    // «переключись на английский/русский» — интерфейс + команды + ответы разом
+    const m2 = t.match(/^переключи(?:сь|ть(?:ся)?)?\s+на\s+([а-я]+)$/);
+    if (m2) {
+      const found = LANGS.find(([re]) => re.test(m2[1]));
+      if (found) return { kind: "answerLang", params: { lang: found[1], ui: true }, reply: "" };
+    }
+    return null;
   },
 
   tools: [
