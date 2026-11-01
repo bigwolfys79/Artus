@@ -26,6 +26,8 @@ export interface Settings {
   bargeIn: boolean;
   /** Ночной шёпот: авто-тихая озвучка с 22:00 до 8:00 (этап 18). */
   nightWhisper: boolean;
+  /** Озвучивать новые уведомления Windows (этап 16). */
+  notifsSpeak: boolean;
 }
 
 const BUILTIN_MODELS = [
@@ -83,6 +85,7 @@ function defaults(): Settings {
     sileroVoice: "baya",
     bargeIn: true,
     nightWhisper: false,
+    notifsSpeak: false,
   };
 }
 

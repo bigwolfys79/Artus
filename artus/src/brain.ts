@@ -45,7 +45,8 @@ export type Kind =
   | "sysDisk" | "sysTemp" | "sysStatus"          // 22: контроль системы
   | "delayedPower"                               // 22: выключение/перезагрузка через N минут
   | "screenText" | "readSelected"                // 15: экран — OCR и выделенный текст
-  | "translateSelected" | "explainSelected";     // 15: выделенное — перевод/объяснение
+  | "translateSelected" | "explainSelected"      // 15: выделенное — перевод/объяснение
+  | "notifsRead" | "notifsMode";                 // 16: уведомления Windows
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

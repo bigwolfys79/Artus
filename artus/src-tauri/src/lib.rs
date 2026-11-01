@@ -11,6 +11,7 @@ mod job;
 mod llm;
 mod memory;
 mod meta;
+mod notifs;
 mod pc;
 mod piper;
 mod phone;
@@ -107,6 +108,7 @@ pub fn run() {
             meta::notify,
             meta::clipboard_write,
             meta::clipboard_read,
+            notifs::notifications_list,
             meta::open_settings,
             meta::open_help,
             meta::close_help,
