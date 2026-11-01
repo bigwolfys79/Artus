@@ -40,6 +40,9 @@ speechSynthesis.onvoiceschanged = () => {
 /** Последний рубеж — системный голос Windows (SAPI); lang — для не-русских ответов. */
 function speakLocal(text: string, rate: number, volume: number, langCode = "ru-RU"): Promise<void> {
   return new Promise((resolve) => {
+    if (!speechSynthesis.getVoices().length) {
+      ttsLog("Системная озвучка: список голосов пуст — Windows/WebView2 не отдал голоса", false, "tts:system");
+    }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g, "ссылка"));
     const base = langCode.split("-")[0];
@@ -53,10 +56,12 @@ function speakLocal(text: string, rate: number, volume: number, langCode = "ru-R
       setState("idle");
       resolve();
     };
-    u.onerror = () => {
+    u.onerror = (e) => {
+      ttsLog(`Системная озвучка: ошибка синтеза (${(e as SpeechSynthesisErrorEvent).error ?? "unknown"}), голос: ${u.voice?.name ?? "по умолчанию"}, lang=${u.lang}`, false, "tts:system");
       setState("idle");
       resolve();
     };
+    ttsLog(`Системная озвучка: старт, голос: ${u.voice?.name ?? "по умолчанию"}, lang=${u.lang}`, true, "tts:system");
     speechSynthesis.speak(u);
   });
 }
@@ -84,6 +89,7 @@ function playDataUrl(dataUrl: string, volume: number): Promise<void> {
         currentAudio = null;
         currentPlayResolve = null;
       }
+      ttsLog("Озвучка: audio.onerror при воспроизведении синтеза", false, "tts:play");
       setState("idle");
       reject(new Error("воспроизведение не удалось"));
     };
@@ -128,6 +134,12 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 
 /** Токен текущей озвучки: новая команда speak() отменяет предыдущую. */
 let speakToken = 0;
+
+/** Диагностика озвучки в журнал (правило 2): до этого tts молчал в логах,
+ *  и причину «не произнесло» было не установить (приёмка 01.11). */
+function ttsLog(text: string, ok: boolean, detail: string): void {
+  void invoke("log_command", { text, ok, kind: "artus", detail }).catch(() => {});
+}
 
 /**
  * Ночной шёпот (этап 18): если включён в ⚙, с 22:00 до 8:00 озвучка автоматически
@@ -285,12 +297,14 @@ export async function speak(text: string, force = false): Promise<void> {
   }
   const vol = effectiveVolume(s); // ночной шёпот (этап 18): 22:00–8:00 → ≤0.35
   const nonRu = isNonRu(s.answerLang); // этап 32: silero/piper только русские
+  ttsLog(`Озвучка: частей ${parts.length}, режим ${s.ttsMode}, громкость ${vol.toFixed(2)}${nonRu ? `, язык ${s.answerLang}` : ""}`, true, "tts:start");
   try {
     for (const part of parts) {
       if (my !== speakToken) return; // начата новая озвучка — finally снимет глушение по счётчику
       const dataUrl = nonRu ? null : await synthChain(part, s);
       if (my !== speakToken) return;
       if (dataUrl) {
+        ttsLog(`Озвучка: синтез ${dataUrl.length > 100_000 ? "large" : "ok"} (${dataUrl.length} b64), громкость ${vol.toFixed(2)}`, true, "tts:synth");
         await playDataUrl(dataUrl, vol);
       } else {
         // системный голос: ждём окончания реплики, чтобы части не наложились
