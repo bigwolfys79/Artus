@@ -53,6 +53,13 @@ export function pendingCount(): number {
   return load().filter((r) => !r.fired).length;
 }
 
+/** Активные (не сработавшие) напоминания — для сводки (этап 14). */
+export function pendingList(): { at: number; text: string }[] {
+  return load()
+    .filter((r) => !r.fired)
+    .map((r) => ({ at: r.at, text: r.text }));
+}
+
 function ensureRunning(): void {
   if (!IS_OWNER) return; // окно настроек не тикает — иначе двойные срабатывания
   if (timer === null) timer = window.setInterval(tick, 5000);

@@ -116,6 +116,23 @@ function parseDuration(text: string): number | null {
   return m[2].toLowerCase().startsWith("час") ? n * 3600_000 : n * 60_000;
 }
 
+/** Снимок расписания — для сводки (этап 14). Только чтение, ничего не меняет. */
+export interface ScheduleSnapshot {
+  alarms: { h: number; m: number; text: string }[];
+  routines: { h: number; m: number; command: string }[];
+  repeats: { everyMs: number; text: string; nextAt: number }[];
+}
+
+export function todaySchedule(): ScheduleSnapshot {
+  return {
+    alarms: loadAlarms()
+      .filter((a) => a.enabled)
+      .map(({ h, m, text }) => ({ h, m, text })),
+    routines: loadRoutines().map(({ h, m, command }) => ({ h, m, command })),
+    repeats: loadRepeats().map(({ everyMs, text, nextAt }) => ({ everyMs, text, nextAt })),
+  };
+}
+
 const skill: Skill = {
   id: "alarms",
   name: "Будильники и рутины",

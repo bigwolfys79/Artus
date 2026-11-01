@@ -39,7 +39,8 @@ export type Kind =
   | "browserSwitchTab" | "browserReadPage" | "browserSummarize"
   | "browserReadAloud" | "browserType" | "browserPressKey"
   | "browserVideo" | "browserCloseBrowser"
-  | "webAnswer" | "currencyRate";                 // ответы из интернета голосом
+  | "webAnswer" | "currencyRate"                 // ответы из интернета голосом
+  | "briefing";                                  // 14: проактивная сводка
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([
