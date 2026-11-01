@@ -1735,6 +1735,7 @@ $("setSave").addEventListener("click", () => {
       haUrl: $<HTMLInputElement>("setHaUrl").value.trim(),
       haToken: $<HTMLInputElement>("setHaToken").value.trim(),
       answerLang: settings.answerLang,
+      uiLang: settings.uiLang,
       llmMode: $<HTMLSelectElement>("setLlmMode").value as Settings["llmMode"],
       llmEngine: $<HTMLSelectElement>("setLlmEngine").value as Settings["llmEngine"],
       llmModel: $<HTMLSelectElement>("setLlmModel").value,
