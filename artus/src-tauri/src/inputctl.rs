@@ -285,7 +285,10 @@ pub fn read_selected(app: tauri::AppHandle) -> Result<serde_json::Value, String>
     let old = app.clipboard().read_text().ok();
     {
         let mut en = enigo()?;
-        combo(&mut en, &[enigo::Key::Control], enigo::Key::Unicode('c'))?;
+        // ВАЖНО: Key::Unicode на русской раскладке падает в enigo
+        // (VkKeyScanW → «key state could not be converted to u32») —
+        // жмём виртуальный код клавиши: 0x43 = VK_C (этап 15, приёмка 01.11).
+        combo(&mut en, &[enigo::Key::Control], enigo::Key::Other(0x43))?;
     }
     // приложению нужно время, чтобы обработать Ctrl+C и положить в буфер
     std::thread::sleep(std::time::Duration::from_millis(350));
@@ -311,7 +314,8 @@ pub fn window_action(action: String) -> Result<String, String> {
     let meta = Key::Meta;
     let alt = Key::Alt;
     let res = match action.as_str() {
-        "minimizeAll" | "desktopShow" => combo(&mut en, &[meta], Key::Unicode('d')),
+        // 0x44 = VK_D — Unicode('d') падает на русской раскладке (см. read_selected)
+        "minimizeAll" | "desktopShow" => combo(&mut en, &[meta], Key::Other(0x44)),
         "minimize" => combo(&mut en, &[meta], Key::DownArrow),
         "maximize" => combo(&mut en, &[meta], Key::UpArrow),
         "close" => combo(&mut en, &[alt], Key::F4),
