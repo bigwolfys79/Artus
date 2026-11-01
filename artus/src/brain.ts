@@ -51,6 +51,7 @@ export type Kind =
   | "clipboardShow" | "clipboardSummary"        // 25: буфер обмена — показать
   | "clipboardTranslate" | "clipboardExplain"   // 25: буфер — перевод/объяснение
   | "answerLang"                                 // 32: язык ответов
+  | "clickByText"                                // 27: клик по надписи (OCR-координаты)
   | "musicPlay" | "musicNext" | "musicStatus"   // 21: локальная музыка
   | "musicRescan" | "radioPlay" | "radioAdd"    // 21: библиотека и радио-закладки
   | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant

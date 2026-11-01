@@ -1,0 +1,132 @@
+/**
+ * Этап 27: computer-use V1 — «нажми на "Настройки"».
+ * Без vision-модели, честно офлайн: скриншот → WinRT OCR с координатами
+ * слов (BoundingRect) → поиск последовательности слов → клик в центр
+ * надписи (mouse_click, этап 12). Опасное действие — всегда подтверждение.
+ * Координаты скриншота ≈ координатам клика (та же система, что и в этапе 12);
+ * на нескольких мониторах виден только основной.
+ * Максимальное логирование: computeruse:ocr / computeruse:match /
+ * computeruse:click / declined.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Intent } from "../brain";
+import { registerSkill } from "./registry";
+import type { Skill, SkillContext } from "./types";
+
+interface OcrWord { t: string; x: number; y: number; w: number; h: number }
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/ё/g, "е").trim();
+}
+
+const skill: Skill = {
+  id: "computeruse",
+  name: "Клик по надписи (computer-use)",
+  desc: '«нажми на "Настройки"» — скриншот → OCR → клик в центр надписи (с подтверждением)',
+
+  match(text: string): Intent | null {
+    const t = norm(text).replace(/[!.,]+$/, "");
+    // «нажми на X» / «кликни на X» / «нажми "X"»
+    const m = t.match(/^(?:нажми|кликни|нажать|кликнуть)(?:\s+на)?\s+(.+)$/);
+    if (m && m[1].trim()) {
+      // хоткеи («нажми Ctrl+C») — не надпись, отсекаем по латинским одиночным токенам
+      const arg = m[1].trim();
+      if (/^[a-z0-9+]+$/i.test(arg.replace(/["«»']/g, ""))) return null;
+      return { kind: "clickByText", params: { text: arg.replace(/["«»']/g, "").trim() }, reply: "" };
+    }
+    return null;
+  },
+
+  tools: [
+    { sig: "clickByText {text}", desc: "кликнуть по надписи на экране: text — что написано на кнопке/ссылке (всегда с подтверждением)", dangerous: true },
+  ],
+  kinds: ["clickByText"],
+
+  async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
+    if (intent.kind !== "clickByText") return false;
+    const phrase = String(intent.params.text ?? "").trim();
+    if (!phrase) return false;
+    ctx.typing(true);
+    let words: OcrWord[];
+    try {
+      words = await invoke<OcrWord[]>("ocr_screen_words");
+    } catch (e) {
+      ctx.typing(false);
+      ctx.logChat("artus", `Computer-use: OCR не удался (${e})`, false, "computeruse:ocr");
+      ctx.reply(`Не смог распознать экран: ${e}`, "error");
+      return true;
+    }
+    ctx.logChat("artus", `Computer-use: OCR — ${words.length} слов`, true, "computeruse:ocr");
+    if (!words.length) {
+      ctx.typing(false);
+      ctx.reply("Текста на экране не нашла — кликать некуда.", "");
+      return true;
+    }
+
+    // скользящее окно: последовательность слов на экране, вхождение всех слов фразы по порядку
+    const toks = norm(phrase).split(/\s+/).filter(Boolean);
+    let best: { i: number; len: number; score: number } | null = null;
+    for (let i = 0; i < words.length; i++) {
+      let score = 0;
+      let j = i;
+      for (const tok of toks) {
+        let matched = false;
+        while (j < words.length) {
+          const w = norm(words[j].t);
+          if (w === tok || w.startsWith(tok) || tok.startsWith(w)) {
+            matched = true;
+            score += w === tok ? 2 : 1;
+            j += 1;
+            break;
+          }
+          // пропускаем только одно «мусорное» слово между (артефакты OCR)
+          if (j + 1 < words.length) {
+            const w2 = norm(words[j + 1].t);
+            if (w2 === tok || w2.startsWith(tok) || tok.startsWith(w2)) {
+              j += 2;
+              matched = true;
+              score += 1;
+              break;
+            }
+          }
+          break;
+        }
+        if (!matched) break;
+      }
+      if (score > 0 && (!best || score > best.score)) best = { i, len: j - i, score };
+    }
+    ctx.typing(false);
+    if (!best || best.score < 2) {
+      const visible = words.slice(0, 15).map((w) => w.t).join(", ");
+      ctx.logChat("artus", `Computer-use: надпись «${phrase}» не найдена`, true, "computeruse:match-fail");
+      ctx.reply(`Надпись «${phrase}» на экране не нашла. Видны: ${visible}…`, "");
+      return true;
+    }
+    const seg = words.slice(best.i, best.i + best.len);
+    // центр ограничивающего прямоугольника надписи
+    const left = Math.min(...seg.map((w) => w.x));
+    const right = Math.max(...seg.map((w) => w.x + w.w));
+    const top = Math.min(...seg.map((w) => w.y));
+    const bottom = Math.max(...seg.map((w) => w.y + w.h));
+    const x = Math.round((left + right) / 2);
+    const y = Math.round((top + bottom) / 2);
+    const label = seg.map((w) => w.t).join(" ");
+    ctx.logChat("artus", `Computer-use: матч «${phrase}» → «${label}» в (${x}, ${y})`, true, "computeruse:match");
+    if (await ctx.askConfirm(`Кликнуть по «${label}» в точке (${x}, ${y})?`)) {
+      try {
+        await invoke("mouse_click", { x, y, button: null });
+        ctx.logChat("artus", `Computer-use: клик по «${label}» (${x}, ${y}) выполнен`, true, "computeruse:click");
+        ctx.reply(`Кликнула по «${label}».`, "ok", "Готово");
+      } catch (e) {
+        ctx.logChat("artus", `Computer-use: клик не удался (${e})`, false, "computeruse:click");
+        ctx.reply(`Клик не удался: ${e}`, "error");
+      }
+    } else {
+      ctx.logChat("artus", `Computer-use: пользователь отменил клик по «${label}»`, true, "computeruse:click:declined");
+    }
+    return true;
+  },
+};
+
+registerSkill(skill);

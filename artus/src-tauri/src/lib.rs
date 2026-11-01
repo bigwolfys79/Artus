@@ -74,6 +74,7 @@ pub fn run() {
             pc::sys_disk,
             pc::sys_temp,
             pc::ocr_screen,
+            pc::ocr_screen_words,
             // Программы (индекс меню Пуск)
             apps::get_apps_permission,
             apps::set_apps_permission,

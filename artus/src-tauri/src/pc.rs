@@ -279,32 +279,66 @@ pub fn ocr_screen(app: tauri::AppHandle) -> Result<String, String> {
     ocr_file(&path)
 }
 
+/// OCR экрана с координатами слов (этап 27: клик по надписи).
+#[tauri::command(async)]
+pub fn ocr_screen_words(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let path = capture_png(&app)?;
+    ocr_file_words(&path)
+}
+
 /// OCR произвольного файла-картинки (этап 26: RAG по сканам/скриншотам).
 pub(crate) fn ocr_file(path: &str) -> Result<String, String> {
-    // WinRT GetFileFromPathAsync надёжнее с обратными слэшами
+    ps(&ocr_script(path, false))
+}
+
+/// OCR с координатами слов (этап 27: клик по надписи): JSON [{t,x,y,w,h}].
+pub(crate) fn ocr_file_words(path: &str) -> Result<serde_json::Value, String> {
+    let raw = ps(&ocr_script(path, true))?;
+    if raw.trim().is_empty() {
+        return Ok(serde_json::json!([]));
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора OCR: {e}"))?;
+    Ok(match v {
+        serde_json::Value::Array(a) => serde_json::Value::Array(a),
+        obj => serde_json::json!([obj]), // одно слово → объект, не массив
+    })
+}
+
+/// Общий префикс OCR-скрипта до результата; {PATH} заменяется на путь.
+/// ВАЖНО: бэктик в "IAsyncOperation`1" маскируется кавычками — собираем
+/// имя типа через [char]96, иначе Where-Object пуст.
+const OCR_PRELUDE: &str = r#"
+Add-Type -AssemblyName System.Runtime.WindowsRuntime;
+$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime];
+$null=[Windows.Globalization.Language,Windows.Foundation,ContentType=WindowsRuntime];
+$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime];
+$null=[Windows.Storage.StorageFile,Windows.Foundation,ContentType=WindowsRuntime];
+$at=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1') })[0];
+function Await($op,$t) { $m=$at.MakeGenericMethod($t); $tk=$m.Invoke($null,@($op)); $tk.Wait(-1) | Out-Null; $tk.Result }
+$eng=$null;
+foreach($tag in @('ru','en-US')) { $eng=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language($tag))); if($eng) { break } }
+if(-not $eng) { $eng=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
+if(-not $eng) { Write-Error 'OCR-движок недоступен: нет языковых пакетов OCR'; exit 1 }
+$f=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{PATH}')) ([Windows.Storage.StorageFile]);
+$st=Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]);
+$dc=Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($st)) ([Windows.Graphics.Imaging.BitmapDecoder]);
+$bm=Await ($dc.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]);
+$r=Await ($eng.RecognizeAsync($bm)) ([Windows.Media.Ocr.OcrResult]);
+"#;
+
+const OCR_OUT_TEXT: &str = "Write-Output $r.Text";
+
+const OCR_OUT_WORDS: &str = r#"
+$out=@();
+foreach($ln in $r.Lines){ foreach($wd in $ln.Words){ $b=$wd.BoundingRect; $out += [pscustomobject]@{ t=$wd.Text; x=[int]$b.X; y=[int]$b.Y; w=[int]$b.Width; h=[int]$b.Height } } }
+$out | ConvertTo-Json -Compress"#;
+
+fn ocr_script(path: &str, words: bool) -> String {
     let escaped = path.replace('/', "\\").replace('\'', "''");
-    // ВАЖНО: бэктик в "IAsyncOperation`1" внутри PowerShell-строк кавычками
-    // маскируется — собираем имя типа через [char]96, иначе Where-Object пуст.
-    let script = format!(
-        "Add-Type -AssemblyName System.Runtime.WindowsRuntime; \
-$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; \
-$null=[Windows.Globalization.Language,Windows.Foundation,ContentType=WindowsRuntime]; \
-$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]; \
-$null=[Windows.Storage.StorageFile,Windows.Foundation,ContentType=WindowsRuntime]; \
-$at=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1') }})[0]; \
-function Await($op,$t) {{ $m=$at.MakeGenericMethod($t); $tk=$m.Invoke($null,@($op)); $tk.Wait(-1) | Out-Null; $tk.Result }}; \
-$eng=$null; \
-foreach($tag in @('ru','en-US')) {{ $eng=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language($tag))); if($eng) {{ break }} }}; \
-if(-not $eng) {{ $eng=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }}; \
-if(-not $eng) {{ Write-Error 'OCR-движок недоступен: нет языковых пакетов OCR'; exit 1 }}; \
-$f=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile]); \
-$st=Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); \
-$dc=Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($st)) ([Windows.Graphics.Imaging.BitmapDecoder]); \
-$bm=Await ($dc.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); \
-$r=Await ($eng.RecognizeAsync($bm)) ([Windows.Media.Ocr.OcrResult]); \
-Write-Output $r.Text"
-    );
-    ps(&script)
+    let mut s = OCR_PRELUDE.replacen("{PATH}", &escaped, 1);
+    s.push_str(if words { OCR_OUT_WORDS } else { OCR_OUT_TEXT });
+    s
 }
 
 #[cfg(test)]
