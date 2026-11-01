@@ -75,12 +75,18 @@ function playDataUrl(dataUrl: string, volume: number): Promise<void> {
     audio.volume = Math.min(1, Math.max(0, volume));
     currentAudio = audio;
     currentPlayResolve = resolve;
-    audio.onplay = () => setState("speaking");
+    audio.onplay = () => {
+      // ключевой датчик: началось ли РЕАЛЬНОЕ воспроизведение (если onplay
+      // нет, а синтез есть — окно/WebView не отдаёт аудио, приёмка 01.11)
+      ttsLog(`Озвучка: воспроизведение началось, громкость ${audio.volume.toFixed(2)}`, true, "tts:play");
+      setState("speaking");
+    };
     audio.onended = () => {
       if (currentAudio === audio) {
         currentAudio = null;
         currentPlayResolve = null;
       }
+      ttsLog("Озвучка: воспроизведение закончилось", true, "tts:play");
       setState("idle");
       resolve();
     };
