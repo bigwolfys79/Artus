@@ -453,11 +453,43 @@ export function parse(raw: string): Intent {
   }
 
   // ── Звук, яркость, экран ──
-  if (/громче|громкость (вверх|выше|больше)/.test(text)) {
-    return { kind: "volume", params: { action: "up" }, reply: L("Делаю громче", "Turning the volume up") };
+  // Порядок важен: сперва фразы С ЧИСЛОМ, потом общие «тише/громче».
+  // Раньше число игнорировалось: «тише на 10» давало ОДНО нажатие
+  // медиа-клавиши (~2% в Windows).
+  // 1) «сделай звук на 50», «громкость на 40» — точное значение
+  m = text.match(/(?:звук|громкость)\s+(?:на\s+)?([^.,!?]+)/i);
+  if (m) {
+    const raw = m[1].replace(/процент[а-яё]*/gi, "").trim();
+    const n = parseNumber(raw);
+    if (n !== null && n >= 0 && n <= 100) {
+      return { kind: "volumeSet", params: { level: n }, reply: L(`Ставлю громкость ${n}%`, `Setting volume to ${n}%`) };
+    }
   }
-  if (/тише|громкость (вниз|ниже|меньше)/.test(text)) {
-    return { kind: "volume", params: { action: "down" }, reply: L("Делаю тише", "Turning the volume down") };
+  // 2) «тише на 10», «громче на двадцать», «громкость вниз на 15» — дельта
+  const volDelta = text.match(/(погромче|громче|потише|тише|громкость (?:вниз|ниже|меньше|вверх|выше|больше))\s+на\s+([^.,!?]+)/i);
+  if (volDelta) {
+    const raw = volDelta[2].replace(/процент[а-яё]*/gi, "").trim();
+    const n = parseNumber(raw);
+    if (n !== null && n > 0) {
+      const up = /(громче|погромче|вверх|выше|больше)/i.test(volDelta[1]);
+      const delta = up ? Math.min(n, 100) : -Math.min(n, 100);
+      const sign = delta > 0 ? "+" : "";
+      return { kind: "volumeDelta", params: { delta }, reply: L(`Громкость ${sign}${delta}%`, `Volume ${sign}${delta}%`) };
+    }
+  }
+  // 3) EN: «volume 50», «set volume to 40»
+  m = text.match(/volume\s+(?:to\s+)?(\d{1,3})\b/i);
+  if (m) {
+    const n = Math.min(100, Math.max(0, parseInt(m[1], 10)));
+    return { kind: "volumeSet", params: { level: n }, reply: L(`Ставлю громкость ${n}%`, `Setting volume to ${n}%`) };
+  }
+  // 4) без числа: «тише»/«громче» — честный шаг ±10% через точный volume_delta
+  //    (раньше — одно нажатие медиа-клавиши ≈ 2%)
+  if (/погромче|громче|громкость (вверх|выше|больше)/.test(text)) {
+    return { kind: "volumeDelta", params: { delta: 10 }, reply: L("Делаю громче", "Turning the volume up") };
+  }
+  if (/потише|тише|громкость (вниз|ниже|меньше)/.test(text)) {
+    return { kind: "volumeDelta", params: { delta: -10 }, reply: L("Делаю тише", "Turning the volume down") };
   }
   if (/выключи звук|без звука|убери звук|мьют/.test(text) || /^включи звук$/.test(text)) {
     return { kind: "volume", params: { action: "mute" }, reply: L("Переключаю звук", "Toggling the sound") };
