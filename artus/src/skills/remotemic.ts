@@ -32,6 +32,10 @@ async function start(ctx: SkillContext): Promise<void> {
           ),
           link,
           "",
+          L(
+            "Первый раз: браузер предупредит о сертификате — «Дополнительно» → «Перейти на сайт» (сертификат само-подписанный, соединение зашифровано).",
+            "First time: the browser will warn about the certificate — «Details» → «Proceed to site» (self-signed, the connection is still encrypted).",
+          ),
           L("Зажмите 🎙 на странице — АРТУС услышит команду («Артус» говорить не нужно).", "Hold 🎙 on the page — ARTUS will hear the command (no need to say «Artus»)."),
         ].join("\n"),
         "ok",

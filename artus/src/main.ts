@@ -1616,8 +1616,12 @@ async function showRemoteQr(target: HTMLElement, hint?: HTMLElement): Promise<st
     if (hint) {
       hint.hidden = false;
       hint.textContent = L(
-        vpn ? "Наведите камеру телефона — адрес VPN (работает из любой сети)." : "Наведите камеру телефона — ссылка откроется сама.",
-        vpn ? "Point your phone camera here — VPN address (works from any network)." : "Point your phone camera here — the link opens itself.",
+        vpn
+          ? "Наведите камеру телефона — адрес VPN (работает из любой сети). Первый раз: «Дополнительно» → «Перейти на сайт» (само-подписанный сертификат)."
+          : "Наведите камеру телефона — ссылка откроется сама. Первый раз: «Дополнительно» → «Перейти на сайт» (само-подписанный сертификат).",
+        vpn
+          ? "Point your phone camera here — VPN address (works from any network). First time: «Details» → «Proceed» (self-signed certificate)."
+          : "Point your phone camera here — the link opens itself. First time: «Details» → «Proceed» (self-signed certificate).",
       );
     }
     return link;

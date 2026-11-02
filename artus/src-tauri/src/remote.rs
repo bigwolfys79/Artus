@@ -1,33 +1,37 @@
-//! Этап 10: пульт с телефона — телефон как беспроводной микрофон по LAN.
-//! Два слушателя:
-//!   • HTTP (порт 8787): отдаёт страницу-рекордер (кнопка «говорить», история);
-//!   • WebSocket (порт 8788, /audio?token=…): принимает PCM16 16 кГц моно
-//!     и подмешивает в общий аудиотракт распознавания (wake word АРТУСА).
-//! Доступ только по токену, который генерируется при запуске пульта и входит
-//! в URL (QR/ссылка в настройках). Сервер слушает только локальную сеть.
+//! Этап 10: пульт с телефона — телефон как беспроводной микрофон по LAN/VPN.
+//! Один слушатель (порт 8787, HTTPS): отдаёт страницу-рекордер и принимает
+//! WebSocket /audio?token=… (PCM16 16 кГц моно) на том же порту — TLS-поток
+//! мультиплексируется: первый запрос с «Upgrade: websocket» уходит в WS-рукопожатие.
 //!
-//! Жизненный цикл: remote_start держит JoinHandle'ы обоих задач-слушателей,
-//! remote_stop закрывает их (abort → listener дропается, accept завершается).
-//! Токен — 128 бит, проверяется точным сравнением query-параметра; при
+//! ПОЧЕМУ HTTPS: браузеры (Chrome/Firefox на Android) дают getUserMedia
+//! только в защищённом контексте — на голом http микрофон заблокирован.
+//! Сертификат само-подписанный, генерируется один раз и лежит в appdata;
+//! при первом открытии ссылки браузер попросит его принять («Дополнительно»
+//! → «Перейти на сайт»). Один порт вместо двух — иначе исключение сертификата
+//! для 8787 не покрывает wss на 8788 и WebSocket падал бы молча.
+//!
+//! Доступ только по токену 128 бит, точное сравнение query-параметра; при
 //! остановленном пульте или пустом токене доступ закрыт полностью.
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::net::UdpSocket;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::{tr, trf};
-use crate::util::CreationFlags;
+use crate::util::{data_dir, CreationFlags};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
-static HTTP_PORT: AtomicU16 = AtomicU16::new(0);
-static WS_PORT: AtomicU16 = AtomicU16::new(0);
+static PORT: AtomicU16 = AtomicU16::new(0);
 static TOKEN: Mutex<Option<String>> = Mutex::new(None);
-static TASKS: Mutex<Option<(tauri::async_runtime::JoinHandle<()>, tauri::async_runtime::JoinHandle<()>)>> =
-    Mutex::new(None);
+static TASKS: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
+static TLS_ACCEPTOR: Mutex<Option<tokio_rustls::TlsAcceptor>> = Mutex::new(None);
 
 /// Приёмник аудио: stt.rs кладёт сюда sender активного wake-движка.
 static AUDIO_SINK: Mutex<Option<std::sync::mpsc::SyncSender<Vec<i16>>>> = Mutex::new(None);
@@ -57,11 +61,59 @@ fn token_matches(query: &str, expected: &str) -> bool {
 
 fn stop_tasks() {
     if let Ok(mut t) = TASKS.lock() {
-        if let Some((http, ws)) = t.take() {
-            http.abort();
-            ws.abort();
+        if let Some(h) = t.take() {
+            h.abort();
         }
     }
+}
+
+/// TLS-приёмник с само-подписанным сертификатом: генерируется один раз и
+/// хранится в appdata — постоянный сертификат, чтобы исключение сертификата
+/// в браузере телефона не приходилось принимать заново после перезапуска.
+fn tls_acceptor(app: &tauri::AppHandle) -> Result<tokio_rustls::TlsAcceptor, String> {
+    if let Ok(g) = TLS_ACCEPTOR.lock() {
+        if let Some(a) = g.as_ref() {
+            return Ok(a.clone());
+        }
+    }
+    let dir = data_dir(app).join("remote-tls");
+    let _ = std::fs::create_dir_all(&dir);
+    let cert_path = dir.join("cert.pem");
+    let key_path = dir.join("key.pem");
+    let (cert_pem, key_pem) =
+        match (std::fs::read_to_string(&cert_path), std::fs::read_to_string(&key_path)) {
+            (Ok(c), Ok(k)) if !c.trim().is_empty() && !k.trim().is_empty() => (c, k),
+            _ => {
+                let ck = rcgen::generate_simple_self_signed(vec![
+                    "localhost".into(),
+                    "artus-remote".into(),
+                ])
+                .map_err(|e| trf!("сертификат: {e}", "certificate: {e}"))?;
+                let cert_pem = ck.cert.pem();
+                let key_pem = ck.key_pair.serialize_pem();
+                let _ = std::fs::write(&cert_path, &cert_pem);
+                let _ = std::fs::write(&key_path, &key_pem);
+                (cert_pem, key_pem)
+            }
+        };
+    // ring-провайдер (без aws-lc: не требует cmake/nasm при сборке)
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    use rustls::pki_types::pem::PemObject;
+    let certs = vec![
+        rustls::pki_types::CertificateDer::from_pem_slice(cert_pem.as_bytes())
+            .map_err(|e| trf!("сертификат: {e}", "certificate: {e}"))?,
+    ];
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from_pem_slice(key_pem.as_bytes())
+        .map_err(|e| trf!("ключ сертификата: {e}", "certificate key: {e}"))?;
+    let cfg = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key.into())
+        .map_err(|e| trf!("конфиг TLS: {e}", "TLS config: {e}"))?;
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+    if let Ok(mut g) = TLS_ACCEPTOR.lock() {
+        *g = Some(acceptor.clone());
+    }
+    Ok(acceptor)
 }
 
 #[tauri::command]
@@ -73,39 +125,34 @@ pub async fn remote_start(app: tauri::AppHandle) -> Result<Value, String> {
     stop_tasks();
 
     let token: String = (0..4).map(|_| format!("{:08x}", rand::random::<u32>())).collect();
-    let http_port = 8787u16;
-    let ws_port = 8788u16;
+    let port = 8787u16;
 
-    // оба порта занимаем ДО выставления состояния: при неудаче ничего не открыто
-    let ws_listener = TcpListener::bind(("0.0.0.0", ws_port))
+    // сертификат готовим ДО открытия порта: при ошибке ничего не открывается
+    let acceptor = tls_acceptor(&app)?;
+    let listener = TcpListener::bind(("0.0.0.0", port))
         .await
-        .map_err(|e| trf!("не занять порт {ws_port}: {e}", "could not bind port {ws_port}: {e}"))?;
-    let http_listener = TcpListener::bind(("0.0.0.0", http_port))
-        .await
-        .map_err(|e| trf!("не занять порт {http_port}: {e}", "could not bind port {http_port}: {e}"))?;
+        .map_err(|e| trf!("не занять порт {port}: {e}", "could not bind port {port}: {e}"))?;
 
-    // токен и состояние — до старта слушателей: серверы никогда не работают
-    // «без токена»
+    // токен и состояние — до старта слушателя: сервер никогда не работает «без токена»
     *TOKEN.lock().map_err(|_| tr!("токен занят", "token is locked"))? = Some(token.clone());
-    HTTP_PORT.store(http_port, Ordering::Relaxed);
-    WS_PORT.store(ws_port, Ordering::Relaxed);
+    PORT.store(port, Ordering::Relaxed);
     RUNNING.store(true, Ordering::Relaxed);
 
-    let page = recorder_page(ws_port);
-    let http_handle = tauri::async_runtime::spawn(async move {
-        http_serve(http_listener, page).await;
-    });
-    let app_for_ws = app.clone();
-    let ws_handle = tauri::async_runtime::spawn(async move {
-        ws_accept(ws_listener, app_for_ws).await;
+    let page = recorder_page();
+    let app_for_serve = app.clone();
+    let handle = tauri::async_runtime::spawn(async move {
+        serve(listener, acceptor, page, app_for_serve).await;
     });
     if let Ok(mut t) = TASKS.lock() {
-        *t = Some((http_handle, ws_handle));
+        *t = Some(handle);
     }
 
     // лог в журнал АРТУСА
     let ip = local_ip();
-    let _ = app.emit_log(&trf!("Пульт запущен: http://{ip}:{http_port}", "Remote started: http://{ip}:{http_port}"));
+    let _ = app.emit_log(&trf!(
+        "Пульт запущен: https://{ip}:{port}",
+        "Remote started: https://{ip}:{port}"
+    ));
 
     let mut st = remote_status_inner();
     st["started"] = json!(true);
@@ -118,7 +165,7 @@ pub fn remote_stop() -> Result<(), String> {
     if let Ok(mut t) = TOKEN.lock() {
         *t = None;
     }
-    // abort закрывает оба listener'а — соединения и страницы больше не принимаются
+    // abort закрывает listener — соединения и страницы больше не принимаются
     stop_tasks();
     Ok(())
 }
@@ -132,16 +179,17 @@ fn remote_status_inner() -> Value {
     let running = RUNNING.load(Ordering::Relaxed);
     let ip = local_ip();
     let token = TOKEN.lock().map(|t| t.clone().unwrap_or_default()).unwrap_or_default();
+    let port = PORT.load(Ordering::Relaxed);
     json!({
         "running": running,
-        "url": if running { format!("http://{ip}:{}", HTTP_PORT.load(Ordering::Relaxed)) } else { String::new() },
-        "url_with_token": if running { format!("http://{ip}:{}/?token={token}", HTTP_PORT.load(Ordering::Relaxed)) } else { String::new() },
+        "url": if running { format!("https://{ip}:{port}") } else { String::new() },
+        "url_with_token": if running { format!("https://{ip}:{port}/?token={token}") } else { String::new() },
         // все адреса хоста (LAN + виртуальные адаптеры Tailscale/ZeroTier 100.x):
         // телефон в ДРУГОЙ сети подключится по VPN-адресу
         "urls": if running { host_urls().iter().map(|ip| json!({
             "ip": ip,
-            "url": format!("http://{ip}:{}", HTTP_PORT.load(Ordering::Relaxed)),
-            "url_with_token": format!("http://{ip}:{}/?token={token}", HTTP_PORT.load(Ordering::Relaxed)),
+            "url": format!("https://{ip}:{port}"),
+            "url_with_token": format!("https://{ip}:{port}/?token={token}"),
         })).collect::<Vec<_>>() } else { Vec::<Value>::new() },
     })
 }
@@ -185,10 +233,7 @@ fn host_urls() -> Vec<String> {
     for line in text.lines() {
         let Some(idx) = line.find("IPv4") else { continue };
         let Some((_, after)) = line[idx..].split_once(':') else { continue };
-        let ip = after
-            .trim()
-            .trim_end_matches("(Preferred)")
-            .trim();
+        let ip = after.trim().trim_end_matches("(Preferred)").trim();
         let Some(parsed) = ip.parse::<std::net::Ipv4Addr>().ok() else { continue };
         let o = parsed.octets();
         let private = matches!(o, [192, 168, ..] | [10, ..])
@@ -207,28 +252,86 @@ fn host_urls() -> Vec<String> {
     out_ips
 }
 
-async fn ws_accept(listener: TcpListener, app: tauri::AppHandle) {
+/// TLS-поток с уже прочитанным началом (первым пакетом запроса): первый
+/// пакет подкладывается обратно, чтобы и WS-рукопожатие, и страничный
+/// обработчик увидели полный запрос. Один порт обслуживает и страницу,
+/// и WebSocket — исключение сертификата принимается один раз.
+struct Prefixed<S> {
+    prefix: Vec<u8>,
+    pos: usize,
+    inner: S,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Prefixed<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if self.pos < self.prefix.len() {
+            let n = (self.prefix.len() - self.pos).min(buf.remaining());
+            buf.put_slice(&self.prefix[self.pos..self.pos + n]);
+            self.pos += n;
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+async fn serve(listener: TcpListener, acceptor: tokio_rustls::TlsAcceptor, page: String, app: tauri::AppHandle) {
     loop {
         if !RUNNING.load(Ordering::Relaxed) {
             break;
         }
-        if let Ok((stream, _)) = listener.accept().await {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = handle_ws(stream, app).await;
-            });
-        } else {
+        let Ok((tcp, _)) = listener.accept().await else {
             break;
-        }
+        };
+        let acceptor = acceptor.clone();
+        let page = page.clone();
+        let app = app.clone();
+        tokio::spawn(async move {
+            let Ok(mut tls) = acceptor.accept(tcp).await else {
+                return; // клиент ушёл до рукопожатия или сканирует порт
+            };
+            let mut buf = vec![0u8; 4096];
+            let n = tls.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                return;
+            }
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let is_ws = head.to_lowercase().contains("upgrade: websocket");
+            let stream = Prefixed { prefix: buf[..n].to_vec(), pos: 0, inner: tls };
+            if is_ws {
+                let _ = handle_ws(stream, app).await;
+            } else {
+                handle_page(stream, &head, page).await;
+            }
+        });
     }
 }
 
-async fn handle_ws(stream: tokio::net::TcpStream, app: tauri::AppHandle) -> Result<(), String> {
+async fn handle_ws<S: AsyncRead + AsyncWrite + Unpin>(stream: S, app: tauri::AppHandle) -> Result<(), String> {
     // токен проверяем прямо на рукопожатии: без него соединение отклоняем.
     // Пустой токен / остановленный пульт = доступ закрыт.
     let expected = TOKEN.lock().map(|t| t.clone().unwrap_or_default()).unwrap_or_default();
     if !RUNNING.load(Ordering::Relaxed) || expected.is_empty() {
-        return Err(tr!("пульт остановлен", "remote control is stopped").into());
+        return Err(tr!("пульт остановлен", "remote control is stopped"));
     }
     let cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
     let ws = tokio_tungstenite::accept_hdr_async_with_config(stream, {
@@ -251,7 +354,7 @@ async fn handle_ws(stream: tokio::net::TcpStream, app: tauri::AppHandle) -> Resu
         .map_err(|e| format!("ws handshake: {e}"))?;
     // после рукопожатия пульт могли уже остановить
     if !RUNNING.load(Ordering::Relaxed) {
-        return Err(tr!("пульт остановлен", "remote control is stopped").into());
+        return Err(tr!("пульт остановлен", "remote control is stopped"));
     }
     let peer = tr!("клиент", "client");
     let (mut tx, mut rx) = ws.split();
@@ -290,51 +393,38 @@ async fn handle_ws(stream: tokio::net::TcpStream, app: tauri::AppHandle) -> Resu
     Ok(())
 }
 
-async fn http_serve(listener: TcpListener, page: String) {
-    loop {
-        if !RUNNING.load(Ordering::Relaxed) {
-            break;
-        }
-        let Ok((mut stream, _)) = listener.accept().await else {
-            break;
-        };
-        let page = page.clone();
-        tokio::spawn(async move {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            let mut buf = [0u8; 2048];
-            let n = stream.read(&mut buf).await.unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
-            let expected = TOKEN.lock().map(|t| t.clone().unwrap_or_default()).unwrap_or_default();
-            // токен обязателен всегда: из первой строки запроса берём query
-            let query = req
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().nth(1))
-                .and_then(|path| path.split_once('?'))
-                .map(|(_, q)| q.to_string())
-                .unwrap_or_default();
-            let token_ok = token_matches(&query, &expected);
-            let (code, body) = if !token_ok {
-                ("401 Forbidden", tr!("Откройте ссылку из настроек АРТУСА (с токеном).", "Open the link from the ARTUS settings (with the token).").to_string())
-            } else if req.starts_with("GET / ") || req.contains("GET /?") {
-                ("200 OK", page)
-            } else {
-                ("404 Not Found", tr!("нет такой страницы", "no such page").to_string())
-            };
-            let resp = format!(
-                "HTTP/1.1 {code}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _ = stream.write_all(resp.as_bytes()).await;
-        });
-    }
+async fn handle_page<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, head: &str, page: String) {
+    let expected = TOKEN.lock().map(|t| t.clone().unwrap_or_default()).unwrap_or_default();
+    // токен обязателен всегда: из первой строки запроса берём query
+    let query = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|path| path.split_once('?'))
+        .map(|(_, q)| q.to_string())
+        .unwrap_or_default();
+    let token_ok = token_matches(&query, &expected);
+    let (code, body) = if !token_ok {
+        ("401 Forbidden", tr!("Откройте ссылку из настроек АРТУСА (с токеном).", "Open the link from the ARTUS settings (with the token).").to_string())
+    } else if head.starts_with("GET / ") || head.contains("GET /?") {
+        ("200 OK", page)
+    } else {
+        ("404 Not Found", tr!("нет такой страницы", "no such page").to_string())
+    };
+    let resp = format!(
+        "HTTP/1.1 {code}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.shutdown().await;
 }
 
 // ── Страница-пульт (отдаётся с телефона) ─────────────────────────────────────
 
-fn recorder_page(ws_port: u16) -> String {
-    // WebSocket на тот же хост, порт WS, токен возьмём из URL страницы
+fn recorder_page() -> String {
+    // WebSocket — тот же host:port, что и страница (wss): исключение
+    // сертификата принимается один раз, второго порта нет
     r#"<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -354,7 +444,7 @@ fn recorder_page(ws_port: u16) -> String {
 <script>
 const wsToken = new URLSearchParams(location.search).get("token") ?? "";
 const wsProto = location.protocol === "https:" ? "wss" : "ws";
-const wsUrl = `${wsProto}://${location.hostname}:__WS_PORT__/audio?token=${wsToken}`;
+const wsUrl = `${wsProto}://${location.host}/audio?token=${wsToken}`;
 const log = (t) => document.getElementById("log").textContent = t;
 let ws = null, ctx = null, proc = null, src = null, stream = null;
 const btn = document.getElementById("ptt");
@@ -383,7 +473,7 @@ async function start() {
     };
     src.connect(proc); proc.connect(ctx.destination);
     btn.classList.add("on"); btn.textContent = "🔴 говорю…";
-  } catch (e) { log("Нет доступа к микрофону: " + e.message); stop(); }
+  } catch (e) { log("Нет доступа к микрофону: " + (e.message || e.name)); stop(); }
 }
 function stop() {
   try { proc && proc.disconnect(); src && src.disconnect(); ctx && ctx.close(); } catch {}
@@ -395,8 +485,7 @@ let holding = false;
 btn.addEventListener("pointerdown", () => { holding = true; start(); });
 ["pointerup","pointercancel","pointerleave"].forEach(ev =>
   btn.addEventListener(ev, () => { if (holding) { holding = false; stop(); } }));
-</script></body></html>"#
-        .replace("__WS_PORT__", &ws_port.to_string())
+</script></body></html>"#.to_string()
 }
 
 /// Вспомогательное: писать в журнал через событие (фронтенд логирует).
