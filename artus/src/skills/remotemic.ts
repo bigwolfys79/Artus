@@ -17,19 +17,38 @@ let ctxRef: SkillContext | null = null;
 
 async function start(ctx: SkillContext): Promise<void> {
   try {
-    const st = await invoke<RemoteStatus>("remote_start");
+    const st = await invoke<RemoteStatus & { urls?: { ip: string; url_with_token: string }[] }>("remote_start");
     if (st.running && st.url_with_token) {
+      // QR приоритетно по VPN-адресу (100.x = Tailscale/ZeroTier): телефон
+      // из любой сети подключится по нему; иначе — основной адрес
+      const vpn = st.urls?.find((u) => u.ip.startsWith("100."));
+      const link = vpn?.url_with_token ?? st.url_with_token;
       ctx.addMsg(
         "artus",
         [
-          L("Пульт запущен. Откройте на телефоне (в той же Wi-Fi сети):", "The remote is up. Open on your phone (on the same Wi-Fi network):"),
-          st.url_with_token,
+          L(
+            vpn ? "Пульт запущен. Наведите камеру телефона на QR (адрес VPN — работает из любой сети):" : "Пульт запущен. Наведите камеру телефона на QR:",
+            vpn ? "The remote is up. Point your phone camera at the QR (VPN address — works from any network):" : "The remote is up. Point your phone camera at the QR:",
+          ),
+          link,
           "",
           L("Зажмите 🎙 на странице — АРТУС услышит команду («Артус» говорить не нужно).", "Hold 🎙 on the page — ARTUS will hear the command (no need to say «Artus»)."),
         ].join("\n"),
         "ok",
       );
-      ctx.reply("", "ok", L("Пульт запущен. Ссылка в чате — откройте её на телефоне", "The remote is up. The link is in the chat — open it on your phone"));
+      // QR-код картинкой в чат — не нужно копировать длинную ссылку
+      try {
+        const svg = await invoke<string>("remote_qr", { data: link });
+        const msg = ctx.addMsg("artus", "", "ok");
+        const img = document.createElement("img");
+        img.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+        img.alt = "QR";
+        img.className = "qr-img";
+        msg.appendChild(img);
+      } catch {
+        // QR не построился — ссылка текстом уже в чате
+      }
+      ctx.reply("", "ok", L("Пульт запущен. QR в чате — отсканируйте телефоном", "The remote is up. Scan the QR in the chat with your phone"));
     }
   } catch (e) {
     ctx.reply(L(`Пульт не запустился: ${e}`, `The remote failed to start: ${e}`), "error");

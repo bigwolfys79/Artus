@@ -189,6 +189,7 @@ pub fn run() {
             remote::remote_start,
             remote::remote_stop,
             remote::remote_status,
+            remote::remote_qr,
             // Этап 11: пользовательские навыки TOML
             skills::skills_list,
             skills::skills_open_dir,

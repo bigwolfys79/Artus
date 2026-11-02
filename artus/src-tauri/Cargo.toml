@@ -1,6 +1,6 @@
 [package]
 name = "artus"
-version = "1.1.1"
+version = "1.1.2"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -45,6 +45,8 @@ toml = "0.8"
 tokio-tungstenite = "0.23"
 futures-util = "0.3"
 pdf-extract = "0.7"
+# QR-код ссылки пульта (SVG, без зависимостей)
+qrcodegen = "1"
 # .docx в библиотеке документов: docx — это zip с XML внутри
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

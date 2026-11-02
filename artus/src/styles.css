@@ -437,3 +437,6 @@ body.settings-mode #helpClose {
 }
 .cmd-row button:hover { color: #ff5470; }
 #skillList { display: flex; flex-direction: column; gap: 4px; }
+#remoteQr { margin-top: 6px; }
+#remoteQr svg { width: 168px; height: 168px; background: #fff; padding: 8px; border-radius: 8px; }
+.chat img.qr-img { max-width: 180px; background: #fff; padding: 8px; border-radius: 8px; margin-top: 4px; }

@@ -146,6 +146,30 @@ fn remote_status_inner() -> Value {
     })
 }
 
+/// QR-код ссылки пульта (SVG): камера телефона сканирует с экрана ПК —
+/// не нужно копировать длинную ссылку с токеном вручную.
+/// SVG собираем из модулей: у крейта qrcodegen готового to_svg_string нет.
+#[tauri::command]
+pub fn remote_qr(data: String) -> Result<String, String> {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    let qr = QrCode::encode_text(&data, QrCodeEcc::Medium)
+        .map_err(|_| tr!("QR: строка слишком длинная", "QR: string too long"))?;
+    let size = qr.size() as usize;
+    let mut path = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            if qr.get_module(x as i32, y as i32) {
+                path.push_str(&format!("M{x},{y}h1v1h-1z"));
+            }
+        }
+    }
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\">\
+         <rect width=\"{size}\" height=\"{size}\" fill=\"#ffffff\"/>\
+         <path fill=\"#000000\" d=\"{path}\"/></svg>"
+    ))
+}
+
 /// Все приватные IPv4 хоста из `ipconfig`: LAN (192.168/10/172.16–31) и
 /// VPN-адаптеры (Tailscale/ZeroTier — 100.64–127.255, CGNAT-диапазон).
 fn host_urls() -> Vec<String> {

@@ -1602,6 +1602,32 @@ function renderCommands(): void {
   }
 }
 
+/** QR ссылки пульта (SVG от Rust) → элемент. В VPN-сетях приоритет у адреса
+ *  Tailscale/ZeroTier (100.x.y.z) — телефон из другой сети подключится по нему. */
+async function showRemoteQr(target: HTMLElement, hint?: HTMLElement): Promise<string | null> {
+  try {
+    const st = await invoke<{ urls: { ip: string; url_with_token: string }[]; url_with_token: string }>("remote_status");
+    const vpn = st.urls?.find((u) => u.ip.startsWith("100."));
+    const link = vpn?.url_with_token ?? st.url_with_token;
+    if (!link) return null;
+    const svg = await invoke<string>("remote_qr", { data: link });
+    target.innerHTML = svg;
+    target.hidden = false;
+    if (hint) {
+      hint.hidden = false;
+      hint.textContent = L(
+        vpn ? "Наведите камеру телефона — адрес VPN (работает из любой сети)." : "Наведите камеру телефона — ссылка откроется сама.",
+        vpn ? "Point your phone camera here — VPN address (works from any network)." : "Point your phone camera here — the link opens itself.",
+      );
+    }
+    return link;
+  } catch {
+    target.hidden = true;
+    if (hint) hint.hidden = true;
+    return null;
+  }
+}
+
 /** Пульт с телефона: статус и ссылки (все адреса хоста — LAN и VPN-адаптеры). */
 async function renderRemote(): Promise<void> {
   try {
@@ -1614,6 +1640,12 @@ async function renderRemote(): Promise<void> {
       $("remoteUrl").textContent = L(`Ссылки для телефона:\n${lines.join("\n")}`, `Phone links:\n${lines.join("\n")}`);
     } else {
       $("remoteUrl").textContent = st.running && st.url_with_token ? L(`Ссылка для телефона: ${st.url_with_token}`, `Phone link: ${st.url_with_token}`) : "";
+    }
+    if (st.running) {
+      await showRemoteQr($("remoteQr"), $("remoteQrHint"));
+    } else {
+      $("remoteQr").hidden = true;
+      $("remoteQrHint").hidden = true;
     }
   } catch {
     $("remoteStatus").textContent = L("Пульт выключен.", "Remote is off.");

@@ -15,6 +15,6 @@ if exist "%EXE4%" ( start "" "%EXE4%" & exit /b )
 echo Установленный АРТУС не найден.
 echo Варианты:
 echo   1. Установить из инсталлятора:
-echo      %~dp0artus\src-tauri\target\release\bundle\nsis\artus_1.1.1_x64-setup.exe
+echo      %~dp0artus\src-tauri\target\release\bundle\nsis\artus_1.1.2_x64-setup.exe
 echo   2. Запустить в режиме разработки: npm run tauri dev (в папке artus)
 pause
