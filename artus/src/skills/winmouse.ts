@@ -7,6 +7,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -25,8 +26,13 @@ const ACTIONS: Record<string, string> = {
 
 const skill: Skill = {
   id: "winmouse",
-  name: "Окна и мышь",
-  desc: "«сверни всё», «закрой окно», клики и прокрутка по координатам",
+  get name() { return L("Окна и мышь", "Windows and mouse"); },
+  get desc() {
+    return L(
+      "«сверни всё», «закрой окно», клики и прокрутка по координатам",
+      "«minimize everything», «close the window», clicks and scrolling by coordinates",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е").replace(/[!.,]+$/g, "").trim();
@@ -38,7 +44,7 @@ const skill: Skill = {
     if (/^закрой (окно|это окно|активное окно)$/.test(t)) {
       return {
         kind: "winAction", params: { action: "close" },
-        confirm: "Закрыть активное окно (Alt+F4)?",
+        confirm: L("Закрыть активное окно (Alt+F4)?", "Close the active window (Alt+F4)?"),
         reply: "",
       };
     }
@@ -46,7 +52,7 @@ const skill: Skill = {
     if (m) {
       return {
         kind: "mouseClick", params: { x: parseInt(m[1], 10), y: parseInt(m[2], 10) },
-        confirm: `Кликнуть мышью в точку (${m[1]}, ${m[2]})?`,
+        confirm: L(`Кликнуть мышью в точку (${m[1]}, ${m[2]})?`, `Click the mouse at point (${m[1]}, ${m[2]})?`),
         reply: "",
       };
     }
@@ -59,9 +65,24 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "winAction {action}", desc: "управление окнами: action = minimize (свернуть активное) | maximize | close | minimizeAll (свернуть всё) | next (переключить на следующее окно)" },
-    { sig: "mouseClick {x, y}", desc: "клик мышью по координатам экрана (только после свежего скриншота!)", dangerous: true },
-    { sig: "mouseScroll {amount}", desc: "прокрутка активного окна; amount > 0 — вверх, < 0 — вниз" },
+    {
+      sig: "winAction {action}",
+      get desc() {
+        return L(
+          "управление окнами: action = minimize (свернуть активное) | maximize | close | minimizeAll (свернуть всё) | next (переключить на следующее окно)",
+          "window control: action = minimize (minimize the active one) | maximize | close | minimizeAll (minimize everything) | next (switch to the next window)",
+        );
+      },
+    },
+    {
+      sig: "mouseClick {x, y}",
+      get desc() { return L("клик мышью по координатам экрана (только после свежего скриншота!)", "mouse click at screen coordinates (only after a fresh screenshot!)"); },
+      dangerous: true,
+    },
+    {
+      sig: "mouseScroll {amount}",
+      get desc() { return L("прокрутка активного окна; amount > 0 — вверх, < 0 — вниз", "scroll the active window; amount > 0 — up, < 0 — down"); },
+    },
   ],
   kinds: ["winAction", "mouseClick", "mouseScroll"],
 
@@ -71,23 +92,23 @@ const skill: Skill = {
         try {
           await invoke("window_action", { action: String(intent.params.action) });
           const names: Record<string, string> = {
-            minimizeAll: "Свернул все окна",
-            minimize: "Свернул окно",
-            maximize: "Развернул окно",
-            close: "Закрыл окно",
-            next: "Переключил окно",
+            minimizeAll: L("Свернул все окна", "Minimized all windows"),
+            minimize: L("Свернул окно", "Minimized the window"),
+            maximize: L("Развернул окно", "Maximized the window"),
+            close: L("Закрыл окно", "Closed the window"),
+            next: L("Переключил окно", "Switched the window"),
           };
-          ctx.reply(names[String(intent.params.action)] ?? "Готово", "ok");
+          ctx.reply(names[String(intent.params.action)] ?? L("Готово", "Done"), "ok");
         } catch (e) {
           ctx.reply(String(e), "error");
         }
         return true;
       }
       case "mouseClick": {
-        if (await ctx.askConfirm(String(intent.confirm ?? "Кликнуть мышью по экрану?"))) {
+        if (await ctx.askConfirm(String(intent.confirm ?? L("Кликнуть мышью по экрану?", "Click the mouse on the screen?")))) {
           try {
             await invoke("mouse_click", { x: Number(intent.params.x), y: Number(intent.params.y), button: null });
-            ctx.reply("Кликнул.", "ok");
+            ctx.reply(L("Кликнул.", "Clicked."), "ok");
           } catch (e) {
             ctx.reply(String(e), "error");
           }
@@ -97,7 +118,7 @@ const skill: Skill = {
       case "mouseScroll": {
         try {
           await invoke("mouse_scroll", { amount: Number(intent.params.amount) });
-          ctx.reply("Прокрутил.", "ok");
+          ctx.reply(L("Прокрутил.", "Scrolled."), "ok");
         } catch (e) {
           ctx.reply(String(e), "error");
         }

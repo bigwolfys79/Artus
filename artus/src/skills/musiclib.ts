@@ -51,13 +51,22 @@ function saveRadio(list: RadioStation[]): void {
 }
 
 // ── Индекс: кэш localStorage с TTL, скан через Rust ──
+const CACHE_MAX_TRACKS = 5000; // ~0.7 МБ JSON — запас до квоты WebView2
+
 async function rescan(ctx: SkillContext): Promise<Track[]> {
   const dir = ctx.settings.musicDir ?? "";
   const tracks = await invoke<Track[]>("music_scan", { dir });
-  localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), tracks }));
+  // большая фонотека (10–20k треков) не влезает в квоту localStorage —
+  // QuotaExceededError валил rescan целиком, и музыка не работала вовсе
+  const capped = tracks.length > CACHE_MAX_TRACKS ? tracks.slice(0, CACHE_MAX_TRACKS) : tracks;
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), tracks: capped }));
+  } catch {
+    // кэш не записался (квота) — работаем по свежесосканированному списку
+  }
   ctx.logChat(
     "artus",
-    `Библиотека: просканировано ${tracks.length} треков (${dir || "Музыка Windows"})`,
+    L(`Библиотека: просканировано ${tracks.length} треков (${dir || "Музыка Windows"})`, `Library: scanned ${tracks.length} tracks (${dir || "Windows Music"})`),
     true,
     "music:scan",
   );
@@ -70,7 +79,7 @@ async function getIndex(ctx: SkillContext): Promise<Track[]> {
     if (raw) {
       const c = JSON.parse(raw) as { at: number; tracks: Track[] };
       if (c.tracks?.length && Date.now() - c.at < CACHE_TTL) {
-        ctx.logChat("artus", `Библиотека из кэша: ${c.tracks.length} треков`, true, "music:index");
+        ctx.logChat("artus", L(`Библиотека из кэша: ${c.tracks.length} треков`, `Library from cache: ${c.tracks.length} tracks`), true, "music:index");
         return c.tracks;
       }
     }
@@ -102,8 +111,13 @@ function matchTracks(tracks: Track[], query: string): Track[] {
 
 const skill: Skill = {
   id: "musiclib",
-  name: "Локальная музыка и радио",
-  desc: "«включи песню …», «следующий трек» (локальная очередь), «включи радио …»",
+  get name() { return L("Локальная музыка и радио", "Local music and radio"); },
+  get desc() {
+    return L(
+      "«включи песню …», «следующий трек» (локальная очередь), «включи радио …»",
+      "«play the song …», «next track» (local queue), «play radio …»",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text).replace(/[!.,]+$/, "");
@@ -153,11 +167,31 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "musicPlay {query}", desc: "включить песню/артиста из локальной библиотеки (дефолтный плеер): query — название или артист" },
-    { sig: "musicStatus {}", desc: "что в локальной музыкальной библиотеке" },
-    { sig: "musicRescan {}", desc: "пересканировать музыкальную библиотеку" },
-    { sig: "radioPlay {name}", desc: "открыть сохранённую радио-станцию по имени" },
-    { sig: "radioAdd {name, url}", desc: "сохранить радио-станцию: name — имя, url — ссылка" },
+    {
+      sig: "musicPlay {query}",
+      get desc() {
+        return L(
+          "включить песню/артиста из локальной библиотеки (дефолтный плеер): query — название или артист",
+          "play a song/artist from the local library (default player): query — title or artist",
+        );
+      },
+    },
+    {
+      sig: "musicStatus {}",
+      get desc() { return L("что в локальной музыкальной библиотеке", "what's in the local music library"); },
+    },
+    {
+      sig: "musicRescan {}",
+      get desc() { return L("пересканировать музыкальную библиотеку", "rescan the music library"); },
+    },
+    {
+      sig: "radioPlay {name}",
+      get desc() { return L("открыть сохранённую радио-станцию по имени", "open a saved radio station by name"); },
+    },
+    {
+      sig: "radioAdd {name, url}",
+      get desc() { return L("сохранить радио-станцию: name — имя, url — ссылка", "save a radio station: name — name, url — link"); },
+    },
   ],
   kinds: ["musicPlay", "musicNext", "musicStatus", "musicRescan", "radioPlay", "radioAdd"],
 
@@ -172,20 +206,20 @@ const skill: Skill = {
           tracks = await getIndex(ctx);
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Библиотека: скан не удался (${e})`, false, "music:scan");
-          ctx.reply(`Не смог просканировать библиотеку: ${e}`, "error");
+          ctx.logChat("artus", L(`Библиотека: скан не удался (${e})`, `Library: scan failed (${e})`), false, "music:scan");
+          ctx.reply(L(`Не смог просканировать библиотеку: ${e}`, `Couldn't scan the library: ${e}`), "error");
           return true;
         }
         if (!tracks.length) {
           ctx.typing(false);
-          ctx.reply("В библиотеке нет ни одного аудиофайла. Проверьте папку музыки в ⚙.", "");
+          ctx.reply(L("В библиотеке нет ни одного аудиофайла. Проверьте папку музыки в ⚙.", "There are no audio files in the library. Check the music folder in ⚙."), "");
           return true;
         }
         const hits = matchTracks(tracks, query);
         if (!hits.length) {
           ctx.typing(false);
-          ctx.logChat("artus", `Матч не найден: «${query}» (в библиотеке ${tracks.length} треков)`, true, "music:match-fail");
-          ctx.reply(`В библиотеке не нашла «${query}». Попробуйте «включи ${query} на ютубе».`, "");
+          ctx.logChat("artus", L(`Матч не найден: «${query}» (в библиотеке ${tracks.length} треков)`, `No match: «${query}» (${tracks.length} tracks in the library)`), true, "music:match-fail");
+          ctx.reply(L(`В библиотеке не нашла «${query}». Попробуйте «включи ${query} на ютубе».`, `I couldn't find «${query}» in the library. Try «play ${query} on YouTube».`), "");
           return true;
         }
         queue = hits.slice(0, 20);
@@ -195,14 +229,14 @@ const skill: Skill = {
           await invoke("open_path", { path: top.file });
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Запуск трека не удался (${e}): ${top.file}`, false, "music:play");
-          ctx.reply(`Не смог открыть файл: ${e}`, "error");
+          ctx.logChat("artus", L(`Запуск трека не удался (${e}): ${top.file}`, `Track launch failed (${e}): ${top.file}`), false, "music:play");
+          ctx.reply(L(`Не смог открыть файл: ${e}`, `Couldn't open the file: ${e}`), "error");
           return true;
         }
         ctx.typing(false);
         ctx.logChat(
           "artus",
-          `Играет: «${top.artist} - ${top.title}» (совпадений ${hits.length}) — ${top.file}`,
+          L(`Играет: «${top.artist} - ${top.title}» (совпадений ${hits.length}) — ${top.file}`, `Now playing: «${top.artist} - ${top.title}» (${hits.length} matches) — ${top.file}`),
           true,
           "music:play",
         );
@@ -216,7 +250,7 @@ const skill: Skill = {
 
       case "musicNext": {
         if (queueIdx + 1 >= queue.length) {
-          ctx.logChat("artus", "Локальная очередь иссякла", true, "music:next");
+          ctx.logChat("artus", L("Локальная очередь иссякла", "The local queue ran out"), true, "music:next");
           ctx.reply(L("Это был последний из найденных треков.", "That was the last matching track."), "");
           return true;
         }
@@ -225,11 +259,11 @@ const skill: Skill = {
         try {
           await invoke("open_path", { path: t.file });
         } catch (e) {
-          ctx.logChat("artus", `Следующий трек не открылся (${e}): ${t.file}`, false, "music:next");
+          ctx.logChat("artus", L(`Следующий трек не открылся (${e}): ${t.file}`, `Next track failed to open (${e}): ${t.file}`), false, "music:next");
           ctx.reply(`${L("Не смог открыть", "Could not open")}: ${e}`, "error");
           return true;
         }
-        ctx.logChat("artus", `Следующий: «${t.artist} - ${t.title}» (${queueIdx + 1}/${queue.length})`, true, "music:next");
+        ctx.logChat("artus", L(`Следующий: «${t.artist} - ${t.title}» (${queueIdx + 1}/${queue.length})`, `Next: «${t.artist} - ${t.title}» (${queueIdx + 1}/${queue.length})`), true, "music:next");
         ctx.reply(`${L("Следующий", "Next")}: «${t.title}» — ${t.artist}.`, "ok", L("Включаю следующий", "Playing the next one"));
         return true;
       }
@@ -241,14 +275,14 @@ const skill: Skill = {
           tracks = await getIndex(ctx);
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Библиотека: скан не удался (${e})`, false, "music:scan");
-          ctx.reply(`Не смог просканировать библиотеку: ${e}`, "error");
+          ctx.logChat("artus", L(`Библиотека: скан не удался (${e})`, `Library: scan failed (${e})`), false, "music:scan");
+          ctx.reply(L(`Не смог просканировать библиотеку: ${e}`, `Couldn't scan the library: ${e}`), "error");
           return true;
         }
         ctx.typing(false);
         const artists = [...new Set(tracks.map((t) => t.artist).filter(Boolean))];
         const sample = tracks.slice(0, 5).map((t) => `• ${t.artist} — ${t.title}`).join("\n");
-        ctx.logChat("artus", `Библиотека: ${tracks.length} треков, артистов ${artists.length}`, true, "music:index");
+        ctx.logChat("artus", L(`Библиотека: ${tracks.length} треков, артистов ${artists.length}`, `Library: ${tracks.length} tracks, ${artists.length} artists`), true, "music:index");
         ctx.addMsg("artus", `${L("В библиотеке", "In the library")} ${tracks.length} ${L("треков", "tracks")}, ${L("артистов", "artists")}: ${artists.length}.\n${L("Примеры", "Examples")}:\n${sample}`);
         ctx.reply("", "ok", `${tracks.length} ${L("треков в библиотеке", "tracks in the library")}`);
         return true;
@@ -262,7 +296,7 @@ const skill: Skill = {
           ctx.reply(`${L("Пересканировала", "Rescanned")}: ${tracks.length} ${L("треков", "tracks")}.`, "ok", L("Библиотека обновлена", "Library updated"));
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Библиотека: скан не удался (${e})`, false, "music:scan");
+          ctx.logChat("artus", L(`Библиотека: скан не удался (${e})`, `Library: scan failed (${e})`), false, "music:scan");
           ctx.reply(`${L("Не смогла пересканировать", "Could not rescan")}: ${e}`, "error");
         }
         return true;
@@ -274,18 +308,18 @@ const skill: Skill = {
         const list = loadRadio();
         const st = list.find((s) => norm(s.name).includes(name)) ?? list.find((s) => name.includes(norm(s.name)));
         if (!st) {
-          ctx.logChat("artus", `Радио «${name}» не найдено (станций ${list.length})`, true, "radio:play");
+          ctx.logChat("artus", L(`Радио «${name}» не найдено (станций ${list.length})`, `Radio «${name}» not found (${list.length} stations)`), true, "radio:play");
           ctx.reply(
             list.length
-              ? `Станции «${name}» нет. Есть: ${list.map((s) => s.name).join(", ")}.`
-              : "Радио-станций пока нет. Скажите «добавь радио <имя> <ссылка>».",
+              ? L(`Станции «${name}» нет. Есть: ${list.map((s) => s.name).join(", ")}.`, `There is no «${name}» station. Available: ${list.map((s) => s.name).join(", ")}.`)
+              : L("Радио-станций пока нет. Скажите «добавь радио <имя> <ссылка>».", "No radio stations yet. Say «add radio <name> <link>»."),
             "",
           );
           return true;
         }
         await openUrl(st.url).catch(() => {});
-        ctx.logChat("artus", `Радио «${st.name}»: ${st.url}`, true, "radio:play");
-        ctx.reply(`Открываю радио «${st.name}».`, "ok", "Открываю радио");
+        ctx.logChat("artus", L(`Радио «${st.name}»: ${st.url}`, `Radio «${st.name}»: ${st.url}`), true, "radio:play");
+        ctx.reply(L(`Открываю радио «${st.name}».`, `Opening the radio «${st.name}».`), "ok", L("Открываю радио", "Opening the radio"));
         return true;
       }
 
@@ -296,8 +330,12 @@ const skill: Skill = {
         const list = loadRadio().filter((s) => norm(s.name) !== norm(name));
         list.push({ name, url });
         saveRadio(list);
-        ctx.logChat("artus", `Радио добавлено: ${name} — ${url}`, true, "radio:add");
-        ctx.reply(`Станцию «${name}» сохранила. Скажите «включи радио ${name}».`, "ok", "Станцию сохранила");
+        ctx.logChat("artus", L(`Радио добавлено: ${name} — ${url}`, `Radio added: ${name} — ${url}`), true, "radio:add");
+        ctx.reply(
+          L(`Станцию «${name}» сохранила. Скажите «включи радио ${name}».`, `Saved the «${name}» station. Say «play radio ${name}».`),
+          "ok",
+          L("Станцию сохранила", "Station saved"),
+        );
         return true;
       }
 

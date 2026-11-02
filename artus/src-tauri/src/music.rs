@@ -6,6 +6,8 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+use crate::{tr, trf};
+
 #[derive(Serialize)]
 pub struct Track {
     pub title: String,
@@ -71,7 +73,8 @@ fn default_music_dir() -> Result<String, String> {
     let d = crate::util::ps("[Environment]::GetFolderPath('MyMusic')")?;
     let d = d.trim().to_string();
     if d.is_empty() {
-        Err("не удалось определить папку «Музыка» — укажите её в настройках (⚙)".into())
+        Err(tr!("не удалось определить папку «Музыка» — укажите её в настройках (⚙)",
+                "could not locate the “Music” folder — set it in the settings (⚙)"))
     } else {
         Ok(d)
     }
@@ -87,7 +90,7 @@ pub fn music_scan(dir: String) -> Result<Vec<Track>, String> {
     };
     let root = PathBuf::from(&d);
     if !root.is_dir() {
-        return Err(format!("папка не найдена: {d}"));
+        return Err(trf!("папка не найдена: {d}", "folder not found: {d}"));
     }
     let mut out = Vec::new();
     walk(&root, 0, &mut out);

@@ -108,7 +108,9 @@ function decisionSchema(): string {
   return JSON.stringify({
     type: "object",
     properties: {
-      action: { type: "string", enum: [...actions, "chat"] },
+      // "chain" обязателен в enum: промт учит модель цепочкам, а structured
+      // outputs без него физически не давали выдать action:"chain"
+      action: { type: "string", enum: [...actions, "chat", "chain"] },
       args: { type: "object" },
       text: { type: "string" },
       confirm: { type: "boolean" },
@@ -170,13 +172,21 @@ async function systemPrompt(): Promise<string> {
     en
       ? "You are ARTUS, a voice assistant on the user's computer. Your task: understand the phrase and either call a tool or simply answer."
       : "Ты АРТУС — голосовой ассистент на компьютере пользователя. Твоя задача: понять фразу и либо вызвать инструмент, либо просто ответить.",
-    "Отвечай ТОЛЬКО одним JSON-объектом без пояснений:",
-    '  {"action": "<имя>", "args": {...}} — выполнить действие;',
-    '  {"action": "chat", "text": "<ответ>"} — обычный ответ;',
-    '  {"action": "chain", "actions": [{"action": "<имя>", "args": {...}}, …]} — НЕСКОЛЬКО шагов подряд (до 5), когда пользователь просит именно последовательность: «найди отчёт, открой его и сделай скриншот». Не используй chain для одного действия.',
-    "Правила:",
+    en
+      ? "Reply with ONLY one JSON object, no explanations:"
+      : "Отвечай ТОЛЬКО одним JSON-объектом без пояснений:",
+    en
+      ? '  {"action": "<name>", "args": {...}} — perform the action;'
+      : '  {"action": "<имя>", "args": {...}} — выполнить действие;',
+    en
+      ? '  {"action": "chat", "text": "<answer>"} — a plain answer;'
+      : '  {"action": "chat", "text": "<ответ>"} — обычный ответ;',
+    en
+      ? '  {"action": "chain", "actions": [{"action": "<name>", "args": {...}}, …]} — SEVERAL steps in a row (up to 5), when the user explicitly asks for a sequence: «find the report, open it and take a screenshot». Do not use chain for a single action.'
+      : '  {"action": "chain", "actions": [{"action": "<имя>", "args": {...}}, …]} — НЕСКОЛЬКО шагов подряд (до 5), когда пользователь просит именно последовательность: «найди отчёт, открой его и сделай скриншот». Не используй chain для одного действия.',
+    en ? "Rules:" : "Правила:",
     ...rules,
-    "Инструменты:",
+    en ? "Tools:" : "Инструменты:",
     tools,
     promptBlocks,
   ].filter(Boolean).join("\n");
@@ -186,21 +196,30 @@ async function systemPrompt(): Promise<string> {
 function confirmLabel(action: Kind, args: Record<string, unknown>): string | undefined {
   const s = (k: string) => String(args[k] ?? "");
   switch (action) {
-    case "kill": return `Принудительно завершить процесс «${s("target")}»?`;
-    case "delete": return `Удалить «${s("path")}» безвозвратно?`;
-    case "phoneCall": return `Набрать номер ${s("number")} на телефоне?`;
+    case "kill": return L(`Принудительно завершить процесс «${s("target")}»?`, `Kill process «${s("target")}»?`);
+    case "delete": return L(`Удалить «${s("path")}» безвозвратно?`, `Delete «${s("path")}» permanently?`);
+    case "phoneCall": return L(`Набрать номер ${s("number")} на телефоне?`, `Dial ${s("number")} on the phone?`);
     case "power":
-      return { shutdown: "Выключить компьютер через 10 секунд?", restart: "Перезагрузить компьютер через 10 секунд?", sleep: "Усыпить компьютер?" }[s("action")];
+      return {
+        shutdown: L("Выключить компьютер через 10 секунд?", "Shut down the computer in 10 seconds?"),
+        restart: L("Перезагрузить компьютер через 10 секунд?", "Restart the computer in 10 seconds?"),
+        sleep: L("Усыпить компьютер?", "Put the computer to sleep?"),
+      }[s("action")];
     default: return undefined;
   }
 }
 
-const DANGEROUS_REPLIES: Partial<Record<Kind, string>> = {
-  kill: "Готовлю завершение процесса",
-  delete: "Готовлю удаление",
-  phoneCall: "Готовлю вызов",
-  power: "Готовлю действие с питанием",
-};
+// Заготовки реплик для опасных действий: функция, а не константа — чтобы L()
+// вычислялся в момент ответа (язык интерфейса можно переключить на ходу).
+function dangerousReply(kind: Kind): string | undefined {
+  switch (kind) {
+    case "kill": return L("Готовлю завершение процесса", "Preparing to kill the process");
+    case "delete": return L("Готовлю удаление", "Preparing to delete");
+    case "phoneCall": return L("Готовлю вызов", "Preparing to call");
+    case "power": return L("Готовлю действие с питанием", "Preparing a power action");
+    default: return undefined;
+  }
+}
 
 // Обязательные аргументы: если модель их не дала — это не команда, а недоразумение.
 const REQUIRED_ARGS: Partial<Record<Kind, string[]>> = {
@@ -237,19 +256,26 @@ function intentFromDecision(dec: LlmDecision): Intent {
     return {
       kind: "chat",
       params: {},
-      reply: (dec.text ?? "").trim() || "Не разобрал шаги — повторите, пожалуйста.",
+      reply: (dec.text ?? "").trim() || L("Не разобрал шаги — повторите, пожалуйста.", "I didn't parse the steps — please repeat."),
     };
   }
   const known = allActions();
   if (action === "chat" || (!ACTIONS.has(action) && !known.has(action))) {
     const text = action === "chat" ? (dec.text ?? "").trim() : "";
-    const reply = text || "Что-то я потерял мысль — повторите, пожалуйста, вопрос.";
+    const reply = text || L("Что-то я потерял мысль — повторите, пожалуйста, вопрос.", "I lost the thread there — please repeat the question.");
     return { kind: "chat", params: {}, reply };
   }
   const kind = action as Kind;
   const params: Record<string, string | number | boolean> = {};
   for (const [k, v] of Object.entries(dec.args ?? {})) {
     if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") params[k] = v;
+  }
+  // openUrl: whitelist схемы — решение модели может быть отравлено текстом
+  // веб-страницы (prompt injection); file://, javascript:, shell: не открываем
+  if (kind === "openUrl" && typeof params.url === "string") {
+    if (!/^https?:\/\//i.test(params.url)) {
+      return { kind: "chat", params: {}, reply: L("Открываю только ссылки http(s).", "I only open http(s) links.") };
+    }
   }
   // напоминание: модель отдаёт ISO-строку — приводим к миллисекундам
   if (kind === "reminder" && typeof params.at === "string") {
@@ -285,7 +311,7 @@ function intentFromDecision(dec: LlmDecision): Intent {
     return {
       kind: "chat",
       params: {},
-      reply: "Не разобрал время — назовите его в формате «7:30».",
+      reply: L("Не разобрал время — назовите его в формате «7:30».", "I didn't parse the time — say it as «7:30»."),
     };
   }
   // без обязательных аргументов действие неисполнимо — не роняем invoke,
@@ -299,7 +325,7 @@ function intentFromDecision(dec: LlmDecision): Intent {
       params: {},
       reply:
         (dec.text ?? "").trim() ||
-        "Не разобрал деталей — уточните, пожалуйста, что именно нужно.",
+        L("Не разобрал деталей — уточните, пожалуйста, что именно нужно.", "I didn't catch the details — please clarify what exactly you need."),
     };
   }
   if (kind === "weather") {
@@ -307,15 +333,15 @@ function intentFromDecision(dec: LlmDecision): Intent {
   }
   const confirm = confirmLabel(kind, params);
   const reply =
-    DANGEROUS_REPLIES[kind] ??
+    dangerousReply(kind) ??
     // без этого открытый сайтом ход оставляет в чате пустую пузырьку
-    (kind === "openUrl" ? `Открываю ${params.url}` : "");
+    (kind === "openUrl" ? L(`Открываю ${params.url}`, `Opening ${params.url}`) : "");
   return {
     kind,
     params,
     // флаг confirm от модели раньше терялся из-за приоритета операторов:
     // «dec.confirm || confirm ? confirm : undefined» игнорировал модель
-    confirm: dec.confirm === true ? (confirm ?? "Подтвердить действие?") : confirm,
+    confirm: dec.confirm === true ? (confirm ?? L("Подтвердить действие?", "Confirm the action?")) : confirm,
     reply,
   };
 }
@@ -404,7 +430,7 @@ export async function resolveMissedApp(target: string): Promise<MissedAppResolut
     phrase: target,
     }),
     120_000,
-    "Модель не ответила за 2 минуты — ищу в интернете без неё.",
+    L("Модель не ответила за 2 минуты — ищу в интернете без неё.", "The model didn't answer within 2 minutes — searching the internet without it."),
   );
   // модель кладёт данные то в args, то на верхний уровень — принимаем оба варианта
   const raw = dec as unknown as { url?: unknown; name?: unknown; query?: unknown };
@@ -438,7 +464,12 @@ async function appNamesBlock(): Promise<string> {
   const names = appNamesCache.names;
   if (!names.length) return "";
   return (
-    "\nУстановленные программы (для openApp используй ТОЧНОЕ название из списка):\n" +
+    "\n" +
+    L(
+      "Установленные программы (для openApp используй ТОЧНОЕ название из списка):",
+      "Installed programs (for openApp use the EXACT name from the list):",
+    ) +
+    "\n" +
     names.join(", ")
   );
 }
@@ -471,7 +502,7 @@ export async function askLlm(phrase: string): Promise<Intent> {
       phrase,
     }),
     120_000,
-    "Модель не ответила за 2 минуты. Попробуйте ещё раз или перезапустите умный режим.",
+    L("Модель не ответила за 2 минуты. Попробуйте ещё раз или перезапустите умный режим.", "The model didn't answer within 2 minutes. Try again or restart smart mode."),
   );
   return intentFromDecision(dec);
 }
@@ -480,10 +511,10 @@ export async function askLlm(phrase: string): Promise<Intent> {
 export async function checkLlmReadiness(model: string): Promise<string> {
   const st = await invoke<OllamaStatus>("ollama_status", { model });
   if (!st.server_up) {
-    return "Ollama не запущена. Установите её с ollama.com и запустите — без неё умный режим не работает.";
+    return L("Ollama не запущена. Установите её с ollama.com и запустите — без неё умный режим не работает.", "Ollama isn't running. Install it from ollama.com and start it — smart mode doesn't work without it.");
   }
   if (!st.model_installed) {
-    return `Модели «${model}» нет на диске. Откройте терминал и выполните: ollama pull ${model}`;
+    return L(`Модели «${model}» нет на диске. Откройте терминал и выполните: ollama pull ${model}`, `The model «${model}» isn't on disk. Open a terminal and run: ollama pull ${model}`);
   }
   return "";
 }
@@ -532,7 +563,13 @@ export async function ensureLlmReady(
     }
   });
   try {
-    await invoke<BuiltinStatus>("llm_prepare", { model });
+    // llm_prepare может качать 2+ ГБ: даём 20 минут, но не вечно — зависшая
+    // подготовка держала бы фразу и всю очередь обработки
+    await withTimeout(
+      invoke<BuiltinStatus>("llm_prepare", { model }),
+      20 * 60_000,
+      L("Подготовка умного режима не завершилась за 20 минут. Проверьте интернет и попробуйте ещё раз.", "Smart-mode preparation didn't finish in 20 minutes. Check your connection and try again."),
+    );
   } finally {
     off();
   }

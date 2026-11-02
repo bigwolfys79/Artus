@@ -5,6 +5,8 @@
 
 use base64::Engine as _;
 use rand::random;
+
+use crate::{tr, trf};
 use std::io::{Read, Write};
 
 const TRUSTED_TOKEN: &str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
@@ -431,7 +433,7 @@ impl WsClient {
         loop {
             let n = tls.read(&mut byte).map_err(|e| format!("read: {e}"))?;
             if n == 0 {
-                return Err("соединение закрыто при рукопожатии".into());
+                return Err(tr!("соединение закрыто при рукопожатии", "connection closed during the handshake").into());
             }
             buf.push(byte[0]);
             if buf.ends_with(b"\r\n\r\n") {
@@ -441,7 +443,7 @@ impl WsClient {
         let head = String::from_utf8_lossy(&buf);
         if !head.starts_with("HTTP/1.1 101") {
             let status = head.lines().next().unwrap_or("");
-            return Err(format!("рукопожатие отклонено: {status}"));
+            return Err(trf!("рукопожатие отклонено: {status}", "handshake rejected: {status}"));
         }
         Ok(Self {
             stream: Box::new(tls),
@@ -506,7 +508,7 @@ impl WsClient {
             }
 
             match opcode {
-                0x8 => return Err("соединение закрыто сервером".into()),
+                0x8 => return Err(tr!("соединение закрыто сервером", "connection closed by the server").into()),
                 0x9 => {
                     // ping → pong
                     let mask: [u8; 4] = random();
@@ -679,7 +681,7 @@ fn synthesize_once(path: &str, headers: &[(String, String)], voice: &str, text: 
     }
 
     if audio.is_empty() {
-        return Err("сервис вернул пустой аудиопоток".into());
+        return Err(tr!("сервис вернул пустой аудиопоток", "the service returned an empty audio stream").into());
     }
     Ok(audio)
 }
@@ -689,7 +691,7 @@ pub async fn tts_speak(text: &str, rate: Option<f64>) -> Result<String, String> 
     let text = text.to_string();
     let mp3 = tokio::task::spawn_blocking(move || synthesize_blocking(&text, rate.unwrap_or(1.0)))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))??;
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))??;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&mp3);
     Ok(format!("data:audio/mpeg;base64,{b64}"))
 }

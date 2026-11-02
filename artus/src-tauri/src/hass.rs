@@ -5,6 +5,8 @@
 use serde::Serialize;
 use std::time::Duration;
 
+use crate::{tr, trf};
+
 #[derive(Serialize)]
 pub struct HassEntity {
     pub entity_id: String,
@@ -22,12 +24,12 @@ const DOMAINS: &[&str] = &[
 
 fn http_err(e: ureq::Error) -> String {
     match e {
-        ureq::Error::Status(401, _) => "HA 401: токен неверен или истёк".into(),
+        ureq::Error::Status(401, _) => tr!("HA 401: токен неверен или истёк", "HA 401: the token is invalid or expired"),
         ureq::Error::Status(code, resp) => {
             let body = resp.into_string().unwrap_or_default();
             format!("HA {code}: {}", body.chars().take(200).collect::<String>())
         }
-        ureq::Error::Transport(t) => format!("HA недоступен: {t}"),
+        ureq::Error::Transport(t) => trf!("HA недоступен: {t}", "HA is unreachable: {t}"),
     }
 }
 
@@ -47,7 +49,7 @@ fn request(full_url: &str, token: &str, body: Option<&serde_json::Value>) -> Res
     };
     let resp = resp.map_err(http_err)?;
     resp.into_string()
-        .map_err(|e| format!("не прочитать ответ HA: {e}"))
+        .map_err(|e| trf!("не прочитать ответ HA: {e}", "failed to read the HA response: {e}"))
 }
 
 fn valid_entity(entity: &str) -> bool {
@@ -66,12 +68,12 @@ pub async fn hass_states(url: String, token: String) -> Result<Vec<HassEntity>, 
     tokio::task::spawn_blocking(move || {
         let base = url.trim().trim_end_matches('/');
         if base.is_empty() || token.trim().is_empty() {
-            return Err("Умный дом не настроен: укажите адрес и токен в ⚙.".into());
+            return Err(tr!("Умный дом не настроен: укажите адрес и токен в ⚙.", "Smart home is not configured: set the address and token in ⚙."));
         }
         let raw = request(&format!("{base}/api/states"), token.trim(), None)?;
         let v: serde_json::Value =
-            serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора HA: {e}"))?;
-        let arr = v.as_array().ok_or("HA вернул не список состояний")?;
+            serde_json::from_str(&raw).map_err(|e| trf!("ошибка разбора HA: {e}", "HA parse error: {e}"))?;
+        let arr = v.as_array().ok_or_else(|| tr!("HA вернул не список состояний", "HA did not return a list of states"))?;
         let mut out = Vec::new();
         for item in arr {
             let entity_id = item.get("entity_id").and_then(|x| x.as_str()).unwrap_or("");
@@ -103,7 +105,7 @@ pub async fn hass_states(url: String, token: String) -> Result<Vec<HassEntity>, 
         Ok(out)
     })
     .await
-    .map_err(|e| format!("задача HA: {e}"))?
+    .map_err(|e| trf!("задача HA: {e}", "HA task: {e}"))?
 }
 
 /// Вызов сервиса HA: POST /api/services/{domain}/{service} (этап 20).
@@ -120,30 +122,35 @@ pub async fn hass_call(
     tokio::task::spawn_blocking(move || {
         let base = url.trim().trim_end_matches('/');
         if base.is_empty() || token.trim().is_empty() {
-            return Err("Умный дом не настроен: укажите адрес и токен в ⚙.".into());
+            return Err(tr!("Умный дом не настроен: укажите адрес и токен в ⚙.", "Smart home is not configured: set the address and token in ⚙."));
         }
         let domain = domain.trim().to_string();
         let service = service.trim().to_string();
         let entity = entity.trim().to_string();
         if !DOMAINS.contains(&domain.as_str()) {
-            return Err(format!("домен «{domain}» вне белого списка"));
+            return Err(trf!("домен «{domain}» вне белого списка", "domain “{domain}” is not in the allow list"));
         }
         if !valid_entity(&entity) {
-            return Err(format!("неверный entity_id: «{entity}»"));
+            return Err(trf!("неверный entity_id: «{entity}»", "invalid entity_id: “{entity}”"));
         }
         let mut body = serde_json::Map::new();
-        body.insert("entity_id".into(), serde_json::Value::String(entity));
+        // доп. поля вставляем ДО entity_id: иначе data_json мог подменить
+        // провалидированный entity_id обходом проверки valid_entity
         if let Some(dj) = data_json {
             if !dj.trim().is_empty() {
                 let extra: serde_json::Value = serde_json::from_str(&dj)
-                    .map_err(|e| format!("неверные доп. поля: {e}"))?;
+                    .map_err(|e| trf!("неверные доп. поля: {e}", "invalid extra fields: {e}"))?;
                 if let serde_json::Value::Object(map) = extra {
                     for (k, v) in map {
+                        if k == "entity_id" {
+                            continue; // entity_id провалидирован выше и не подменяется
+                        }
                         body.insert(k, v);
                     }
                 }
             }
         }
+        body.insert("entity_id".into(), serde_json::Value::String(entity));
         request(
             &format!("{base}/api/services/{domain}/{service}"),
             token.trim(),
@@ -152,5 +159,5 @@ pub async fn hass_call(
         Ok("ok".to_string())
     })
     .await
-    .map_err(|e| format!("задача HA: {e}"))?
+    .map_err(|e| trf!("задача HA: {e}", "HA task: {e}"))?
 }

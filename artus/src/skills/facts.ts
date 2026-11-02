@@ -6,7 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
-import { L } from "../i18n";
+import { L, getLang } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -18,8 +18,13 @@ function norm(s: string): string {
 
 const skill: Skill = {
   id: "facts",
-  name: "Постоянная память",
-  desc: "«запомни …» / «что ты помнишь про …» — факты между сессиями",
+  get name() { return L("Постоянная память", "Long-term memory"); },
+  get desc() {
+    return L(
+      "«запомни …» / «что ты помнишь про …» — факты между сессиями",
+      "«remember …» / «what do you remember about …» — facts across sessions",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -57,9 +62,34 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "remember {text}", desc: "запомнить факт НАВСЕГДА (между разговорами): «запомни, что …»" },
-    { sig: "recall {query}", desc: "вспомнить из постоянной памяти: что пользователь просил запомнить" },
-    { sig: "forgetFacts {}", desc: "очистить постоянную память (все запомненные факты)", dangerous: true },
+    {
+      sig: "remember {text}",
+      get desc() {
+        return L(
+          "запомнить факт НАВСЕГДА (между разговорами): «запомни, что …»",
+          "remember a fact FOREVER (across conversations): «remember that …»",
+        );
+      },
+    },
+    {
+      sig: "recall {query}",
+      get desc() {
+        return L(
+          "вспомнить из постоянной памяти: что пользователь просил запомнить",
+          "recall from long-term memory: what the user asked to remember",
+        );
+      },
+    },
+    {
+      sig: "forgetFacts {}",
+      get desc() {
+        return L(
+          "очистить постоянную память (все запомненные факты)",
+          "clear long-term memory (all remembered facts)",
+        );
+      },
+      dangerous: true,
+    },
   ],
   kinds: ["remember", "recall", "forgetFacts"],
 
@@ -121,7 +151,9 @@ const skill: Skill = {
     return cache.facts.then((facts) => {
       if (!facts.length) return "";
       const lines = facts.slice(0, 8).map((f) => `  - ${f.text}`).join("\n");
-      return `Постоянная память (пользователь просил запомнить; инструмент recall ищет точнее):\n${lines}`;
+      return getLang() === "en"
+        ? `Long-term memory (the user asked to remember; the recall tool searches more precisely):\n${lines}`
+        : `Постоянная память (пользователь просил запомнить; инструмент recall ищет точнее):\n${lines}`;
     });
   },
 };

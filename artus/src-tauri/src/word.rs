@@ -7,6 +7,7 @@
 //! Word принимает \r (Chr 13) как конец абзаца — \n конвертируем на месте.
 
 use crate::util::ps;
+use crate::{tr, trf};
 use std::path::PathBuf;
 
 /// Кандидаты пути: абсолютный, Рабочий стол, Документы, Загрузки.
@@ -44,32 +45,77 @@ fn prologue(file: Option<&str>) -> String {
     match file {
         Some(f) => {
             let full = resolve_file(f).to_string_lossy().replace('\'', "''");
+            let not_found = tr!(
+                "Файл не найден: ищу в Документах, на Рабочем столе и в Загрузках — укажите имя с расширением (.docx)",
+                "File not found: I look in Documents, Desktop and Downloads — give the name with the extension (.docx)"
+            ).replace('\'', "''");
+            let readonly = tr!(
+                "Файл только для чтения — возможно, открыт в другом экземпляре Word. Закройте Word полностью и повторите.",
+                "The file is read-only — it may be open in another Word instance. Close Word completely and try again."
+            ).replace('\'', "''");
             format!(
                 "{head}\
                  $full='{full}'\n\
-                 if (-not (Test-Path -LiteralPath $full)) {{ throw 'Файл не найден: ищу в Документах, на Рабочем столе и в Загрузках — укажите имя с расширением (.docx)' }}\n\
+                 if (-not (Test-Path -LiteralPath $full)) {{ throw '{not_found}' }}\n\
                  $doc=$null\n\
                  if ($word) {{ foreach ($d in @($word.Documents)) {{ if ($d.FullName -ieq $full) {{ $doc=$d; break }} }} }}\n\
                  if (-not $doc) {{\n\
                    if (-not $word) {{ $word=New-Object -ComObject Word.Application; $word.Visible=$false; $word.DisplayAlerts=0; $created=$true }}\n\
                    $doc=$word.Documents.Open($full)\n\
                  }}\n\
-                 if ($doc.ReadOnly) {{ throw 'Файл только для чтения — возможно, открыт в другом экземпляре Word. Закройте Word полностью и повторите.' }}\n",
+                 if ($doc.ReadOnly) {{ throw '{readonly}' }}\n",
                 head = head,
                 full = full,
+                not_found = not_found,
+                readonly = readonly,
             )
         }
-        None => format!(
-            "{head}\
-             if (-not $word) {{ throw 'Word не запущен: откройте документ или попросите создать новый' }}\n\
-             $doc=$word.ActiveDocument\n\
-             if (-not $doc) {{ throw 'Нет открытого документа' }}\n"
-        ),
+        None => {
+            let no_word = tr!(
+                "Word не запущен: откройте документ или попросите создать новый",
+                "Word is not running: open a document or ask me to create a new one"
+            ).replace('\'', "''");
+            let no_doc = tr!("Нет открытого документа", "No document is open").replace('\'', "''");
+            format!(
+                "{head}\
+                 if (-not $word) {{ throw '{no_word}' }}\n\
+                 $doc=$word.ActiveDocument\n\
+                 if (-not $doc) {{ throw '{no_doc}' }}\n",
+                head = head,
+                no_word = no_word,
+                no_doc = no_doc,
+            )
+        }
     }
 }
 
 fn epilogue() -> &'static str {
     "finally { if ($created) { $word.Quit() } }\n"
+}
+
+/// Свободный путь в Документах: DisplayAlerts=0 молча перезаписал бы
+/// существующий файл — не теряем данные пользователя, добавляем (2), (3)…
+fn next_free_path(doc_name: &str) -> PathBuf {
+    let base = std::env::var("USERPROFILE")
+        .map(|p| PathBuf::from(p).join("Documents").join(doc_name))
+        .unwrap_or_else(|_| PathBuf::from(doc_name));
+    if !base.exists() {
+        return base;
+    }
+    let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = base
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let dir = base.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let mut n = 2;
+    loop {
+        let cand = dir.join(format!("{stem} ({n}){ext}"));
+        if !cand.exists() {
+            return cand;
+        }
+        n += 1;
+    }
 }
 
 /// Создать новый документ и сразу сохранить как .docx (в Документы).
@@ -82,16 +128,14 @@ pub async fn word_create(name: Option<String>) -> Result<String, String> {
         .collect::<String>()
         .trim()
         .to_string();
-    let safe = if safe.is_empty() { "Документ".to_string() } else { safe };
+    let safe = if safe.is_empty() { tr!("Документ", "Document") } else { safe };
     let doc_name = if safe.to_lowercase().ends_with(".docx") {
         safe
     } else {
         format!("{safe}.docx")
     };
     tokio::task::spawn_blocking(move || {
-        let path = std::env::var("USERPROFILE")
-            .map(|p| PathBuf::from(p).join("Documents").join(&doc_name))
-            .unwrap_or_else(|_| PathBuf::from(&doc_name));
+        let path = next_free_path(&doc_name);
         let full = path.to_string_lossy().replace('\'', "''");
         let script = format!(
             "$ErrorActionPreference='Stop'\n\
@@ -105,10 +149,10 @@ pub async fn word_create(name: Option<String>) -> Result<String, String> {
                Write-Output 'OK'\n\
              }} finally {{ $word.Quit() }}\n"
         );
-        ps(&script).map(|_| format!("Создала документ: {}", path.to_string_lossy()))
+        ps(&script).map(|_| trf!("Создала документ: {}", "Created document: {}", path.to_string_lossy()))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Написать текст в документ: append=true — в конец, false — с начала
@@ -120,14 +164,16 @@ pub async fn word_write(
     append: Option<bool>,
 ) -> Result<String, String> {
     if text.trim().is_empty() {
-        return Err("нечего писать: текст пустой".into());
+        return Err(tr!("нечего писать: текст пустой", "nothing to write: the text is empty").into());
     }
     tokio::task::spawn_blocking(move || {
-        // текст уходит через PS here-string, чтобы не путаться с кодом скрипта
-        let text_ps = text.replace('\'', "''").replace('\r', "");
+        // текст уходит через PS here-string @'...'@ — он НЕ экранирует апострофы:
+        // удвоение (''→'''') попадало бы в документ как «it''s». Здесь заменять
+        // нечего, только срезаем \r и защищаемся от терминатора here-string
+        let text_ps = text.replace('\r', "");
         if text_ps.contains("\n'@") || text_ps.starts_with("'@") {
             // here-string сломается от строки '@ внутри текста
-            return Err("текст содержит служебную последовательность — переформулируйте".into());
+            return Err(tr!("текст содержит служебную последовательность — переформулируйте", "the text contains a reserved sequence — please rephrase").into());
         }
         let mut script = format!("$text=@'\n{}\n'@\n", text_ps);
         script.push_str("$text=$text -replace \"`n\", [string][char]13\n");
@@ -151,10 +197,10 @@ pub async fn word_write(
         script.push_str("if (-not $text.EndsWith([string][char]13)) { $r.InsertAfter([string][char]13) }\n");
         script.push_str("$doc.Save()\n'OK'\n} ");
         script.push_str(epilogue());
-        ps(&script).map(|_| "Записала в Word".to_string())
+        ps(&script).map(|_| tr!("Записала в Word", "Written to Word").to_string())
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Прочитать текст документа (первые `chars` символов, по умолчанию 2000).
@@ -174,14 +220,14 @@ pub async fn word_read(file: Option<String>, chars: Option<u32>) -> Result<Strin
         ps(&script).map(|out| {
             let out = out.trim().to_string();
             if out.is_empty() {
-                "Документ пустой".to_string()
+                tr!("Документ пустой", "The document is empty").to_string()
             } else {
                 out
             }
         })
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Сохранить активный/указанный документ.
@@ -193,10 +239,10 @@ pub async fn word_save(file: Option<String>) -> Result<String, String> {
             prologue(file.as_deref()),
             epilogue(),
         );
-        ps(&script).map(|_| "Документ сохранён".to_string())
+        ps(&script).map(|_| tr!("Документ сохранён", "Document saved").to_string())
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Сохранить активный документ под новым именем (.docx в Документы).
@@ -209,7 +255,7 @@ pub async fn word_save_as(name: String) -> Result<String, String> {
         .trim()
         .to_string();
     if safe.is_empty() {
-        return Err("пустое имя файла".into());
+        return Err(tr!("пустое имя файла", "empty file name").into());
     }
     let doc_name = if safe.to_lowercase().ends_with(".docx") {
         safe
@@ -229,10 +275,10 @@ pub async fn word_save_as(name: String) -> Result<String, String> {
             prologue(None),
             epilogue(),
         );
-        ps(&script).map(|_| format!("Сохранила как «{}» в Документах", doc_name))
+        ps(&script).map(|_| trf!("Сохранила как «{}» в Документах", "Saved as “{}” in Documents", doc_name))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Статистика документа: слова, страницы, знаки.
@@ -256,13 +302,14 @@ pub async fn word_stats(file: Option<String>) -> Result<String, String> {
                 .and_then(|v| v.trim().parse::<i64>().ok())
                 .unwrap_or(0)
         };
-        Ok(format!(
+        Ok(trf!(
             "Слов: {}, страниц: {}, знаков: {}",
+            "Words: {}, pages: {}, characters: {}",
             get("words"),
             get("pages"),
             get("chars")
         ))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }

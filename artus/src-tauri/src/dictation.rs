@@ -13,6 +13,7 @@ use tauri::Emitter;
 
 use crate::stt::{build_mic_stream, paused, rms, MicStream};
 use crate::whisper;
+use crate::{tr, trf};
 
 static DICTATION: Mutex<Option<DictEngine>> = Mutex::new(None);
 
@@ -38,17 +39,18 @@ pub async fn dictation_start(
 ) -> Result<(), String> {
     let model = model.unwrap_or_else(|| "small".into());
     let gpu = gpu.unwrap_or(false);
-    {
-        let d = DICTATION.lock().map_err(|_| "диктовка занята")?;
-        if d.is_some() {
-            return Ok(()); // уже диктуем
-        }
+    if DICTATION.lock().map(|d| d.is_some()).unwrap_or(false) {
+        return Ok(()); // уже диктуем
     }
     // микрофон один: гасим wake word
     let _ = crate::stt::stt_stop();
 
-    let (audio_tx, audio_rx) = mpsc::channel::<Vec<i16>>();
-    let stream = build_mic_stream(device.as_deref(), audio_tx)?;
+    let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<i16>>(256);
+    // перечисление устройств (COM/WASAPI) — не в async-контексте
+    let sb_app = app.clone();
+    let stream = tokio::task::spawn_blocking(move || build_mic_stream(&sb_app, device.as_deref(), audio_tx))
+        .await
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))??;
 
     // whisper-сервер — в фоне
     let bg_app = app.clone();
@@ -61,16 +63,24 @@ pub async fn dictation_start(
     let th_model = model.clone();
     std::thread::spawn(move || dictation_thread(handle_app, th_model, gpu, audio_rx));
 
-    *DICTATION.lock().map_err(|_| "диктовка занята")? = Some(DictEngine { _stream: stream });
+    // повторная проверка: пока строили поток, диктовку могли начать раньше
+    let mut d = DICTATION.lock().map_err(|_| tr!("диктовка занята", "dictation is busy"))?;
+    if d.is_some() {
+        drop(stream);
+        return Ok(());
+    }
+    *d = Some(DictEngine { _stream: stream });
     emit(&app, json!({ "type": "started", "model": model }));
     Ok(())
 }
 
 #[tauri::command]
 pub fn dictation_stop(app: tauri::AppHandle) -> Result<(), String> {
-    let mut d = DICTATION.lock().map_err(|_| "диктовка занята")?;
+    let mut d = DICTATION.lock().map_err(|_| tr!("диктовка занята", "dictation is busy"))?;
     if d.is_some() {
         *d = None; // Drop закрывает микрофон и канал — поток завершится сам
+        // новая эпоха: поток, висящий в transcribe, по возвращении молча выйдет
+        crate::stt::bump_session();
         emit(&app, json!({ "type": "stopped" }));
     }
     Ok(())
@@ -112,11 +122,13 @@ fn dictation_thread(
     gpu: bool,
     audio_rx: mpsc::Receiver<Vec<i16>>,
 ) {
+    let epoch = crate::stt::session();
     let mut buf: Vec<i16> = Vec::new();
     let mut last_voice = Instant::now();
     let mut floor = crate::stt::NoiseFloor::new();
     const SILENCE: Duration = Duration::from_millis(1100);
     const ENERGY_GATE: f32 = 0.004;
+    const MAX_BUF: usize = 16000 * 20; // 20 с — защита от роста при занятом транскрайбе
 
     loop {
         let stopped = DICTATION.lock().map(|d| d.is_none()).unwrap_or(true);
@@ -134,6 +146,9 @@ fn dictation_thread(
                     last_voice = Instant::now();
                 }
                 buf.extend_from_slice(&chunk);
+                if buf.len() > MAX_BUF {
+                    buf.drain(..buf.len() - MAX_BUF);
+                }
             }
             Ok(_) => {}
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -155,7 +170,14 @@ fn dictation_thread(
             continue;
         }
         let text = match whisper::transcribe(&app, &model, gpu, &buf) {
-            Ok(t) => t,
+            Ok(t) => {
+                // сессию остановили, пока мы были в блокирующем transcribe:
+                // выходим молча — не печатаем в чужое окно и не эмитим события
+                if epoch != crate::stt::session() {
+                    break;
+                }
+                t
+            }
             Err(e) => {
                 emit(&app, json!({ "type": "error", "message": format!("whisper: {e}") }));
                 buf.clear();
@@ -184,6 +206,9 @@ fn dictation_thread(
         };
         if let Err(e) = crate::inputctl::type_text(to_type.clone()) {
             emit(&app, json!({ "type": "error", "message": e }));
+            // движок не должен оставаться «запущенным» с мёртвым потоком:
+            // микрофон продолжал бы захватываться, а UI — считать диктовку активной
+            let _ = dictation_stop(app.clone());
             break;
         }
         emit(&app, json!({ "type": "text", "text": to_type }));

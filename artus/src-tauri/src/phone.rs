@@ -1,7 +1,8 @@
 use base64::Engine;
 use serde::Serialize;
 
-use crate::util::{adb, data_dir, CreationFlags};
+use crate::{tr, trf};
+use crate::util::{adb, adb_shell_quote, data_dir, CreationFlags};
 
 #[derive(Serialize)]
 pub struct PhoneStatus {
@@ -12,9 +13,15 @@ pub struct PhoneStatus {
     pub charging: Option<bool>,
 }
 
+/// adb-вызовы (секунды) — не в async-контексте: уводим в блокирующий поток.
 #[tauri::command]
 pub async fn phone_status(serial: Option<String>) -> Result<PhoneStatus, String> {
-    let s = serial.as_deref();
+    tokio::task::spawn_blocking(move || phone_status_blocking(serial.as_deref()))
+        .await
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
+}
+
+fn phone_status_blocking(s: Option<&str>) -> Result<PhoneStatus, String> {
     let devices = adb(&["devices"], None)?;
     let mut status = PhoneStatus {
         connected: false,
@@ -52,8 +59,24 @@ pub async fn phone_status(serial: Option<String>) -> Result<PhoneStatus, String>
     Ok(status)
 }
 
-#[tauri::command]
+/// Номер телефона: только символы, допустимые в URI tel:/smsto: и безопасные
+/// для shell устройства (ам-инъекция через `&`/`;` исключена whitelist'ом).
+fn valid_number(n: &str) -> bool {
+    !n.is_empty()
+        && n.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '(' | ')' | ' ' | '#' | '*'))
+}
+
+/// Имя пакета: [A-Za-z0-9_.]
+fn valid_package(p: &str) -> bool {
+    !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+}
+
+#[tauri::command(async)]
 pub fn phone_call(number: &str, serial: Option<String>) -> Result<String, String> {
+    if !valid_number(number) {
+        return Err(trf!("недопустимый номер: {number}", "invalid number: {number}"));
+    }
     // Открываем дозванивалку, но не набираем сразу — наберёт пользователь.
     adb(
         &[
@@ -67,11 +90,14 @@ pub fn phone_call(number: &str, serial: Option<String>) -> Result<String, String
         ],
         serial.as_deref(),
     )?;
-    Ok(format!("Открываю набор номера {number} на телефоне"))
+    Ok(trf!("Открываю набор номера {number} на телефоне", "Opening {number} on the phone"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn phone_sms(number: &str, text: &str, serial: Option<String>) -> Result<String, String> {
+    if !valid_number(number) {
+        return Err(trf!("недопустимый номер: {number}", "invalid number: {number}"));
+    }
     // Открываем черновик SMS — отправку подтверждает пользователь на телефоне.
     adb(
         &[
@@ -84,15 +110,18 @@ pub fn phone_sms(number: &str, text: &str, serial: Option<String>) -> Result<Str
             &format!("smsto:{number}"),
             "--es",
             "sms_body",
-            text,
+            &adb_shell_quote(text),
         ],
         serial.as_deref(),
     )?;
-    Ok(format!("Черновик SMS для {number} открыт на телефоне — подтвердите отправку там"))
+    Ok(trf!("Черновик SMS для {number} открыт на телефоне — подтвердите отправку там", "SMS draft for {number} is open on the phone — confirm sending there"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn phone_open_app(package: &str, serial: Option<String>) -> Result<String, String> {
+    if !valid_package(package) {
+        return Err(trf!("недопустимое имя пакета: {package}", "invalid package name: {package}"));
+    }
     adb(
         &[
             "shell",
@@ -105,13 +134,19 @@ pub fn phone_open_app(package: &str, serial: Option<String>) -> Result<String, S
         ],
         serial.as_deref(),
     )?;
-    Ok(format!("Запускаю {package} на телефоне"))
+    Ok(trf!("Запускаю {package} на телефоне", "Launching {package} on the phone"))
 }
 
 #[tauri::command]
 pub async fn phone_screenshot(app: tauri::AppHandle, serial: Option<String>) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || phone_screenshot_blocking(&app, serial.as_deref()))
+        .await
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
+}
+
+fn phone_screenshot_blocking(app: &tauri::AppHandle, s: Option<&str>) -> Result<String, String> {
     let mut full: Vec<String> = Vec::new();
-    if let Some(s) = serial.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
         full.push("-s".into());
         full.push(s.trim().into());
     }
@@ -120,20 +155,23 @@ pub async fn phone_screenshot(app: tauri::AppHandle, serial: Option<String>) -> 
         .args(&full)
         .creation_flags(0x08000000)
         .output()
-        .map_err(|e| format!("adb недоступен: {e}"))?;
+        .map_err(|e| trf!("adb недоступен: {e}", "adb is not available: {e}"))?;
     if raw.stdout.is_empty() {
-        return Err(format!(
+        let e = String::from_utf8_lossy(&raw.stderr).trim().to_string();
+        return Err(trf!(
             "телефон вернул пустой снимок: {}",
-            String::from_utf8_lossy(&raw.stderr).trim()
+            "the phone returned an empty screenshot: {}",
+            e
         ));
     }
-    let dir = data_dir(&app).join("screenshots");
+    let dir = data_dir(app).join("screenshots");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // миллисекунды: два снимка в одну секунду молча перезаписывали друг друга
     let path = dir.join(format!(
         "phone_{}.png",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
+            .map(|d| d.as_millis())
             .unwrap_or(0)
     ));
     std::fs::write(&path, &raw.stdout).map_err(|e| e.to_string())?;
@@ -141,25 +179,29 @@ pub async fn phone_screenshot(app: tauri::AppHandle, serial: Option<String>) -> 
     Ok(format!("data:image/png;base64,{b64}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn phone_screen(on: bool, serial: Option<String>) -> Result<String, String> {
     if on {
         adb(&["shell", "input", "keyevent", "KEYCODE_WAKEUP"], serial.as_deref())?;
-        Ok("Экран телефона разбужен".into())
+        Ok(tr!("Экран телефона разбужен", "Phone screen woken up"))
     } else {
         adb(
             &["shell", "input", "keyevent", "KEYCODE_SLEEP"],
             serial.as_deref(),
         )?;
-        Ok("Экран телефона выключен".into())
+        Ok(tr!("Экран телефона выключен", "Phone screen turned off"))
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn phone_send_text(text: &str, serial: Option<String>) -> Result<String, String> {
-    // Ввод текста в текущее поле на телефоне (кавычки adb сам обработает).
-    adb(&["shell", "input", "text", text], serial.as_deref())?;
-    Ok("Текст введён".into())
+    // adb склеивает аргументы и передаёт /bin/sh устройства: без экранирования
+    // `hi; reboot` исполнится как команда, а пробелы разорвут `input text`.
+    adb(
+        &["shell", "input", "text", &adb_shell_quote(text)],
+        serial.as_deref(),
+    )?;
+    Ok(tr!("Текст введён", "Text entered"))
 }
 
 /// «Найди телефон» (этап 28): разбудить экран, медиа-громкость на максимум,
@@ -177,39 +219,39 @@ pub async fn phone_find(serial: Option<String>) -> Result<String, String> {
             .filter_map(|l| l.split_whitespace().next())
             .any(|dev| s.is_none() || s == Some(dev));
         if !connected {
-            return Err("Телефон не подключён по USB — adb его не видит. «Где телефон» работает только по проводу.".into());
+            return Err(tr!("Телефон не подключён по USB — adb его не видит. «Где телефон» работает только по проводу.", "The phone is not connected via USB — adb does not see it. “Where is my phone” only works over the cable.").into());
         }
-        let mut done: Vec<&str> = Vec::new();
+        let mut done: Vec<String> = Vec::new();
         // разбудить экран
         if adb(&["shell", "input", "keyevent", "KEYCODE_WAKEUP"], s).is_ok() {
-            done.push("разбудила экран");
+            done.push(tr!("разбудила экран", "woke the screen"));
         }
         // медиа-громкость на максимум
         if adb(&["shell", "media", "volume", "--stream", "3", "--set", "15"], s).is_ok() {
-            done.push("звук на максимум");
+            done.push(tr!("звук на максимум", "volume to max"));
         }
         // запустить воспроизведение (последний трек/радио)
         let play = adb(&["shell", "cmd", "media_session", "dispatch", "play"], s);
         if play.is_ok() {
-            done.push("запустила воспроизведение");
+            done.push(tr!("запустила воспроизведение", "started playback"));
         }
         let mut msg = done.join(", ");
         if play.is_err() {
-            msg.push_str(". Звук мог не запуститься — нет активного плеера, но экран и громкость сработали.");
+            msg.push_str(&tr!(". Звук мог не запуститься — нет активного плеера, но экран и громкость сработали.", ". Playback may not have started — no active player, but the screen and volume worked."));
         }
         Ok(msg)
     })
     .await
-    .map_err(|e| format!("задача: {e}"))?
+    .map_err(|e| trf!("задача: {e}", "task: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn phone_tap(x: i32, y: i32, serial: Option<String>) -> Result<String, String> {
     adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()], serial.as_deref())?;
-    Ok(format!("Тап {x},{y}"))
+    Ok(trf!("Тап {x},{y}", "Tap {x},{y}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn phone_list_packages(filter: &str, serial: Option<String>) -> Result<Vec<String>, String> {
     let out = adb(
         &["shell", "pm", "list", "packages", "-3"],
@@ -227,10 +269,10 @@ pub fn phone_list_packages(filter: &str, serial: Option<String>) -> Result<Vec<S
     Ok(list)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn phone_install(apk_path: &str, serial: Option<String>) -> Result<String, String> {
     adb(&["install", "-r", apk_path], serial.as_deref())?;
-    Ok(format!("APK {apk_path} установлен"))
+    Ok(trf!("APK {apk_path} установлен", "APK {apk_path} installed"))
 }
 
 #[tauri::command]

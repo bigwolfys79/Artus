@@ -10,6 +10,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -28,22 +29,33 @@ function findFile(s: string): string | null {
 function humanizeWordError(raw: string): string {
   const r = String(raw);
   if (/несуществующий файл|не найден|could not be found/i.test(r)) {
-    return "Такого файла не нашла. Укажите имя с расширением («отчёт.docx») — ищу в Документах, на Рабочем столе и в Загрузках.";
+    return L(
+      "Такого файла не нашла. Укажите имя с расширением («отчёт.docx») — ищу в Документах, на Рабочем столе и в Загрузках.",
+      "I couldn't find that file. Give the name with the extension («report.docx») — I look in Documents, on the Desktop and in Downloads.",
+    );
   }
   if (/не запущен/i.test(r)) {
-    return "Word не запущен. Скажите «создай документ» — я его создам, или откройте файл в Word.";
+    return L(
+      "Word не запущен. Скажите «создай документ» — я его создам, или откройте файл в Word.",
+      "Word is not running. Say «create a document» — I will create it, or open the file in Word.",
+    );
   }
   const line = r
     .split(/\r?\n/)
     .map((s) => s.trim())
     .find((s) => s && !/^(At |in |На строке|\+|CategoryInfo|FullyQualifiedError|•|-\s)/i.test(s));
-  return `Word: ${(line ?? r).slice(0, 160)}`;
+  return L(`Word: ${(line ?? r).slice(0, 160)}`, `Word: ${(line ?? r).slice(0, 160)}`);
 }
 
 const skill: Skill = {
   id: "word",
-  name: "Word",
-  desc: "«создай документ», «запиши в ворд …», «допиши …», «прочитай документ», «сохрани», «сколько слов»",
+  get name() { return L("Word", "Word"); },
+  get desc() {
+    return L(
+      "«создай документ», «запиши в ворд …», «допиши …», «прочитай документ», «сохрани», «сколько слов»",
+      "«create a document», «write to word …», «add …», «read the document», «save», «how many words»",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е").replace(/[!.?]+$/g, "").trim();
@@ -51,24 +63,24 @@ const skill: Skill = {
 
     // сколько слов/страниц
     if (/(сколько|посчитай|подсчитай).*(слов|страниц|знаков)|статистик\w*.*(документ|ворд)/.test(t)) {
-      return { kind: "wordStats", params: { file: findFile(t) ?? "" }, reply: "Считаю" };
+      return { kind: "wordStats", params: { file: findFile(t) ?? "" }, reply: L("Считаю", "Counting") };
     }
     // создать
     let m = t.match(/^созда(?:й|ть)\s+(?:нов(?:ый|ое)\s+)?(?:ворд\s+|word\s+)?(?:документ|файл)\s*(.*)$/);
     if (m) {
       const name = m[1].replace(/^(под|с)\s+названием\s+/i, "").trim();
-      return { kind: "wordCreate", params: { name }, reply: "Создаю документ" };
+      return { kind: "wordCreate", params: { name }, reply: L("Создаю документ", "Creating the document") };
     }
     // прочитать
     if (/^(прочита|покажи|что)\s*(в\s+)?(ворд|word|документ)/.test(t) || /что\s+(написано|в документе)/.test(t)) {
-      return { kind: "wordRead", params: { file: findFile(t) ?? "" }, reply: "Читаю документ" };
+      return { kind: "wordRead", params: { file: findFile(t) ?? "" }, reply: L("Читаю документ", "Reading the document") };
     }
     // сохранить / сохранить как
     m = t.match(/^сохрани(?:ть)?\s+(?:ворд\s+|word\s+|документ\s+)?(?:как\s+(.+))?$/);
     if (m) {
       const as = m[1]?.trim() ?? "";
       if (as) {
-        return { kind: "wordSaveAs", params: { name: as }, reply: "Сохраняю копию" };
+        return { kind: "wordSaveAs", params: { name: as }, reply: L("Сохраняю копию", "Saving a copy") };
       }
       return { kind: "wordSave", params: { file: findFile(t) ?? "" }, reply: "" };
     }
@@ -97,14 +109,34 @@ const skill: Skill = {
   tools: [
     {
       sig: "wordWrite {file?, text, append?}",
-      desc: "написать текст в Word: append=true (по умолчанию) — дописать в конец документа, false — вставить в начало. file — путь (не указан — активный документ открытого Word). Абзацы разделяй переводом строки",
+      get desc() {
+        return L(
+          "написать текст в Word: append=true (по умолчанию) — дописать в конец документа, false — вставить в начало. file — путь (не указан — активный документ открытого Word). Абзацы разделяй переводом строки",
+          "write text into Word: append=true (default) — append at the end of the document, false — insert at the beginning. file — path (omitted — the active document of open Word). Separate paragraphs with newlines",
+        );
+      },
       dangerous: false,
     },
-    { sig: "wordRead {file?, chars?}", desc: "прочитать текст документа Word (первые ~2000 знаков)" },
-    { sig: "wordCreate {name?}", desc: "создать новый документ Word (.docx в Документах) и открыть его" },
-    { sig: "wordSave {file?}", desc: "сохранить документ Word" },
-    { sig: "wordSaveAs {name}", desc: "сохранить активный документ Word под новым именем в Документы" },
-    { sig: "wordStats {file?}", desc: "статистика документа Word: слова, страницы, знаки" },
+    {
+      sig: "wordRead {file?, chars?}",
+      get desc() { return L("прочитать текст документа Word (первые ~2000 знаков)", "read the Word document text (first ~2000 characters)"); },
+    },
+    {
+      sig: "wordCreate {name?}",
+      get desc() { return L("создать новый документ Word (.docx в Документах) и открыть его", "create a new Word document (.docx in Documents) and open it"); },
+    },
+    {
+      sig: "wordSave {file?}",
+      get desc() { return L("сохранить документ Word", "save the Word document"); },
+    },
+    {
+      sig: "wordSaveAs {name}",
+      get desc() { return L("сохранить активный документ Word под новым именем в Документы", "save the active Word document under a new name into Documents"); },
+    },
+    {
+      sig: "wordStats {file?}",
+      get desc() { return L("статистика документа Word: слова, страницы, знаки", "Word document statistics: words, pages, characters"); },
+    },
   ],
   kinds: ["wordWrite", "wordRead", "wordCreate", "wordSave", "wordSaveAs", "wordStats"],
 
@@ -114,7 +146,7 @@ const skill: Skill = {
         case "wordWrite": {
           const text = String(intent.params.text ?? "").trim();
           if (!text) {
-            ctx.reply("Не расслышала текст — что записать в документ?", "error");
+            ctx.reply(L("Не расслышала текст — что записать в документ?", "I didn't catch the text — what should I write into the document?"), "error");
             return true;
           }
           ctx.typing(true);
@@ -123,7 +155,7 @@ const skill: Skill = {
             text,
             append: intent.params.append !== false,
           });
-          ctx.reply(msg, "ok", "Записала в документ");
+          ctx.reply(msg, "ok", L("Записала в документ", "Written to the document"));
           return true;
         }
         case "wordRead": {
@@ -142,7 +174,7 @@ const skill: Skill = {
           const msg = await invoke<string>("word_create", {
             name: String(intent.params.name ?? "") || null,
           });
-          ctx.reply(msg, "ok", "Документ создала");
+          ctx.reply(msg, "ok", L("Документ создала", "Document created"));
           return true;
         }
         case "wordSave": {
@@ -150,18 +182,18 @@ const skill: Skill = {
           const msg = await invoke<string>("word_save", {
             file: String(intent.params.file ?? "") || null,
           });
-          ctx.reply(msg, "ok", "Сохранила документ");
+          ctx.reply(msg, "ok", L("Сохранила документ", "Document saved"));
           return true;
         }
         case "wordSaveAs": {
           const name = String(intent.params.name ?? "").trim();
           if (!name) {
-            ctx.reply("Под каким именем сохранить? Например: «сохрани документ как отчёт».", "error");
+            ctx.reply(L("Под каким именем сохранить? Например: «сохрани документ как отчёт».", "What name should I save it under? For example: «save the document as report»."), "error");
             return true;
           }
           ctx.typing(true);
           const msg = await invoke<string>("word_save_as", { name });
-          ctx.reply(msg, "ok", "Сохранила документ");
+          ctx.reply(msg, "ok", L("Сохранила документ", "Document saved"));
           return true;
         }
         case "wordStats": {

@@ -7,6 +7,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { CORE_ACTIONS, type Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill, skillActions, unregisterByPrefix } from "./registry";
 import { stepToIntent } from "./userCommands";
 import type { Skill } from "./types";
@@ -59,18 +60,23 @@ export async function reloadTomlSkills(): Promise<{ ok: number; errors: string[]
     const phrases = (f.phrases ?? []).map(norm).filter(Boolean);
     const steps = (f.steps ?? []).map((s) => stepToIntent(s, f.name ?? f.file)).filter(Boolean) as Intent[];
     if (!phrases.length || !steps.length) {
-      errors.push(`${f.file}: нет фраз или ни один шаг не распознан`);
+      errors.push(L(`${f.file}: нет фраз или ни один шаг не распознан`, `${f.file}: no phrases or no step recognized`));
       continue;
     }
     const bad = (f.steps ?? []).filter((s) => !knownAction(String(s.action))).map((s) => s.action);
     if (bad.length) {
-      errors.push(`${f.file}: неизвестные действия ${[...new Set(bad)].join(", ")}`);
+      errors.push(L(`${f.file}: неизвестные действия ${[...new Set(bad)].join(", ")}`, `${f.file}: unknown actions ${[...new Set(bad)].join(", ")}`));
       continue;
     }
     const skill: Skill = {
       id: `toml:${f.file}`,
       name: f.name ?? f.file,
-      desc: `навык из ${f.file}: ${f.steps?.map((s) => s.action).join(" → ") ?? ""}`,
+      get desc() {
+        return L(
+          `навык из ${f.file}: ${f.steps?.map((s) => s.action).join(" → ") ?? ""}`,
+          `skill from ${f.file}: ${f.steps?.map((s) => s.action).join(" → ") ?? ""}`,
+        );
+      },
       match(text: string): Intent | null {
         const t = norm(text);
         const intent: Intent = {

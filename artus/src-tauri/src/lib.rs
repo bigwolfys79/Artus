@@ -19,6 +19,7 @@ mod pc;
 mod piper;
 mod phone;
 mod remote;
+mod secrets;
 mod silero;
 mod skills;
 mod stt;
@@ -230,6 +231,14 @@ pub fn run() {
             web::web_answer,
             web::geo_ip,
             web::exchange_rate,
+            // Секреты: ключи вне WebView, шифрование DPAPI
+            secrets::secret_get_all,
+            secrets::secret_set,
+            secrets::secret_delete,
+            secrets::secret_exists,
+            secrets::secret_names,
+            // Язык интерфейса для пользовательских строк Rust-команд
+            util::set_ui_lang,
         ])
         .setup(|app| {
             // Закрыли главное окно (виджет) → закрываем ВСЁ приложение:

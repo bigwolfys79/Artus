@@ -6,6 +6,7 @@
 //! COM принимает только латиницу; кириллические ссылки нормализует фронтенд.
 
 use crate::util::ps;
+use crate::{tr, trf};
 use std::path::PathBuf;
 
 /// Кандидаты пути: абсолютный, Рабочий стол, Документы, каталог данных.
@@ -53,6 +54,10 @@ fn prologue(file: Option<&str>) -> String {
         Some(f) => {
             let full = resolve_file(f);
             let full = full.to_string_lossy().replace('\'', "''");
+            let readonly = tr!(
+                "Файл уже открыт в другом экземпляре Excel (возможно, остался скрытый). Закройте Excel полностью и повторите.",
+                "The file is already open in another Excel instance (a hidden one may be left over). Close Excel completely and try again."
+            ).replace('\'', "''");
             format!(
                 "{head}\
                  $full='{full}'\n\
@@ -62,17 +67,28 @@ fn prologue(file: Option<&str>) -> String {
                    if (-not $excel) {{ $excel=New-Object -ComObject Excel.Application; $excel.Visible=$false; $excel.DisplayAlerts=$false; $created=$true }}\n\
                    $wb=$excel.Workbooks.Open($full)\n\
                  }}\n\
-                 if ($wb.ReadOnly) {{ throw 'Файл уже открыт в другом экземпляре Excel (возможно, остался скрытый). Закройте Excel полностью и повторите.' }}\n",
+                 if ($wb.ReadOnly) {{ throw '{readonly}' }}\n",
                 head = head,
                 full = full,
+                readonly = readonly,
             )
         }
-        None => format!(
-            "{head}\
-             if (-not $excel) {{ throw 'Excel не запущен: откройте книгу в Excel или укажите файл' }}\n\
-             $wb=$excel.ActiveWorkbook\n\
-             if (-not $wb) {{ throw 'Нет открытой книги' }}\n"
-        ),
+        None => {
+            let no_excel = tr!(
+                "Excel не запущен: откройте книгу в Excel или укажите файл",
+                "Excel is not running: open the workbook in Excel or specify a file"
+            ).replace('\'', "''");
+            let no_wb = tr!("Нет открытой книги", "No workbook is open").replace('\'', "''");
+            format!(
+                "{head}\
+                 if (-not $excel) {{ throw '{no_excel}' }}\n\
+                 $wb=$excel.ActiveWorkbook\n\
+                 if (-not $wb) {{ throw '{no_wb}' }}\n",
+                head = head,
+                no_excel = no_excel,
+                no_wb = no_wb,
+            )
+        }
     }
 }
 
@@ -96,7 +112,7 @@ pub async fn excel_write(
     formula: Option<String>,
 ) -> Result<String, String> {
     if formula.is_none() && value.is_none() {
-        return Err("нечего записывать: нет ни формулы, ни значения".into());
+        return Err(tr!("нечего записывать: нет ни формулы, ни значения", "nothing to write: no formula and no value").into());
     }
     tokio::task::spawn_blocking(move || {
         let mut script = prologue(file.as_deref());
@@ -111,8 +127,9 @@ pub async fn excel_write(
         script.push_str("$wb.Save()\n'OK'\n} ");
         script.push_str(epilogue());
         ps(&script).map(|_| {
-            format!(
+            trf!(
                 "Записал в «{}» ячейку {}: {}",
+                "Written to “{}” cell {}: {}",
                 sheet,
                 cell,
                 formula.clone().unwrap_or_else(|| value.clone().unwrap_or_default())
@@ -120,7 +137,7 @@ pub async fn excel_write(
         })
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Прочитать ячейку (значение, а для формул — и саму формулу).
@@ -131,11 +148,13 @@ pub async fn excel_read(
     cell: String,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
+        let formula_label = tr!("формула", "formula");
+        let empty_label = tr!("пусто", "empty").replace('\'', "''");
         let script = format!(
             "{}try {{\n{}\n\
              $v=$ws.Range('{}').Value2\n\
              $f=$ws.Range('{}').Formula\n\
-             if ($f -like '=*') {{ \"=$($ws.Range('{}').Value2) (формула $f)\" }} else {{ \"$(if ($null -ne $v) {{ $v }} else {{ 'пусто' }})\" }}\n\
+             if ($f -like '=*') {{ \"=$($ws.Range('{}').Value2) ({formula_label} $f)\" }} else {{ \"$(if ($null -ne $v) {{ $v }} else {{ '{empty_label}' }})\" }}\n\
              }} {}",
             prologue(file.as_deref()),
             pick_sheet(&sheet),
@@ -147,14 +166,14 @@ pub async fn excel_read(
         ps(&script).map(|out| {
             let out = out.trim().to_string();
             if out.is_empty() {
-                "Пусто".to_string()
+                tr!("Пусто", "Empty").to_string()
             } else {
                 out
             }
         })
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Список листов книги.
@@ -172,7 +191,7 @@ pub async fn excel_sheets(file: Option<String>) -> Result<Vec<String>, String> {
         Ok(out.split('|').map(String::from).filter(|s| !s.is_empty()).collect())
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Сохранить активную книгу (или указанный файл).
@@ -184,10 +203,10 @@ pub async fn excel_save(file: Option<String>) -> Result<String, String> {
             prologue(file.as_deref()),
             epilogue(),
         );
-        ps(&script).map(|_| "Книга сохранена".to_string())
+        ps(&script).map(|_| tr!("Книга сохранена", "Workbook saved").to_string())
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 // ── Расширенные возможности: диапазоны, книги, листы, строки, CSV ──────────
@@ -200,12 +219,16 @@ pub async fn excel_read_range(
     range: String,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
+        let too_big = tr!(
+            "слишком большой диапазон — укажите конкретный (например A1:C20)",
+            "the range is too large — use a specific one (e.g. A1:C20)"
+        ).replace('\'', "''");
         let script = format!(
             "{}try {{\n{}\n\
              $r=$ws.Range('{}')\n\
              $rows=$r.Rows.Count\n\
              $cols=$r.Columns.Count\n\
-             if ($rows -gt 5000 -or $cols -gt 100) {{ throw 'слишком большой диапазон — укажите конкретный (например A1:C20)' }}\n\
+             if ($rows -gt 5000 -or $cols -gt 100) {{ throw '{too_big}' }}\n\
              $lines=@()\n\
              for ($i=1; $i -le $rows; $i++) {{\n\
                $line=@()\n\
@@ -221,12 +244,13 @@ pub async fn excel_read_range(
             pick_sheet(&sheet),
             psq(&range),
             epilogue(),
+            too_big = too_big,
         );
         let out = ps(&script)?;
-        Ok(if out.is_empty() { "Диапазон пустой".into() } else { out })
+        Ok(if out.is_empty() { tr!("Диапазон пустой", "The range is empty").into() } else { out })
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Записать значения в диапазон: `values` — строки таблицы, разделитель
@@ -239,10 +263,10 @@ pub async fn excel_write_range(
     values: String,
 ) -> Result<String, String> {
     if values.trim().is_empty() {
-        return Err("нечего записывать: значения пустые".into());
+        return Err(tr!("нечего записывать: значения пустые", "nothing to write: the values are empty").into());
     }
     if values.contains("\n'@") || values.starts_with("'@") {
-        return Err("значения содержат служебную последовательность — переформулируйте".into());
+        return Err(tr!("значения содержат служебную последовательность — переформулируйте", "the values contain a reserved sequence — please rephrase").into());
     }
     tokio::task::spawn_blocking(move || {
         // значения передаём here-string'ом: табы и переводы строк сохраняются
@@ -268,10 +292,10 @@ pub async fn excel_write_range(
         ));
         script.push_str("$wb.Save()\n'OK'\n} ");
         script.push_str(epilogue());
-        ps(&script).map(|_| format!("Записала диапазон {}", range.to_uppercase()))
+        ps(&script).map(|_| trf!("Записала диапазон {}", "Written to range {}", range.to_uppercase()))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Создать новую книгу .xlsx (на Рабочем столе) и открыть её в Excel.
@@ -284,16 +308,33 @@ pub async fn excel_create(name: Option<String>) -> Result<String, String> {
         .collect::<String>()
         .trim()
         .to_string();
-    let safe = if safe.is_empty() { "Книга".to_string() } else { safe };
+    let safe = if safe.is_empty() { tr!("Книга", "Book") } else { safe };
     let book = if safe.to_lowercase().ends_with(".xlsx") {
         safe
     } else {
         format!("{safe}.xlsx")
     };
     tokio::task::spawn_blocking(move || {
-        let path = std::env::var("USERPROFILE")
+        let base = std::env::var("USERPROFILE")
             .map(|p| PathBuf::from(p).join("Desktop").join(&book))
             .unwrap_or_else(|_| PathBuf::from(&book));
+        // DisplayAlerts=$false молча перезаписал бы существующую книгу —
+        // не теряем данные пользователя: добавляем (2), (3)…
+        let mut path = base.clone();
+        if base.exists() {
+            let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let ext = base.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            let dir = base.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+            let mut n = 2;
+            loop {
+                let cand = dir.join(format!("{stem} ({n}){ext}"));
+                if !cand.exists() {
+                    path = cand;
+                    break;
+                }
+                n += 1;
+            }
+        }
         let full = path.to_string_lossy().replace('\'', "''");
         // 51 = xlOpenXMLWorkbook (.xlsx). Экземпляр оставляем видимым: книгу
         // пользователь сразу видит, скрытых процессов-сирот не остаётся.
@@ -307,10 +348,10 @@ pub async fn excel_create(name: Option<String>) -> Result<String, String> {
              $wb.SaveAs('{full}', 51)\n\
              Write-Output 'OK'\n"
         );
-        ps(&script).map(|_| format!("Создала книгу: {}", path.to_string_lossy()))
+        ps(&script).map(|_| trf!("Создала книгу: {}", "Created workbook: {}", path.to_string_lossy()))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Добавить лист в книгу.
@@ -318,7 +359,7 @@ pub async fn excel_create(name: Option<String>) -> Result<String, String> {
 pub async fn excel_add_sheet(file: Option<String>, name: String) -> Result<String, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return Err("пустое имя листа".into());
+        return Err(tr!("пустое имя листа", "empty sheet name").into());
     }
     tokio::task::spawn_blocking(move || {
         let script = format!(
@@ -332,10 +373,10 @@ pub async fn excel_add_sheet(file: Option<String>, name: String) -> Result<Strin
             psq(&name),
             epilogue(),
         );
-        ps(&script).map(|_| format!("Лист «{name}» добавил и сохранил книгу"))
+        ps(&script).map(|_| trf!("Лист «{name}» добавил и сохранил книгу", "Sheet “{name}” added and the workbook saved"))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Переименовать лист.
@@ -347,7 +388,7 @@ pub async fn excel_rename_sheet(
 ) -> Result<String, String> {
     let (old, new) = (old.trim().to_string(), new.trim().to_string());
     if old.is_empty() || new.is_empty() {
-        return Err("нужны оба имени: старое и новое".into());
+        return Err(tr!("нужны оба имени: старое и новое", "both names are needed: the old one and the new one").into());
     }
     tokio::task::spawn_blocking(move || {
         let script = format!(
@@ -361,10 +402,10 @@ pub async fn excel_rename_sheet(
             psq(&new),
             epilogue(),
         );
-        ps(&script).map(|_| format!("Лист «{old}» → «{new}»"))
+        ps(&script).map(|_| trf!("Лист «{old}» → «{new}»", "Sheet “{old}” → “{new}”"))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Дописать строку в конец данных листа. `values` — ячейки строки по порядку.
@@ -375,7 +416,7 @@ pub async fn excel_append_row(
     values: Vec<String>,
 ) -> Result<String, String> {
     if values.is_empty() || values.iter().all(|v| v.trim().is_empty()) {
-        return Err("нечего дописывать: строка пустая".into());
+        return Err(tr!("нечего дописывать: строка пустая", "nothing to append: the row is empty").into());
     }
     tokio::task::spawn_blocking(move || {
         // значения — экранированными литералами (их немного, массив короткий)
@@ -404,13 +445,14 @@ pub async fn excel_append_row(
             .find(|l| l.starts_with("row="))
             .and_then(|l| l[4..].trim().parse::<i64>().ok())
             .unwrap_or(0);
-        Ok(format!(
+        Ok(trf!(
             "Дописала строку №{row} на лист «{sheet}»: {}",
+            "Appended row #{row} to sheet “{sheet}”: {}",
             values.join(" | ")
         ))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Выгрузить лист в CSV (UTF-8 с BOM, чтобы Excel открыл кириллицу).
@@ -421,7 +463,8 @@ pub async fn excel_export_csv(
     name: Option<String>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let book_name = file.clone().unwrap_or_else(|| "Книга".into());
+        let book_name = file.clone().unwrap_or_else(|| tr!("Книга", "Book"));
+        let too_big_sheet = tr!("слишком большой лист", "the sheet is too large").replace('\'', "''");
         let stem = name
             .map(|n| {
                 let s: String = n
@@ -446,7 +489,7 @@ pub async fn excel_export_csv(
              $r=$ws.UsedRange\n\
              $rows=$r.Rows.Count\n\
              $cols=$r.Columns.Count\n\
-             if ($rows -gt 100000) {{ throw 'слишком большой лист' }}\n\
+             if ($rows -gt 100000) {{ throw '{too_big_sheet}' }}\n\
              $sb=New-Object System.Text.StringBuilder\n\
              for ($i=1; $i -le $rows; $i++) {{\n\
                $line=@()\n\
@@ -464,9 +507,10 @@ pub async fn excel_export_csv(
             prologue(file.as_deref()),
             pick_sheet(&sheet),
             epilogue(),
+            too_big_sheet = too_big_sheet,
         );
-        ps(&script).map(|_| format!("Сохранила CSV: {}", path.to_string_lossy()))
+        ps(&script).map(|_| trf!("Сохранила CSV: {}", "Saved CSV: {}", path.to_string_lossy()))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }

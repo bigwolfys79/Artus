@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::util::ps;
+use crate::{tr, trf};
 
 #[derive(Serialize, Clone)]
 pub struct WeatherInfo {
@@ -35,29 +36,29 @@ static CACHE: Mutex<Option<HashMap<String, CacheEntry>>> = Mutex::new(None);
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// Коды WMO → по-русски.
-fn describe(code: i64) -> &'static str {
+fn describe(code: i64) -> String {
     match code {
-        0 => "ясно",
-        1 => "переменная облачность",
-        2 => "местами облачно",
-        3 => "облачно",
-        45 | 48 => "туман",
-        51 | 53 | 55 => "морось",
-        56 | 57 => "ледяная морось",
-        61 => "небольшой дождь",
-        63 => "дождь",
-        65 => "сильный дождь",
-        66 | 67 => "ледяной дождь",
-        71 => "небольшой снег",
-        73 => "снег",
-        75 => "сильный снег",
-        77 => "снежные зёрна",
-        80 => "ливень",
-        81 | 82 => "сильный ливень",
-        85 | 86 => "снегопад",
-        95 => "гроза",
-        96 | 99 => "гроза с градом",
-        _ => "погода неясна",
+        0 => tr!("ясно", "clear sky"),
+        1 => tr!("переменная облачность", "partly cloudy"),
+        2 => tr!("местами облачно", "scattered clouds"),
+        3 => tr!("облачно", "overcast"),
+        45 | 48 => tr!("туман", "fog"),
+        51 | 53 | 55 => tr!("морось", "drizzle"),
+        56 | 57 => tr!("ледяная морось", "freezing drizzle"),
+        61 => tr!("небольшой дождь", "light rain"),
+        63 => tr!("дождь", "rain"),
+        65 => tr!("сильный дождь", "heavy rain"),
+        66 | 67 => tr!("ледяной дождь", "freezing rain"),
+        71 => tr!("небольшой снег", "light snow"),
+        73 => tr!("снег", "snow"),
+        75 => tr!("сильный снег", "heavy snow"),
+        77 => tr!("снежные зёрна", "snow grains"),
+        80 => tr!("ливень", "rain shower"),
+        81 | 82 => tr!("сильный ливень", "heavy rain shower"),
+        85 | 86 => tr!("снегопад", "snowfall"),
+        95 => tr!("гроза", "thunderstorm"),
+        96 | 99 => tr!("гроза с градом", "thunderstorm with hail"),
+        _ => tr!("погода неясна", "weather unclear"),
     }
 }
 
@@ -101,7 +102,7 @@ pub async fn get_weather(city: String, tomorrow: Option<bool>) -> Result<Weather
         let v = variant.clone();
         let res = tokio::task::spawn_blocking(move || weather_once(&v, want_tomorrow))
             .await
-            .map_err(|e| format!("задача отменена: {e}"))?;
+            .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?;
         match res {
             Ok(info) => {
                 if let Ok(mut cache) = CACHE.lock() {
@@ -114,11 +115,13 @@ pub async fn get_weather(city: String, tomorrow: Option<bool>) -> Result<Weather
                 return Ok(info);
             }
             Err(e) => {
-                if e.contains("не найден") {
+                // «не найден»/«not found» — пробуем следующую форму названия;
+                // остальное (сеть/сервис) — повторять бессмысленно
+                if e.contains("не найден") || e.contains("not found") {
                     last_err = e;
-                    continue; // пробуем следующую форму названия
+                    continue;
                 }
-                return Err(e); // сеть/сервис — повторять бессмысленно
+                return Err(e);
             }
         }
     }
@@ -152,9 +155,9 @@ fn weather_once(city: &str, tomorrow: bool) -> Result<WeatherInfo, String> {
     };
     let raw = ps(&script)?;
 
-    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("ответ погоды: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| trf!("ответ погоды: {e}", "weather response: {e}"))?;
     if v.get("error").and_then(|x| x.as_str()) == Some("city_not_found") {
-        return Err(format!("город «{city}» не найден"));
+        return Err(trf!("город «{city}» не найден", "city “{city}” not found"));
     }
     let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
     let (name, country, description) = (

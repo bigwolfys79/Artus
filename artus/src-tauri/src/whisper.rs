@@ -13,6 +13,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use crate::util::{data_dir, CreationFlags};
+use crate::{tr, trf};
 
 // ── Реестр моделей (id, файл, HuggingFace, зеркало) ──────────────────────────
 
@@ -89,9 +90,9 @@ fn spawn_server(
     gpu: bool,
 ) -> Result<Server, String> {
     let port = TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| format!("нет свободного порта: {e}"))?
+        .map_err(|e| trf!("нет свободного порта: {e}", "no free port: {e}"))?
         .local_addr()
-        .map_err(|e| format!("порт: {e}"))?
+        .map_err(|e| trf!("порт: {e}", "port: {e}"))?
         .port();
 
     let mut cmd = Command::new(exe);
@@ -104,7 +105,7 @@ fn spawn_server(
         .creation_flags(0x08000000); // CREATE_NO_WINDOW
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("запуск whisper-server: {e}"))?;
+        .map_err(|e| trf!("запуск whisper-server: {e}", "failed to start whisper-server: {e}"))?;
     // Job Object: при падении АРТУСА сервер убьётся ядром Windows
     crate::job::assign(&child);
 
@@ -122,11 +123,11 @@ fn spawn_server(
     if !ok {
         let _ = child.kill();
         let hint = if gpu {
-            " (возможно, нет CUDA-драйверов — выключите GPU в настройках)"
+            tr!(" (возможно, нет CUDA-драйверов — выключите GPU в настройках)", " (maybe CUDA drivers are missing — disable GPU in the settings)")
         } else {
-            ""
+            String::new()
         };
-        return Err(format!("whisper-server не поднялся{hint}"));
+        return Err(trf!("whisper-server не поднялся{hint}", "whisper-server did not come up{hint}"));
     }
     Ok(Server {
         _child: child,
@@ -143,11 +144,11 @@ pub fn ensure_server(
     model_id: &str,
     gpu: bool,
 ) -> Result<u16, String> {
-    let _ensure = ENSURE.lock().map_err(|_| "сервер занят")?;
+    let _ensure = ENSURE.lock().map_err(|_| tr!("сервер занят", "server is locked"))?;
 
     // проверка и kill старого — под коротким локом
     {
-        let mut guard = SERVER.lock().map_err(|_| "сервер занят")?;
+        let mut guard = SERVER.lock().map_err(|_| tr!("сервер занят", "server is locked"))?;
         if let Some(s) = guard.as_ref() {
             if s.model_file == model_file(model_id) && s.gpu == gpu {
                 return Ok(s.port);
@@ -174,7 +175,7 @@ pub fn ensure_server(
         base.join("Release").join("whisper-server.exe")
     };
     if !exe.exists() {
-        return Err("whisper.cpp не установлен (нет whisper-server.exe)".into());
+        return Err(tr!("whisper.cpp не установлен (нет whisper-server.exe)", "whisper.cpp is not installed (whisper-server.exe is missing)").into());
     }
 
     // запрошенная модель; если её нет — любая скачанная, иначе ошибка
@@ -186,17 +187,24 @@ pub fn ensure_server(
         {
             model = base.join(f);
         } else {
-            return Err(format!(
+            return Err(trf!(
                 "Модель распознавания не скачана — сохраните настройки, чтобы загрузить {}",
+                "The speech-recognition model is not downloaded — save the settings to download {}",
                 model_file(model_id)
             ));
         }
     }
 
     // spawn + ожидание готовности (до 120 с) — БЕЗ SERVER.lock()
-    let server = spawn_server(&exe, &model, model_file(model_id), gpu)?;
+    // в состояние пишем ФАКТИЧЕСКИ загруженный файл (мог сработать фолбэк
+    // на другую скачанную модель — раньше писали запрошенную)
+    let actual_model = model
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| model_file(model_id).to_string());
+    let server = spawn_server(&exe, &model, &actual_model, gpu)?;
     let port = server.port;
-    *SERVER.lock().map_err(|_| "сервер занят")? = Some(server);
+    *SERVER.lock().map_err(|_| tr!("сервер занят", "server is locked"))? = Some(server);
     Ok(port)
 }
 
@@ -205,13 +213,13 @@ pub fn ensure_server(
 /// Скачать модель по id (фоном, с событиями "stt-dl" для UI).
 pub fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let Some((_, file, hf, mirror)) = MODELS.iter().find(|(mid, ..)| *mid == id) else {
-        return Err(format!("неизвестная модель: {id}"));
+        return Err(trf!("неизвестная модель: {id}", "unknown model: {id}"));
     };
     let dest = whisper_dir(&app).join(file);
     if dest.exists() {
         return Ok(());
     }
-    std::fs::create_dir_all(whisper_dir(&app)).map_err(|e| format!("каталог: {e}"))?;
+    std::fs::create_dir_all(whisper_dir(&app)).map_err(|e| trf!("каталог: {e}", "directory: {e}"))?;
 
     let mut last_err = String::new();
     for url in [*hf, *mirror] {
@@ -229,7 +237,13 @@ pub fn download_model(app: AppHandle, id: String) -> Result<(), String> {
             }
         }
     }
-    Err(format!("скачивание модели: {last_err}"))
+    Err(trf!("скачивание модели: {last_err}", "model download: {last_err}"))
+}
+
+/// Скачана ли хоть одна модель (для статуса STT).
+pub fn any_model_downloaded(app: &tauri::AppHandle) -> bool {
+    let base = whisper_dir(app);
+    MODELS.iter().any(|(_, f, ..)| base.join(f).exists())
 }
 
 /// Какие модели скачаны (для галочек в настройках).
@@ -253,7 +267,7 @@ pub fn stt_models_status(app: tauri::AppHandle) -> Vec<serde_json::Value> {
 pub async fn stt_download_model(app: tauri::AppHandle, id: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || download_model(app, id))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))?
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 // ── Расшифровка ──────────────────────────────────────────────────────────────
@@ -284,7 +298,7 @@ pub fn transcribe(
 
     let mut text_resp = String::new();
     std::io::Read::read_to_string(&mut resp.into_reader(), &mut text_resp)
-        .map_err(|e| format!("whisper ответ: {e}"))?;
+        .map_err(|e| trf!("whisper ответ: {e}", "whisper response: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_str(&text_resp).map_err(|e| format!("whisper json: {e}"))?;
     Ok(v["text"].as_str().unwrap_or_default().trim().to_string())

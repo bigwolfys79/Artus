@@ -23,8 +23,13 @@ function norm(s: string): string {
 
 const skill: Skill = {
   id: "computeruse",
-  name: "Клик по надписи (computer-use)",
-  desc: '«нажми на "Настройки"» — скриншот → OCR → клик в центр надписи (с подтверждением)',
+  get name() { return L("Клик по надписи (computer-use)", "Click by label (computer-use)"); },
+  get desc() {
+    return L(
+      '«нажми на "Настройки"» — скриншот → OCR → клик в центр надписи (с подтверждением)',
+      '«click on "Settings"» — screenshot → OCR → click the label center (with confirmation)',
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text).replace(/[!.,]+$/, "");
@@ -46,7 +51,16 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "clickByText {text}", desc: "кликнуть по надписи на экране: text — что написано на кнопке/ссылке (всегда с подтверждением)", dangerous: true },
+    {
+      sig: "clickByText {text}",
+      get desc() {
+        return L(
+          "кликнуть по надписи на экране: text — что написано на кнопке/ссылке (всегда с подтверждением)",
+          "click a label on the screen: text — what is written on the button/link (always with confirmation)",
+        );
+      },
+      dangerous: true,
+    },
   ],
   kinds: ["clickByText"],
 
@@ -60,11 +74,11 @@ const skill: Skill = {
       words = await invoke<OcrWord[]>("ocr_screen_words");
     } catch (e) {
       ctx.typing(false);
-      ctx.logChat("artus", `Computer-use: OCR не удался (${e})`, false, "computeruse:ocr");
-      ctx.reply(`Не смог распознать экран: ${e}`, "error");
+      ctx.logChat("artus", L(`Computer-use: OCR не удался (${e})`, `Computer-use: OCR failed (${e})`), false, "computeruse:ocr");
+      ctx.reply(L(`Не смог распознать экран: ${e}`, `Could not recognize the screen: ${e}`), "error");
       return true;
     }
-    ctx.logChat("artus", `Computer-use: OCR — ${words.length} слов`, true, "computeruse:ocr");
+    ctx.logChat("artus", L(`Computer-use: OCR — ${words.length} слов`, `Computer-use: OCR — ${words.length} words`), true, "computeruse:ocr");
     if (!words.length) {
       ctx.typing(false);
       ctx.reply(L("Текста на экране не нашла — кликать некуда.", "No text on the screen — nothing to click."), "");
@@ -106,7 +120,7 @@ const skill: Skill = {
     ctx.typing(false);
     if (!best || best.score < 2) {
       const visible = words.slice(0, 15).map((w) => w.t).join(", ");
-      ctx.logChat("artus", `Computer-use: надпись «${phrase}» не найдена`, true, "computeruse:match-fail");
+      ctx.logChat("artus", L(`Computer-use: надпись «${phrase}» не найдена`, `Computer-use: label «${phrase}» not found`), true, "computeruse:match-fail");
       ctx.reply(L(`Надпись «${phrase}» на экране не нашла. Видны: ${visible}…`, `Label «${phrase}» not found on screen. Visible: ${visible}…`), "");
       return true;
     }
@@ -119,18 +133,18 @@ const skill: Skill = {
     const x = Math.round((left + right) / 2);
     const y = Math.round((top + bottom) / 2);
     const label = seg.map((w) => w.t).join(" ");
-    ctx.logChat("artus", `Computer-use: матч «${phrase}» → «${label}» в (${x}, ${y})`, true, "computeruse:match");
+    ctx.logChat("artus", L(`Computer-use: матч «${phrase}» → «${label}» в (${x}, ${y})`, `Computer-use: match «${phrase}» → «${label}» at (${x}, ${y})`), true, "computeruse:match");
     if (await ctx.askConfirm(L(`Кликнуть по «${label}» в точке (${x}, ${y})?`, `Click «${label}» at (${x}, ${y})?`))) {
       try {
         await invoke("mouse_click", { x, y, button: null });
-        ctx.logChat("artus", `Computer-use: клик по «${label}» (${x}, ${y}) выполнен`, true, "computeruse:click");
+        ctx.logChat("artus", L(`Computer-use: клик по «${label}» (${x}, ${y}) выполнен`, `Computer-use: click on «${label}» (${x}, ${y}) done`), true, "computeruse:click");
         ctx.reply(L(`Кликнула по «${label}».`, `Clicked «${label}».`), "ok", L("Готово", "Done"));
       } catch (e) {
-        ctx.logChat("artus", `Computer-use: клик не удался (${e})`, false, "computeruse:click");
+        ctx.logChat("artus", L(`Computer-use: клик не удался (${e})`, `Computer-use: click failed (${e})`), false, "computeruse:click");
         ctx.reply(`${L("Клик не удался", "Click failed")}: ${e}`, "error");
       }
     } else {
-      ctx.logChat("artus", `Computer-use: пользователь отменил клик по «${label}»`, true, "computeruse:click:declined");
+      ctx.logChat("artus", L(`Computer-use: пользователь отменил клик по «${label}»`, `Computer-use: user cancelled the click on «${label}»`), true, "computeruse:click:declined");
     }
     return true;
   },

@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Intent } from "../brain";
 import { setState, getState } from "../core";
+import { L, getLang } from "../i18n";
 import { numToRu, plural } from "../ru-speech";
 import { speak } from "../tts";
 import { registerSkill } from "./registry";
@@ -169,27 +170,36 @@ async function execCurrencyRate(intent: Intent, ctx: SkillContext): Promise<bool
   try {
     const target = targetExplicit || (await localCurrency());
     if (target === base) {
-      ctx.reply(`Курс ${base} к ${base} — это всегда один. Скажите, к какой валюте считать.`, "ok");
+      ctx.reply(L(`Курс ${base} к ${base} — это всегда один. Скажите, к какой валюте считать.`, `The rate of ${base} to ${base} is always one. Tell me which currency to convert to.`), "ok");
       return true;
     }
     const resp = await invoke<string>("exchange_rate", { base, target });
     const [rateStr, date, , tgt] = resp.split("|");
     const rate = Number(rateStr);
-    ctx.logChat("artus", `Курс ${base}→${tgt}: ${rate.toFixed(2)}${date ? ` (${date})` : ""}`, true, "web:currency");
-    const forms = CURRENCY_STEMS.find(([, c]) => c === tgt)?.[2] ?? [tgt, tgt, tgt];
-    const chat = `Курс ${base} → ${tgt}: ${rate.toFixed(2)}${date ? ` (обновлено ${date})` : ""}`;
-    // голос: целая часть + дробная как «копейки» — иначе TTS округляет 2.94 до «три»
-    const whole = Math.floor(rate);
-    const cents = Math.round((rate - whole) * 100);
-    const unit = plural(whole, forms);
-    let spoken = `${numWordsRu(whole)} ${unit}`;
-    if (cents > 0) {
-      spoken += ` ${numToRu(cents)} ${plural(cents, ["копейка", "копейки", "копеек"])}`;
+    ctx.logChat("artus", L(`Курс ${base}→${tgt}: ${rate.toFixed(2)}${date ? ` (${date})` : ""}`, `Rate ${base}→${tgt}: ${rate.toFixed(2)}${date ? ` (${date})` : ""}`), true, "web:currency");
+    const chat = L(
+      `Курс ${base} → ${tgt}: ${rate.toFixed(2)}${date ? ` (обновлено ${date})` : ""}`,
+      `${base} → ${tgt} rate: ${rate.toFixed(2)}${date ? ` (updated ${date})` : ""}`,
+    );
+    // голос: целая часть + дробная как «копейки» — иначе TTS округляет 2.94 до «три»;
+    // в EN — простые цифры, TTS их читает нормально
+    let spoken: string;
+    if (getLang() === "en") {
+      spoken = `${rate.toFixed(2)} ${tgt}`;
+    } else {
+      const whole = Math.floor(rate);
+      const cents = Math.round((rate - whole) * 100);
+      const forms = CURRENCY_STEMS.find(([, c]) => c === tgt)?.[2] ?? [tgt, tgt, tgt];
+      const unit = plural(whole, forms);
+      spoken = `${numWordsRu(whole)} ${unit}`;
+      if (cents > 0) {
+        spoken += ` ${numToRu(cents)} ${plural(cents, ["копейка", "копейки", "копеек"])}`;
+      }
     }
     ctx.addMsg("artus", chat, "ok");
     ctx.reply("", "ok", spoken);
   } catch (e) {
-    ctx.logChat("artus", `Курс ${base}→${targetExplicit || "авто"}: ошибка (${e})`, false, "web:currency");
+    ctx.logChat("artus", L(`Курс ${base}→${targetExplicit || "авто"}: ошибка (${e})`, `Rate ${base}→${targetExplicit || "auto"}: error (${e})`), false, "web:currency");
     ctx.reply(String(e), "error");
   } finally {
     ctx.typing(false);
@@ -199,8 +209,13 @@ async function execCurrencyRate(intent: Intent, ctx: SkillContext): Promise<bool
 
 const skill: Skill = {
   id: "webanswer",
-  name: "Ответы из интернета",
-  desc: "«найди в интернете, с каким счётом сыграл Спартак» — ответ голосом, сайт не открывается",
+  get name() { return L("Ответы из интернета", "Web answers"); },
+  get desc() {
+    return L(
+      "«найди в интернете, с каким счётом сыграл Спартак» — ответ голосом, сайт не открывается",
+      "«search the web for last night's score» — spoken answer, no site is opened",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е").replace(/[!.?]+$/g, "").trim();
@@ -230,24 +245,34 @@ const skill: Skill = {
       /^(?:find|look up) .+ (?:on the internet|online)$/.test(t)
     ) {
       const query = extractQuery(t);
-      if (query) return { kind: "webAnswer", params: { query, phrase: text }, reply: "Ищу в интернете" };
+      if (query) return { kind: "webAnswer", params: { query, phrase: text }, reply: L("Ищу в интернете", "Searching the web") };
     }
     if (!QUESTION_RE.test(t)) return null;
     // счёт матча и т.п. — тоже наш случай, даже без «в интернете»
     if (!/(сч(е|ё)т|выиграл|матча|сыграл|игры)/.test(t)) return null;
     const query = extractQuery(t);
     if (!query) return null;
-    return { kind: "webAnswer", params: { query, phrase: text }, reply: "Ищу в интернете" };
+    return { kind: "webAnswer", params: { query, phrase: text }, reply: L("Ищу в интернете", "Searching the web") };
   },
 
   tools: [
     {
       sig: "webAnswer {query}",
-      desc: "быстрый ответ из интернета БЕЗ открытия браузера: поиск + пересказ локальной моделью со ссылками на источники. Вопросы про счёт матчей, результаты, факты, новости. query — поисковый запрос",
+      get desc() {
+        return L(
+          "быстрый ответ из интернета БЕЗ открытия браузера: поиск + пересказ локальной моделью со ссылками на источники. Вопросы про счёт матчей, результаты, факты, новости. query — поисковый запрос",
+          "a quick answer from the web WITHOUT opening the browser: search + retelling by the local model with source links. Questions about match scores, results, facts, news. query — the search query",
+        );
+      },
     },
     {
       sig: "currencyRate {base?, target?}",
-      desc: "курс валюты по официальному курсу обмена: base — код валюты (USD, EUR, KZT…), target — код валюты, в которой считать (не указана — валюта страны пользователя). Для «курс доллара», «сколько стоит евро»",
+      get desc() {
+        return L(
+          "курс валюты по официальному курсу обмена: base — код валюты (USD, EUR, KZT…), target — код валюты, в которой считать (не указана — валюта страны пользователя). Для «курс доллара», «сколько стоит евро»",
+          "currency exchange rate: base — currency code (USD, EUR, KZT…), target — currency code to convert into (omitted — the user's country currency)",
+        );
+      },
     },
   ],
   kinds: ["webAnswer", "currencyRate"],
@@ -260,44 +285,52 @@ const skill: Skill = {
     const query = resolveRelativeDates(raw);
     ctx.typing(true);
     // голосовое уведомление; когда оно прозвучало — ядро переходит в «ИЩУ»
-    void speak("Подождите, ищу информацию в сети", true).then(() => {
+    void speak(L("Подождите, ищу информацию в сети", "One moment, I'm searching the web"), true).then(() => {
       if (getState() === "idle") setState("searching", 150000);
     });
     try {
-      ctx.logChat("artus", `Поиск в сети: «${query}»`, true, "web:query");
+      ctx.logChat("artus", L(`Поиск в сети: «${query}»`, `Web search: «${query}»`), true, "web:query");
       const search = await invoke<string>("web_answer", { query });
-      if (!search.trim()) throw new Error("пусто");
+      if (!search.trim()) throw new Error(L("пусто", "empty"));
       const pages = (search.match(/ИСТОЧНИК \d+:/g) ?? []).length;
-      ctx.logChat("artus", `Поиск «${query}»: ${search.length} симв., страниц скачано ${pages}`, true, "web:search");
+      ctx.logChat("artus", L(`Поиск «${query}»: ${search.length} симв., страниц скачано ${pages}`, `Search «${query}»: ${search.length} chars, ${pages} pages downloaded`), true, "web:search");
       const phrase = String(intent.params.phrase ?? query);
-      const now = new Date().toLocaleString("ru-RU", { dateStyle: "full", timeStyle: "short" });
+      const now = new Date().toLocaleString(getLang() === "en" ? "en-US" : "ru-RU", { dateStyle: "full", timeStyle: "short" });
       const answer = await summarize(
         search,
-        [
-          `Вопрос пользователя: ${phrase}.`,
-          `Сейчас: ${now}. Значит «вчера» — ${formatDate(new Date(Date.now() - 86400000))}, «сегодня» — ${formatDate(new Date())}, «завтра» — ${formatDate(new Date(Date.now() + 86400000))}.`,
-          "Ниже — ИСТОЧНИКИ (текст страниц из поисковой выдачи).",
-          "Ответь КРАТКО — одно-два предложения по-русски, используя ТОЛЬКО источники.",
-          "Цифры, счёт матча, даты приводи точно. Если ответа в источниках нет — одним предложением скажи, чего там не было.",
-        ].join("\n"),
+        getLang() === "en"
+          ? [
+              `The user's question: ${phrase}.`,
+              `Now: ${now}. So «yesterday» is ${formatDate(new Date(Date.now() - 86400000))}, «today» is ${formatDate(new Date())}, «tomorrow» is ${formatDate(new Date(Date.now() + 86400000))}.`,
+              "Below are the SOURCES (page texts from the search results).",
+              "Answer BRIEFLY — one or two sentences in English, using ONLY the sources.",
+              "Give numbers, the match score and dates exactly. If the sources have no answer — say in one sentence that they didn't.",
+            ].join("\n")
+          : [
+              `Вопрос пользователя: ${phrase}.`,
+              `Сейчас: ${now}. Значит «вчера» — ${formatDate(new Date(Date.now() - 86400000))}, «сегодня» — ${formatDate(new Date())}, «завтра» — ${formatDate(new Date(Date.now() + 86400000))}.`,
+              "Ниже — ИСТОЧНИКИ (текст страниц из поисковой выдачи).",
+              "Ответь КРАТКО — одно-два предложения по-русски, используя ТОЛЬКО источники.",
+              "Цифры, счёт матча, даты приводи точно. Если ответа в источниках нет — одним предложением скажи, чего там не было.",
+            ].join("\n"),
       );
-      if (!answer.trim()) throw new Error("нет ответа");
-      ctx.logChat("artus", `Ответ из сети: ${answer.length} симв. (${pages} источн.)`, true, "web:answer");
+      if (!answer.trim()) throw new Error(L("нет ответа", "no answer"));
+      ctx.logChat("artus", L(`Ответ из сети: ${answer.length} симв. (${pages} источн.)`, `Answer from the web: ${answer.length} chars (${pages} sources)`), true, "web:answer");
       ctx.addMsg("artus", answer, "ok");
       // источники — отдельным сообщением: пользователь видит, откуда ответ
       const urls = [...search.matchAll(/^ИСТОЧНИК \d+: (\S+)\s*$/gm)].map((mm) => mm[1]);
       if (urls.length) {
-        ctx.addMsg("artus", `Источники:\n${urls.map((u) => `• ${u}`).join("\n")}`);
+        ctx.addMsg("artus", L(`Источники:\n${urls.map((u) => `• ${u}`).join("\n")}`, `Sources:\n${urls.map((u) => `• ${u}`).join("\n")}`));
       }
       const spoken = answer.length > 300 ? answer.slice(0, 300) + "…" : answer;
       ctx.reply("", "ok", spoken);
     } catch (e) {
       // поиска нет/пусто — открываем обычный поиск в браузере (честно в журнал)
-      ctx.logChat("artus", `Поиск «${query}» не удался (${e instanceof Error ? e.message : e}) — открываю браузер`, false, "web:fallback");
+      ctx.logChat("artus", L(`Поиск «${query}» не удался (${e instanceof Error ? e.message : e}) — открываю браузер`, `Search «${query}» failed (${e instanceof Error ? e.message : e}) — opening the browser`), false, "web:fallback");
       ctx.reply(
-        "В интернете не нашла. Открываю поиск в браузере.",
+        L("В интернете не нашла. Открываю поиск в браузере.", "I found nothing on the web. Opening the search in the browser."),
         "",
-        "Не нашла ответ — открываю поиск.",
+        L("Не нашла ответ — открываю поиск.", "No answer found — opening the search."),
       );
       const q = encodeURIComponent(query);
       await openUrl(`https://duckduckgo.com/?q=${q}`).catch(() => {});

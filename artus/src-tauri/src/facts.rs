@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
 use crate::util::data_dir;
+use crate::trf;
 
 fn path(app: &tauri::AppHandle) -> std::path::PathBuf {
     data_dir(app).join("facts.jsonl")
@@ -40,16 +41,16 @@ fn read_all(app: &tauri::AppHandle) -> Vec<(usize, Value)> {
 pub fn facts_append(app: tauri::AppHandle, text: String, tags: Option<Vec<String>>) -> Result<usize, String> {
     let text = text.trim().to_string();
     if text.is_empty() {
-        return Err("пустой факт не запоминаю".into());
+        return Err(trf!("пустой факт не запоминаю", "not saving an empty fact").into());
     }
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path(&app))
-        .map_err(|e| format!("не открыть память фактов: {e}"))?;
+        .map_err(|e| trf!("не открыть память фактов: {e}", "failed to open the fact store: {e}"))?;
     let idx = read_all(&app).len();
     let entry = json!({ "text": text, "tags": tags.unwrap_or_default(), "ts": now_ms() });
-    writeln!(file, "{entry}").map_err(|e| format!("не записать факт: {e}"))?;
+    writeln!(file, "{entry}").map_err(|e| trf!("не записать факт: {e}", "failed to write the fact: {e}"))?;
     Ok(idx)
 }
 
@@ -112,7 +113,7 @@ pub fn facts_clear(app: tauri::AppHandle) -> Result<(), String> {
     match std::fs::remove_file(path(&app)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("не очистить факты: {e}")),
+        Err(e) => Err(trf!("не очистить факты: {e}", "failed to clear the facts: {e}")),
     }
 }
 
@@ -128,9 +129,9 @@ fn write_all(app: &tauri::AppHandle, entries: &[&Value]) -> Result<(), String> {
         .write(true)
         .truncate(true)
         .open(path(app))
-        .map_err(|e| format!("не открыть память фактов: {e}"))?;
+        .map_err(|e| trf!("не открыть память фактов: {e}", "failed to open the fact store: {e}"))?;
     for v in entries {
-        writeln!(file, "{v}").map_err(|e| format!("не перезаписать факты: {e}"))?;
+        writeln!(file, "{v}").map_err(|e| trf!("не перезаписать факты: {e}", "failed to rewrite the facts: {e}"))?;
     }
     Ok(())
 }

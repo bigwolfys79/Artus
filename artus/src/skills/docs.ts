@@ -6,6 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -14,8 +15,13 @@ interface DocsStatus { files: number; chunks: number; dir: string }
 
 const skill: Skill = {
   id: "docs",
-  name: "Библиотека документов",
-  desc: "вопросы по вашим txt/pdf из папки «Библиотека» — поиск по содержимому офлайн",
+  get name() { return L("Библиотека документов", "Document library"); },
+  get desc() {
+    return L(
+      "вопросы по вашим txt/pdf из папки «Библиотека» — поиск по содержимому офлайн",
+      "questions about your txt/pdf files from the «Library» folder — offline content search",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е").replace(/[?!.]+$/g, "").trim();
@@ -48,8 +54,24 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "searchDocs {query}", desc: "поиск по личной библиотеке документов пользователя (txt/pdf/docx в папке «Библиотека»); вопрос по содержимому документов — сначала поиск здесь" },
-    { sig: "docsStatus {}", desc: "статус библиотеки: сколько файлов и чанков проиндексировано" },
+    {
+      sig: "searchDocs {query}",
+      get desc() {
+        return L(
+          "поиск по личной библиотеке документов пользователя (txt/pdf/docx в папке «Библиотека»); вопрос по содержимому документов — сначала поиск здесь",
+          "search the user's personal document library (txt/pdf/docx in the «Library» folder); a question about document contents — search here first",
+        );
+      },
+    },
+    {
+      sig: "docsStatus {}",
+      get desc() {
+        return L(
+          "статус библиотеки: сколько файлов и чанков проиндексировано",
+          "library status: how many files and chunks are indexed",
+        );
+      },
+    },
   ],
   kinds: ["searchDocs", "docsStatus", "reindexDocs"],
 
@@ -63,20 +85,23 @@ const skill: Skill = {
           const st = await invoke<DocsStatus>("docs_status");
           if (!st.chunks) {
             ctx.reply(
-              "Библиотека пуста. Положите txt/pdf/docx в папку «Библиотека» (кнопка в ⚙) и скажите «переиндексируй документы».",
+              L(
+                "Библиотека пуста. Положите txt/pdf/docx в папку «Библиотека» (кнопка в ⚙) и скажите «переиндексируй документы».",
+                "The library is empty. Put txt/pdf/docx files into the «Library» folder (button in ⚙) and say «reindex documents».",
+              ),
               "",
             );
             return true;
           }
           const hits = await invoke<DocHit[]>("docs_search", { query, top: 3 });
           if (!hits.length) {
-            ctx.reply(`По «${query}» в библиотеке ничего не нашёл.`, "");
+            ctx.reply(L(`По «${query}» в библиотеке ничего не нашёл.`, `Nothing found in the library for «${query}».`), "");
           } else {
             const body = hits
-              .map((h) => `📄 ${h.file}, фрагмент ${h.chunk}:\n${h.text}${h.text.length >= 400 ? "…" : ""}`)
+              .map((h) => L(`📄 ${h.file}, фрагмент ${h.chunk}:`, `📄 ${h.file}, fragment ${h.chunk}:`) + `\n${h.text}${h.text.length >= 400 ? "…" : ""}`)
               .join("\n\n———\n\n");
-            ctx.addMsg("artus", `Нашёл в документах по «${query}»:\n\n${body}`, "ok");
-            ctx.reply("", "ok", `Нашёл в ${hits[0].file} — отрывок в чате`);
+            ctx.addMsg("artus", L(`Нашёл в документах по «${query}»:\n\n${body}`, `Found in documents for «${query}»:\n\n${body}`), "ok");
+            ctx.reply("", "ok", L(`Нашёл в ${hits[0].file} — отрывок в чате`, `Found in ${hits[0].file} — excerpt in the chat`));
           }
         } catch (e) {
           ctx.reply(String(e), "error");
@@ -87,8 +112,8 @@ const skill: Skill = {
       }
       case "docsStatus": {
         const st = await invoke<DocsStatus>("docs_status");
-        ctx.addMsg("artus", `Библиотека: ${st.files} файлов, ${st.chunks} чанков.\n${st.dir}`, "ok");
-        ctx.reply("", "ok", `В библиотеке ${st.files} файлов`);
+        ctx.addMsg("artus", L(`Библиотека: ${st.files} файлов, ${st.chunks} чанков.\n${st.dir}`, `Library: ${st.files} files, ${st.chunks} chunks.\n${st.dir}`), "ok");
+        ctx.reply("", "ok", L(`В библиотеке ${st.files} файлов`, `${st.files} files in the library`));
         return true;
       }
       case "reindexDocs": {
@@ -96,7 +121,14 @@ const skill: Skill = {
         try {
           await invoke("docs_index_clear");
           const res = await invoke<{ files: unknown[]; chunks: number }>("docs_reindex");
-          ctx.reply(`Библиотека переиндексирована: ${res.files.length} файлов, ${res.chunks} чанков.`, "ok", "Библиотека готова");
+          ctx.reply(
+            L(
+              `Библиотека переиндексирована: ${res.files.length} файлов, ${res.chunks} чанков.`,
+              `Library reindexed: ${res.files.length} files, ${res.chunks} chunks.`,
+            ),
+            "ok",
+            L("Библиотека готова", "Library is ready"),
+          );
         } catch (e) {
           ctx.reply(String(e), "error");
         } finally {

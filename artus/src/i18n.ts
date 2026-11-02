@@ -29,6 +29,15 @@ export function resetLangCache(): void {
   cache = null;
 }
 
+/** Сообщить Rust-слою текущий язык: пользовательские Ok/Err-строки команд
+ *  переводятся на его стороне (tr!/trf!). Вызывать при старте и каждом
+ *  переключении языка. */
+export function syncBackendLang(): void {
+  void import("@tauri-apps/api/core")
+    .then(({ invoke }) => invoke("set_ui_lang", { lang: getLang() }))
+    .catch(() => {});
+}
+
 /** Выбрать строку по текущему языку интерфейса. */
 export function L(ru: string, en: string): string {
   return getLang() === "en" ? en : ru;
@@ -97,8 +106,8 @@ const STATIC_EN: Record<string, string> = {
   "Тихо (40%)": "Quiet (40%)",
   "Средне (70%)": "Medium (70%)",
   "Полная (100%)": "Full (100%)",
-  "Серийный номер телефона (adb devices, пусто = первый)":
-    "Phone serial number (adb devices, empty = first)",
+  "Серийный номер телефона (adb devices), пусто = первый":
+    "Phone serial number (adb devices), empty = first",
   "Своя модель: скачайте любой GGUF (например, Qwen 3 с Hugging Face), положите в папку моделей и нажмите «Обновить список» — она появится в списке выше.":
     "Custom model: download any GGUF (e.g. Qwen 3 from Hugging Face), put it into the models folder and press «Reload model list» — it will appear above.",
   "Модель распознавания скачается автоматически при сохранении, если её нет. Отсутствующая модель CUDA-режима откатится на процессор.":
@@ -111,10 +120,48 @@ const STATIC_EN: Record<string, string> = {
     "My commands — custom trigger phrases with action sets (created by voice or in ⚙)",
   "Создаются голосом в умном режиме: «запомни команду „работа“: открой почту и погоду».":
     "Created by voice in smart mode: «remember the command „work“: open mail and weather».",
+  "Громкость шёпота": "Whisper volume",
+  "Язык интерфейса / Interface language": "Interface language",
   "📱 Пульт с телефона": "📱 Phone remote",
+  "📞 Пульт с телефона": "📞 Phone remote",
   "📱 Телефон и город": "📱 Phone & city",
   "💎 Свои команды": "💎 My commands",
+  "🗣 Свои команды": "🗣 My commands",
   "📚 Библиотека документов": "📚 Document library",
+  // Диалог разрешения на сканирование (permissionDialog)
+  "Разрешить сканирование программ?": "Allow program scanning?",
+  "Разрешить": "Allow",
+  "Не сейчас": "Not now",
+  // Окно справки (helpPanel)
+  "АРТУС — что я умею": "ARTUS — what I can do",
+  "🖥 ПК": "🖥 PC",
+  "📺 Видео голосом": "📺 Video by voice",
+  "📱 Телефон (через ADB)": "📱 Phone (via ADB)",
+  "🧩 Модули": "🧩 Modules",
+  "⌨ Горячие клавиши": "⌨ Hotkeys",
+  // Настройки: пульт и библиотека
+  "🎙 Речь и голос": "🎙 Speech and voice",
+  "Включить / выключить пульт": "Toggle phone remote",
+  "Открыть папку библиотеки": "Open library folder",
+  "Переиндексировать": "Reindex",
+  "Пульт выключен.": "Remote is off.",
+  "Библиотека не индексирована.": "Library is not indexed.",
+  // Голоса Silero
+  "Baya — женский, спокойный": "Baya — female, calm",
+  "Xenia — женский, мягкий": "Xenia — female, gentle",
+  "Kseniya — женский, бодрый": "Kseniya — female, lively",
+  "Eugene — мужской": "Eugene — male",
+  "Aidar — мужской, низкий": "Aidar — male, deep",
+  // Модели распознавания
+  "Small — быстрая, ~470 МБ (рекомендуется)": "Small — fast, ~470 MB (recommended)",
+  "Base — самая быстрая, ~142 МБ": "Base — fastest, ~142 MB",
+  "Medium — точнее, ~1.5 ГБ": "Medium — more accurate, ~1.5 GB",
+  "Large-v3 Turbo — самая точная, ~1.6 ГБ": "Large-v3 Turbo — most accurate, ~1.6 GB",
+  // Модели умного режима
+  "Qwen 1.5B — быстрая, ~1.1 ГБ": "Qwen 1.5B — fast, ~1.1 GB",
+  "Qwen 4B (2507) — умная и быстрая, ~2.4 ГБ (рекомендуется)":
+    "Qwen 4B (2507) — smart and fast, ~2.4 GB (recommended)",
+  "Qwen 3B (старое поколение) — ~2 ГБ": "Qwen 3B (older generation) — ~2 GB",
 };
 
 /** Оригиналы текстовых узлов — чтобы переключение ru↔en было обратимым. */
@@ -165,9 +212,11 @@ export function applyStaticI18n(root: ParentNode = document): void {
   if (no) no.textContent = en ? OVERLAY_EN.confirmNo : OVERLAY_RU.confirmNo;
   const status = byId("statusLine");
   if (status) {
-    const suffix = (status.textContent ?? "").includes("·")
-      ? (status.textContent ?? "").split("·").slice(1).join("·")
-      : " · готов";
+    // суффикс после «·» сохраняем вместе с разделителем: раньше slice(1)
+    // съедал «·» и на EN было «personal assistant готов»
+    const raw = status.textContent ?? "";
+    const idx = raw.indexOf("·");
+    const suffix = idx >= 0 ? ` · ${raw.slice(idx + 1).trim()}` : " · готов";
     status.textContent = (en ? "personal assistant" : "личный ассистент") + suffix;
   }
 }

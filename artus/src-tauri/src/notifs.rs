@@ -4,6 +4,8 @@
 
 use serde::Serialize;
 
+use crate::{tr, trf};
+
 /// Одно уведомление (этап 16).
 #[derive(Serialize)]
 pub struct NotifItem {
@@ -51,12 +53,13 @@ $items | Select-Object -First 25 | ConvertTo-Json -Compress
 fn human_status(status: &str) -> String {
     match status {
         "DeniedByUser" | "DeniedBySystem" => {
-            "Доступ к уведомлениям запрещён. Разрешите его: Параметры Windows → Система → Уведомления → доступ приложений к уведомлениям.".into()
+            tr!("Доступ к уведомлениям запрещён. Разрешите его: Параметры Windows → Система → Уведомления → доступ приложений к уведомлениям.",
+                "Notification access is denied. Allow it in: Windows Settings → System → Notifications → app access to notifications.")
         }
         "Unavailable" => {
-            "Служба уведомлений Windows недоступна.".into()
+            tr!("Служба уведомлений Windows недоступна.", "The Windows notification service is unavailable.")
         }
-        other => format!("Windows не дала доступ к уведомлениям (статус {other})."),
+        other => trf!("Windows не дала доступ к уведомлениям (статус {other}).", "Windows did not grant notification access (status {other})."),
     }
 }
 
@@ -67,7 +70,7 @@ pub fn notifications_list() -> Result<Vec<NotifItem>, String> {
         return Err(human_status(status.trim()));
     }
     let v: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора уведомлений: {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| trf!("ошибка разбора уведомлений: {e}", "notification parse error: {e}"))?;
     let arr = match v {
         serde_json::Value::Array(a) => a,
         obj => vec![obj],

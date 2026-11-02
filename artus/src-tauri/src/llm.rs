@@ -15,6 +15,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::util::{data_dir, ps, CreationFlags};
+use crate::{tr, trf};
 
 // ── Релизы (проверены 27.10.2026) ────────────────────────────────────────────
 
@@ -67,7 +68,7 @@ fn spec(model_id: &str) -> Result<&'static ModelSpec, String> {
     MODELS
         .iter()
         .find(|m| m.id == model_id)
-        .ok_or_else(|| format!("неизвестная модель «{model_id}» для встроенного движка"))
+        .ok_or_else(|| trf!("неизвестная модель «{model_id}» для встроенного движка", "unknown model “{model_id}” for the built-in engine"))
 }
 
 /// Модель для запуска: встроенная (из каталога) или пользовательская
@@ -94,11 +95,11 @@ fn resolve_model(model_id: &str) -> Result<ModelRef, String> {
             .unwrap_or("")
             .to_string();
         if file.is_empty() || !file.to_lowercase().ends_with(".gguf") {
-            return Err("некорректное имя пользовательской модели (нужен .gguf)".into());
+            return Err(tr!("некорректное имя пользовательской модели (нужен .gguf)", "invalid custom model name (a .gguf file is expected)").into());
         }
         return Ok(ModelRef { id: model_id.into(), file, builtin: false });
     }
-    Err(format!("неизвестная модель «{model_id}» для встроенного движка"))
+    Err(trf!("неизвестная модель «{model_id}» для встроенного движка", "unknown model “{model_id}” for the built-in engine"))
 }
 
 // ── Состояние сервера ────────────────────────────────────────────────────────
@@ -143,7 +144,7 @@ fn find_server_exe(dir: &Path) -> Result<PathBuf, String> {
             }
         }
     }
-    Err("движок не найден".into())
+    Err(tr!("движок не найден", "engine not found").into())
 }
 
 /// Движок ищем в ресурсах приложения (vulkan с GPU и cpu), затем в скачанном
@@ -167,7 +168,7 @@ fn locate_server_exe(app: &AppHandle, kind: &str) -> Result<PathBuf, String> {
         }
     }
     // запасной вариант: скачанный движок в данных приложения (без разбора kind)
-    find_server_exe(&llm_dir(app)).map_err(|_| format!("движок llama.cpp ({kind}) не найден"))
+    find_server_exe(&llm_dir(app)).map_err(|_| trf!("движок llama.cpp ({kind}) не найден", "llama.cpp engine ({kind}) not found"))
 }
 
 fn find_server_exe_kind(dir: &Path, kind: &str, depth: u32) -> Option<PathBuf> {
@@ -194,7 +195,7 @@ fn find_server_exe_kind(dir: &Path, kind: &str, depth: u32) -> Option<PathBuf> {
 fn free_port() -> Result<u16, String> {
     std::net::TcpListener::bind(("127.0.0.1", 0))
         .map(|l| l.local_addr().map(|a| a.port()).unwrap_or(0))
-        .map_err(|e| format!("нет свободного порта: {e}"))
+        .map_err(|e| trf!("нет свободного порта: {e}", "no free port: {e}"))
 }
 
 fn health(port: u16, timeout: Duration) -> bool {
@@ -209,7 +210,7 @@ fn spawn_server(app: &AppHandle, spec: &ModelRef, kind: &str) -> Result<(), Stri
     let exe = locate_server_exe(app, kind)?;
     let model_path = llm_dir(app).join(&spec.file);
     if !model_path.exists() {
-        return Err(format!("модель {} не найдена в папке моделей", spec.file));
+        return Err(trf!("модель {} не найдена в папке моделей", "model {} not found in the models folder", spec.file));
     }
     let port = free_port()?;
     let mut cmd = std::process::Command::new(&exe);
@@ -226,7 +227,7 @@ fn spawn_server(app: &AppHandle, spec: &ModelRef, kind: &str) -> Result<(), Stri
         .stderr(Stdio::null())
         .creation_flags(0x08000000) // CREATE_NO_WINDOW
         .spawn()
-        .map_err(|e| format!("не удалось запустить llama-server: {e}"))?;
+        .map_err(|e| trf!("не удалось запустить llama-server: {e}", "failed to start llama-server: {e}"))?;
     // Job Object: при падении АРТУСА сервер убьётся ядром Windows
     crate::job::assign(&child);
     if let Ok(mut g) = SERVER.lock() {
@@ -241,10 +242,10 @@ fn spawn_server(app: &AppHandle, spec: &ModelRef, kind: &str) -> Result<(), Stri
         let mut child = child;
         let _ = child.kill();
         let _ = child.wait();
-        return Err("сервер занят".into());
+        return Err(tr!("сервер занят", "server is locked").into());
     }
     SERVER_PORT.store(port, Ordering::Relaxed);
-    *SERVER_MODEL.lock().map_err(|_| "сервер занят")? = Some(spec.id.clone());
+    *SERVER_MODEL.lock().map_err(|_| tr!("сервер занят", "server is locked"))? = Some(spec.id.clone());
     Ok(())
 }
 
@@ -258,13 +259,13 @@ fn wait_ready(limit: Duration) -> Result<(), String> {
         }
         if let Ok(mut g) = SERVER.lock() {
             if let Some(c) = g.as_mut() {
-                if let Ok(Some(status)) = c.try_wait() {                    return Err(format!("процесс завершился (код {status})"));
+                if let Ok(Some(status)) = c.try_wait() {                    return Err(trf!("процесс завершился (код {status})", "process exited (code {status})"));
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Err("сервер модели не ответил за отведённое время (слабый CPU или не хватило памяти)".into())
+    Err(tr!("сервер модели не ответил за отведённое время (слабый CPU или не хватило памяти)", "the model server did not respond in time (slow CPU or not enough memory)").into())
 }
 
 fn kill_server() {
@@ -280,7 +281,7 @@ fn kill_server() {
 /// Если модель сменилась в настройках — перезапускаем с новой.
 fn ensure_running(app: &AppHandle, spec: &ModelRef) -> Result<u16, String> {
     // сериализация: гонка двух вызовов роняла и пересоздавала сервер дважды
-    let _ensure = ENSURING.lock().map_err(|_| "сервер занят")?;
+    let _ensure = ENSURING.lock().map_err(|_| tr!("сервер занят", "server is locked"))?;
     let port = SERVER_PORT.load(Ordering::Relaxed);
     let same_model = SERVER_MODEL
         .lock()
@@ -291,7 +292,7 @@ fn ensure_running(app: &AppHandle, spec: &ModelRef) -> Result<u16, String> {
         return Ok(port);
     }
     kill_server();
-    *SERVER_MODEL.lock().map_err(|_| "сервер занят")? = None;
+    *SERVER_MODEL.lock().map_err(|_| tr!("сервер занят", "server is locked"))? = None;
     for (kind, limit) in [("vulkan", Duration::from_secs(30)), ("cpu", Duration::from_secs(240))] {
         let mut last_err: Option<String> = None;
         // TOCTOU: free_port() освобождает порт до бинда llama-server — в гонке
@@ -307,7 +308,7 @@ fn ensure_running(app: &AppHandle, spec: &ModelRef) -> Result<u16, String> {
                     Ok(()) => return Ok(SERVER_PORT.load(Ordering::Relaxed)),
                     Err(e) => {
                         kill_server();
-                        let quick_death = e.starts_with("процесс завершился");
+                        let quick_death = e.starts_with("процесс завершился") || e.starts_with("process exited");
                         last_err = Some(e);
                         if quick_death && attempt < 2 {
                             continue;
@@ -321,7 +322,7 @@ fn ensure_running(app: &AppHandle, spec: &ModelRef) -> Result<u16, String> {
             eprintln!("llm: движок {kind} не поднялся: {e} — пробую следующий");
         }
     }
-    Err("не удалось запустить ни GPU-, ни CPU-движок llama.cpp".into())
+    Err(tr!("не удалось запустить ни GPU-, ни CPU-движок llama.cpp", "could not start either the GPU or the CPU llama.cpp engine").into())
 }
 
 // ── Скачивание с прогрессом (событие "llm") ──────────────────────────────────
@@ -335,7 +336,7 @@ fn download(app: &AppHandle, url: &str, dest: &Path, stage: &str) -> Result<(), 
 
 // ── Команды: статус и подготовка встроенного движка ──────────────────────────
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn llm_status(app: AppHandle, model: String) -> Value {
     let dir = llm_dir(&app);
     let engine = locate_server_exe(&app, "vulkan").is_ok() || locate_server_exe(&app, "cpu").is_ok();
@@ -346,6 +347,7 @@ pub fn llm_status(app: AppHandle, model: String) -> Value {
     json!({
         "engine": engine,
         "model": model_ok,
+        // health-запрос до 1 с — выполняется на рабочем потоке, не в UI
         "running": port != 0 && health(port, Duration::from_secs(1)),
     })
 }
@@ -392,7 +394,7 @@ pub fn llm_open_dir(app: AppHandle) -> Result<(), String> {
 pub async fn llm_prepare(app: AppHandle, model: String) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || prepare_blocking(&app, &model))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))?
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 fn prepare_blocking(app: &AppHandle, model_id: &str) -> Result<Value, String> {
@@ -400,7 +402,7 @@ fn prepare_blocking(app: &AppHandle, model_id: &str) -> Result<Value, String> {
         .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
         .is_err()
     {
-        return Err("Подготовка умного режима уже идёт — подождите.".into());
+        return Err(tr!("Подготовка умного режима уже идёт — подождите.", "Smart mode is already being prepared — please wait.").into());
     }
     let res = (|| {
         let dir = llm_dir(app);
@@ -412,20 +414,24 @@ fn prepare_blocking(app: &AppHandle, model_id: &str) -> Result<Value, String> {
                 download(app, ENGINE_ZIP_URL, &zip, "engine")?;
             }
             let _ = app.emit("llm", json!({"type": "progress", "stage": "unzip"}));
+            // пути в PS-строку подставляются в одинарных кавычках — экранируем '
+            // (путь с апострофом — например, пользователь O'Brien — рвал скрипт)
+            let psq = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
             ps(&format!(
                 "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                zip.display(),
-                dir.display()
+                psq(&zip),
+                psq(&dir)
             ))?;
-            locate_server_exe(app, "cpu").map_err(|e| format!("после распаковки: {e}"))?;
+            locate_server_exe(app, "cpu").map_err(|e| trf!("после распаковки: {e}", "after unpacking: {e}"))?;
             let _ = std::fs::remove_file(&zip);
         }
 
         let gguf = dir.join(&model.file);
         if !gguf.exists() {
             if !model.builtin {
-                return Err(format!(
+                return Err(trf!(
                     "Модели «{}» нет в папке {}. Положите файл и попробуйте ещё раз.",
+                    "Model “{}” is not in the folder {}. Put the file there and try again.",
                     model.file,
                     dir.display()
                 ));
@@ -466,7 +472,7 @@ pub struct HistoryTurn {
 
 fn parse_decision(content: &str) -> Result<LlmDecision, String> {
     let parse = |s: &str| -> Result<LlmDecision, String> {
-        serde_json::from_str(s).map_err(|_| "формат".to_string())
+        serde_json::from_str(s).map_err(|_| tr!("формат", "format").to_string())
     };
     let dec = parse(content.trim()).or_else(|_| {
         // модель могла обернуть ответ в ```json … ```
@@ -488,7 +494,7 @@ fn parse_decision(content: &str) -> Result<LlmDecision, String> {
         Err(_) => {
             // сырое содержимое — в лог разработчика, пользователю — коротко и по-человечески
             eprintln!("llm: некорректный ответ модели: {content}");
-            Err("Модель запуталась и не дала корректный ответ. Попробуйте переформулировать или повторить вопрос.".into())
+            Err(tr!("Модель запуталась и не дала корректный ответ. Попробуйте переформулировать или повторить вопрос.", "The model got confused and did not return a valid answer. Try rephrasing or repeating the question.").into())
         }
     }
 }
@@ -512,10 +518,12 @@ pub async fn llm_decide(
     history: Vec<HistoryTurn>,
     phrase: String,
 ) -> Result<LlmDecision, String> {
-    // схему строит фронтенд (enum каталога инструментов); кривую отбрасываем
+    // схему строит фронтенд (enum каталога инструментов); кривую отбрасываем.
+    // Обе константы валидны, но expect в команде — падение всего приложения
+    // при panic="abort" при любой будущей правке SCHEMA.
     let schema_val: Value = serde_json::from_str(&schema)
         .or_else(|_| serde_json::from_str(SCHEMA))
-        .expect("схема не парсится");
+        .map_err(|e| trf!("не разобрать схему решения: {e}", "could not parse the decision schema: {e}"))?;
     // саму фразу пользователя в stderr не пишем (может попасть в системный лог) — только размер
     eprintln!(
         "llm_decide: engine={engine} model={model} history={} phrase_len={}",
@@ -532,7 +540,7 @@ pub async fn llm_decide(
         }
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 fn decide_builtin(
@@ -562,20 +570,21 @@ fn decide_builtin(
             // тело ошибки llama-server: без него пользователь видит только «status code 400»
             let body = r.into_string().unwrap_or_default();
             if body.contains("exceeds the available context size") {
-                return Err("Промт не влез в контекст модели — скажите «забудь разговор» и повторите, либо включите модель поменьше.".into());
+                return Err(tr!("Промт не влез в контекст модели — скажите «забудь разговор» и повторите, либо включите модель поменьше.", "The prompt does not fit the model context — say “forget the conversation” and try again, or switch to a smaller model.").into());
             }
-            return Err(format!(
+            return Err(trf!(
                 "сервер модели (HTTP {code}): {}",
+                "model server (HTTP {code}): {}",
                 body.chars().take(300).collect::<String>()
             ));
         }
-        Err(e) => return Err(format!("сервер модели: {e}")),
+        Err(e) => return Err(trf!("сервер модели: {e}", "model server: {e}")),
     };
-    let v: Value = resp.into_json().map_err(|e| format!("ответ модели: {e}"))?;
+    let v: Value = resp.into_json().map_err(|e| trf!("ответ модели: {e}", "model response: {e}"))?;
     let content = v["choices"][0]["message"]["content"]
         .as_str()
-        .ok_or("модель вернула пустой ответ")?;
-    eprintln!("llm_decide result: {content}");
+        .ok_or(tr!("модель вернула пустой ответ", "the model returned an empty response"))?;
+    // полный ответ модели (может содержать данные пользователя) в stderr не пишем
     parse_decision(content)
 }
 
@@ -600,21 +609,21 @@ fn decide_ollama(
         .send_json(body)
         .map_err(|e| match e {
             ureq::Error::Transport(_) => {
-                "Ollama не отвечает. Запустите Ollama (ollama serve или приложение из ollama.com).".to_string()
+                tr!("Ollama не отвечает. Запустите Ollama (ollama serve или приложение из ollama.com).", "Ollama is not responding. Start Ollama (ollama serve or the app from ollama.com).").to_string()
             }
             ureq::Error::Status(code, r) => {
                 let body = r.into_string().unwrap_or_default();
                 if code == 404 || body.contains("not found") {
-                    format!("Модель «{model}» не установлена. Выполните в терминале: ollama pull {model}")
+                    trf!("Модель «{model}» не установлена. Выполните в терминале: ollama pull {model}", "Model “{model}” is not installed. Run in a terminal: ollama pull {model}")
                 } else {
-                    format!("Ollama: ошибка {code}: {body}")
+                    trf!("Ollama: ошибка {code}: {body}", "Ollama: error {code}: {body}")
                 }
             }
         })?;
-    let v: Value = resp.into_json().map_err(|e| format!("ответ Ollama: {e}"))?;
+    let v: Value = resp.into_json().map_err(|e| trf!("ответ Ollama: {e}", "Ollama response: {e}"))?;
     let content = v["message"]["content"]
         .as_str()
-        .ok_or("модель вернула пустой ответ")?;
+        .ok_or(tr!("модель вернула пустой ответ", "the model returned an empty response"))?;
     parse_decision(content)
 }
 
@@ -629,7 +638,7 @@ pub struct OllamaStatus {
 pub async fn ollama_status(model: String) -> Result<OllamaStatus, String> {
     tokio::task::spawn_blocking(move || ollama_status_once(&model))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))?
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 fn ollama_status_once(model: &str) -> Result<OllamaStatus, String> {
@@ -643,7 +652,7 @@ fn ollama_status_once(model: &str) -> Result<OllamaStatus, String> {
         }
         Err(e) => return Err(format!("Ollama: {e}")),
     };
-    let v: Value = resp.into_json().map_err(|e| format!("ответ Ollama: {e}"))?;
+    let v: Value = resp.into_json().map_err(|e| trf!("ответ Ollama: {e}", "Ollama response: {e}"))?;
     let models: Vec<String> = v["models"]
         .as_array()
         .map(|a| {

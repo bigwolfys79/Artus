@@ -11,6 +11,7 @@ use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
+use crate::{tr, trf};
 use crate::whisper;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -23,6 +24,20 @@ static PAUSED: AtomicBool = AtomicBool::new(false);
 static MUTED: AtomicBool = AtomicBool::new(false);
 /// Перебивание голосом во время ответа (barge-in).
 static BARGE: AtomicBool = AtomicBool::new(true);
+
+/// Эпоха сессии распознавания. Инкремент при каждом stt_stop/dictation_stop:
+/// поток, вернувшийся из блокирующего transcribe (до 300 с) после остановки,
+/// сравнивает эпоху и молча выходит — не печатает текст в чужое окно и не
+/// излучает «команды из прошлого».
+static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub fn session() -> u64 {
+    SESSION.load(Ordering::Relaxed)
+}
+
+pub fn bump_session() {
+    SESSION.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Антиэхо-пауза (АРТУС говорит).
 pub fn paused() -> bool {
@@ -43,21 +58,40 @@ pub struct MicStream(#[allow(dead_code)] cpal::Stream);
 unsafe impl Send for MicStream {}
 
 pub fn build_mic_stream(
+    app: &tauri::AppHandle,
     device_name: Option<&str>,
-    tx: mpsc::Sender<Vec<i16>>,
+    tx: mpsc::SyncSender<Vec<i16>>,
 ) -> Result<MicStream, String> {
     let device = find_input_device(device_name)?;
     let cfg = device
         .default_input_config()
-        .map_err(|e| format!("микрофон недоступен: {e}"))?;
+        .map_err(|e| trf!("микрофон недоступен: {e}", "microphone is not available: {e}"))?;
     let native_rate = cfg.sample_rate().0 as f32;
     let channels = cfg.channels() as usize;
+    // ошибки потока (микрофон исчез посреди записи) — не глотаем в stderr,
+    // а сообщаем наверх: UI покажет проблему и сможет пересоздать поток
+    let err_app = app.clone();
+    let on_err = move |err| {
+        let _ = tauri::Emitter::emit(
+            &err_app,
+            "stt",
+            json!({"type": "error", "message": trf!("микрофон: {err}", "microphone: {err}")}),
+        );
+    };
+    let err_app2 = app.clone();
+    let on_err2 = move |err| {
+        let _ = tauri::Emitter::emit(
+            &err_app2,
+            "stt",
+            json!({"type": "error", "message": trf!("микрофон: {err}", "microphone: {err}")}),
+        );
+    };
 
     let stream = match cfg.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(
             &cfg.into(),
             move |data: &[f32], _| push_resampled(data, native_rate, channels, &tx),
-            |err| eprintln!("mic: {err}"),
+            on_err,
             None,
         ),
         cpal::SampleFormat::I16 => device.build_input_stream(
@@ -66,41 +100,45 @@ pub fn build_mic_stream(
                 let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
                 push_resampled(&f, native_rate, channels, &tx);
             },
-            |err| eprintln!("mic: {err}"),
+            on_err2,
             None,
         ),
-        fmt => return Err(format!("неподдерживаемый формат микрофона: {fmt:?}")),
+        fmt => return Err(trf!("неподдерживаемый формат микрофона: {fmt:?}", "unsupported microphone format: {fmt:?}")),
     }
-    .map_err(|e| format!("микрофон занят другой программой: {e}"))?;
+    .map_err(|e| trf!("микрофон занят другой программой: {e}", "the microphone is in use by another program: {e}"))?;
     // без play() поток создаётся, но не доставляет ни одного сэмпла (cpal 0.15)
     stream
         .play()
-        .map_err(|e| format!("не удалось запустить захват микрофона: {e}"))?;
+        .map_err(|e| trf!("не удалось запустить захват микрофона: {e}", "failed to start microphone capture: {e}"))?;
     Ok(MicStream(stream))
 }
 
 /// Список микрофонов системы (для выбора в настройках).
 #[tauri::command]
-pub fn stt_devices() -> Vec<String> {
-    cpal::default_host()
-        .input_devices()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| d.name().ok())
-        .collect()
+pub async fn stt_devices() -> Vec<String> {
+    tokio::task::spawn_blocking(|| {
+        cpal::default_host()
+            .input_devices()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.name().ok())
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Выбрать устройство ввода по имени; None/пусто — системный по умолчанию.
 fn find_input_device(name: Option<&str>) -> Result<cpal::Device, String> {
     let host = cpal::default_host();
     if let Some(n) = name.filter(|s| !s.trim().is_empty()) {
-        for d in host.input_devices().map_err(|e| format!("устройства ввода: {e}"))? {
+        for d in host.input_devices().map_err(|e| trf!("устройства ввода: {e}", "input devices: {e}"))? {
             if d.name().map(|dn| dn == n).unwrap_or(false) {
                 return Ok(d);
             }
         }
     }
-    host.default_input_device().ok_or_else(|| "Микрофон не найден".into())
+    host.default_input_device().ok_or_else(|| tr!("Микрофон не найден", "Microphone not found").into())
 }
 
 /// Пик уровня микрофона за 1.5 секунды (0–100%) — проверка «слышно ли меня».
@@ -108,7 +146,7 @@ fn find_input_device(name: Option<&str>) -> Result<cpal::Device, String> {
 pub async fn stt_test(device: Option<String>) -> Result<u8, String> {
     tokio::task::spawn_blocking(move || test_mic(device.as_deref()))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))?
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// RMS окна (для диктовки и пульта).
@@ -125,7 +163,7 @@ fn test_mic(name: Option<&str>) -> Result<u8, String> {
     let device = find_input_device(name)?;
     let cfg = device
         .default_input_config()
-        .map_err(|e| format!("микрофон недоступен: {e}"))?;
+        .map_err(|e| trf!("микрофон недоступен: {e}", "microphone is not available: {e}"))?;
     let (tx, rx) = mpsc::channel::<f32>();
 
     let err = |e| eprintln!("mic test: {e}");
@@ -150,12 +188,12 @@ fn test_mic(name: Option<&str>) -> Result<u8, String> {
             err,
             None,
         ),
-        fmt => return Err(format!("неподдерживаемый формат: {fmt:?}")),
+        fmt => return Err(trf!("неподдерживаемый формат: {fmt:?}", "unsupported format: {fmt:?}")),
     }
-    .map_err(|e| format!("микрофон занят: {e}"))?;
+    .map_err(|e| trf!("микрофон занят: {e}", "microphone is busy: {e}"))?;
     stream
         .play()
-        .map_err(|e| format!("не удалось запустить захват: {e}"))?;
+        .map_err(|e| trf!("не удалось запустить захват: {e}", "failed to start capture: {e}"))?;
 
     let start = Instant::now();
     let mut peak: f32 = 0.0;
@@ -199,7 +237,7 @@ fn push_resampled(
     data: &[f32],
     native_rate: f32,
     channels: usize,
-    tx: &mpsc::Sender<Vec<i16>>,
+    tx: &mpsc::SyncSender<Vec<i16>>,
 ) {
     thread_local! {
         static FRAC: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
@@ -236,7 +274,7 @@ fn push_resampled(
         if BARGE.load(Ordering::Relaxed) && cooled && loud_for >= BARGE_HOLD_MS {
             BARGE_COOLDOWN.with(|c| c.set(now + BARGE_COOLDOWN_MS));
             BARGE_SINCE.with(|s| s.set(0.0));
-            let _ = tx.send(vec![BARGE_MARKER]); // wake-поток прервёт озвучку через фронт
+            let _ = tx.try_send(vec![BARGE_MARKER]); // wake-поток прервёт озвучку через фронт
         }
         return;
     }
@@ -275,7 +313,9 @@ fn push_resampled(
             }
             frac.set(pos);
             if !out.is_empty() {
-                let _ = tx.send(out);
+                // bounded-канал: если потребитель заблокирован в transcribe,
+                // дропаем хвост, а не копим неограниченную очередь в памяти
+                let _ = tx.try_send(out);
             }
         })})})
     });
@@ -300,6 +340,7 @@ fn press_thread(
     done_tx: mpsc::Sender<Result<String, String>>,
 ) {
     let mut buf: Vec<i16> = Vec::new();
+    const MAX_BUF: usize = 16000 * 120; // 2 минуты: длиннее всё равно не нужно
     loop {
         match audio_rx.recv() {
             Ok(chunk) => {
@@ -308,6 +349,9 @@ fn press_thread(
                     continue;
                 }
                 buf.extend_from_slice(&chunk);
+                if buf.len() > MAX_BUF {
+                    buf.drain(..buf.len() - MAX_BUF);
+                }
             }
             Err(_) => break, // запись остановлена — канал сэмплов закрыт
         }
@@ -327,14 +371,20 @@ pub async fn stt_press_start(
 ) -> Result<(), String> {
     let model = model.unwrap_or_else(|| "small".into());
     let gpu = gpu.unwrap_or(false);
-    let mut press = PRESS.lock().map_err(|_| "запись занята")?;
-    if press.is_some() {
+    if PRESS.lock().map(|p| p.is_some()).unwrap_or(false) {
         return Ok(()); // уже пишем
     }
+    // микрофон один: гасим wake word (иначе два потока транскрайбят один вход)
+    let _ = stt_stop();
 
-    let (audio_tx, audio_rx) = mpsc::channel::<Vec<i16>>();
+    let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<i16>>(256);
     let (done_tx, done_rx) = mpsc::channel();
-    let stream = build_mic_stream(device.as_deref(), audio_tx)?;
+    // перечисление устройств (COM/WASAPI) — не в async-контексте
+    let dev = device.clone();
+    let sb_app = app.clone();
+    let stream = tokio::task::spawn_blocking(move || build_mic_stream(&sb_app, dev.as_deref(), audio_tx))
+        .await
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))??;
 
     // сервер грузим в фоне — к моменту отпускания кнопки обычно готов
     let bg_app = app.clone();
@@ -345,6 +395,12 @@ pub async fn stt_press_start(
 
     std::thread::spawn(move || press_thread(app, model, gpu, audio_rx, done_tx));
 
+    // повторная проверка: пока строили поток, кто-то мог начать запись раньше
+    let mut press = PRESS.lock().map_err(|_| tr!("запись занята", "recording is in progress"))?;
+    if press.is_some() {
+        drop(stream);
+        return Ok(());
+    }
     *press = Some(PressSession { _stream: stream, done_rx });
     Ok(())
 }
@@ -352,7 +408,7 @@ pub async fn stt_press_start(
 /// Остановить запись и расшифровать. Возвращает текст (может быть пустым).
 #[tauri::command]
 pub async fn stt_press_stop() -> Result<String, String> {
-    let session = PRESS.lock().map_err(|_| "запись занята")?.take();
+    let session = PRESS.lock().map_err(|_| tr!("запись занята", "recording is in progress"))?.take();
     let Some(s) = session else {
         return Ok(String::new()); // запись не велась
     };
@@ -362,10 +418,10 @@ pub async fn stt_press_stop() -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         s.done_rx
             .recv_timeout(Duration::from_secs(300))
-            .unwrap_or_else(|_| Err("не дождался результата распознавания".into()))
+            .unwrap_or_else(|_| Err(tr!("не дождался результата распознавания", "timed out waiting for the transcription result").into()))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 pub fn stt_running() -> bool {
@@ -446,10 +502,13 @@ fn wake_thread(
     gpu: bool,
     audio_rx: mpsc::Receiver<Vec<i16>>,
 ) {
+    let epoch = session();
     let mut armed = false;
     let mut buf: Vec<i16> = Vec::new(); // 16 кГц моно
     let mut last_voice = Instant::now();
     let mut floor = NoiseFloor::new();
+    let mut last_err_emit = Instant::now() - Duration::from_secs(60);
+    const MAX_BUF: usize = 16000 * 20; // 20 с — защита от роста при занятом транскрайбе
 
     let mut flush = |buf: &mut Vec<i16>, armed: &mut bool, app: &tauri::AppHandle| -> bool {
         // true — буфер отработан
@@ -461,10 +520,26 @@ fn wake_thread(
         let loud = level >= floor.speech_gate();
         let text = if loud {
             match whisper::transcribe(app, &model, gpu, buf) {
-                Ok(t) => t,
+                Ok(t) => {
+                    // пока мы были в блокирующем transcribe, сессию могли
+                    // остановить: не излучаем «команду из прошлого»
+                    if epoch != session() {
+                        buf.clear();
+                        return true;
+                    }
+                    t
+                }
                 Err(e) => {
-                    let _ = app.emit("stt", json!({"type": "error", "message": format!("whisper: {e}")}));
+                    // ошибка до готовности сервера не должна терять уже сказанное:
+                    // буфер до 15 с копим и ретраим, ошибки — не чаще раза в 10 с
+                    if buf.len() <= 16000 * 15 {
+                        return false;
+                    }
                     buf.clear();
+                    if last_err_emit.elapsed() > Duration::from_secs(10) {
+                        last_err_emit = Instant::now();
+                        let _ = app.emit("stt", json!({"type": "error", "message": format!("whisper: {e}")}));
+                    }
                     return true;
                 }
             }
@@ -472,7 +547,6 @@ fn wake_thread(
             buf.clear();
             return true;
         };
-        eprintln!("stt scan: armed={armed} rms={level:.4} gate={:.4} text={text:?}", floor.speech_gate());
         // «[музыка]», «*звук тканей*» — звуковые метки whisper, не речь
         if !text.starts_with('[') && !text.starts_with('*') && !text.starts_with('(') {
             let toks = tokens(&text);
@@ -522,6 +596,9 @@ fn wake_thread(
                         last_voice = Instant::now();
                     }
                     buf.extend_from_slice(&chunk);
+                    if buf.len() > MAX_BUF {
+                        buf.drain(..buf.len() - MAX_BUF);
+                    }
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -536,13 +613,16 @@ fn wake_thread(
         let buf_secs = buf.len() as f32 / 16000.0;
         if !armed {
             // в простое расшифровываем окно целиком — ищем «артус»
-            if buf_secs >= IDLE_CHUNK.as_secs_f32() {
-                flush(&mut buf, &mut armed, &app);
+            if buf_secs >= IDLE_CHUNK.as_secs_f32() && !flush(&mut buf, &mut armed, &app) {
+                // сервер не готов — ретраим раз в секунду, не спамя запросами
+                std::thread::sleep(Duration::from_millis(1000));
             }
         } else {
             // команда копится: тишина ≥1.1 с или буфер переполнился → расшифровка
             if (buf_secs > 0.3 && last_voice.elapsed() > ARMED_SILENCE) || buf_secs > 12.0 {
-                flush(&mut buf, &mut armed, &app);
+                if !flush(&mut buf, &mut armed, &app) {
+                    std::thread::sleep(Duration::from_millis(1000));
+                }
             }
         }
     }
@@ -559,15 +639,18 @@ pub async fn stt_start(
 ) -> Result<(), String> {
     let model = model.unwrap_or_else(|| "small".into());
     let gpu = gpu.unwrap_or(false);
-    let mut wake = WAKE.lock().map_err(|_| "движок занят")?;
-    if wake.is_some() {
+    if WAKE.lock().map(|w| w.is_some()).unwrap_or(false) {
         return Ok(()); // уже работает
     }
 
-    let (audio_tx, audio_rx) = mpsc::channel::<Vec<i16>>();
+    let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<i16>>(256);
     // копия канала для пульта с телефона — ДО передачи sender'а в микрофонный поток
     let tx_for_sink = audio_tx.clone();
-    let stream = build_mic_stream(device.as_deref(), audio_tx)?;
+    // перечисление устройств (COM/WASAPI) — не в async-контексте
+    let sb_app = app.clone();
+    let stream = tokio::task::spawn_blocking(move || build_mic_stream(&sb_app, device.as_deref(), audio_tx))
+        .await
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))??;
 
     // поднимаем whisper-сервер в фоне: модель грузится один раз
     let bg_app = app.clone();
@@ -581,6 +664,12 @@ pub async fn stt_start(
     let handle_app = app.clone();
     std::thread::spawn(move || wake_thread(handle_app, model, gpu, audio_rx));
 
+    // повторная проверка: пока строили поток, кто-то мог запустить движок раньше
+    let mut wake = WAKE.lock().map_err(|_| tr!("движок занят", "engine is busy"))?;
+    if wake.is_some() {
+        drop(stream);
+        return Ok(());
+    }
     *wake = Some(WakeEngine { _stream: stream });
     // пульт с телефона шлёт аудио через собственную копию канала (remote.rs)
     crate::remote::set_audio_sink(Some(tx_for_sink));
@@ -590,9 +679,11 @@ pub async fn stt_start(
 
 #[tauri::command]
 pub fn stt_stop() -> Result<(), String> {
-    let mut wake = WAKE.lock().map_err(|_| "движок занят")?;
+    let mut wake = WAKE.lock().map_err(|_| tr!("движок занят", "engine is busy"))?;
     // Drop закрывает микрофон и канал сэмплов — поток завершится сам
     *wake = None;
+    // новая эпоха: поток, висящий в transcribe, по возвращении молча выйдет
+    bump_session();
     crate::remote::set_audio_sink(None);
     Ok(())
 }
@@ -615,7 +706,7 @@ pub fn stt_status(app: tauri::AppHandle) -> Value {
     let base = crate::util::data_dir(&app).join("whisper");
     json!({
         "exe": base.join("Release").join("whisper-server.exe").exists(),
-        "model": base.join("ggml-small.bin").exists(),
+        "model": whisper::any_model_downloaded(&app),
         "running": stt_running(),
     })
 }

@@ -14,7 +14,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
 import { loadSettings } from "../settings";
-import { L } from "../i18n";
+import { L, getLang } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -39,7 +39,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
  *  export — для translator.ts (этап 24). */
 export async function llmText(system: string, phrase: string, ctx: SkillContext): Promise<string> {
   const s = loadSettings();
-  ctx.logChat("artus", `LLM по экрану: запрос (${phrase.slice(0, 60)})`, true, "screen:llm");
+  ctx.logChat("artus", L(`LLM по экрану: запрос (${phrase.slice(0, 60)})`, `Screen LLM: request (${phrase.slice(0, 60)})`), true, "screen:llm");
   const dec = await withTimeout(
     invoke<{ action: string; text?: string }>("llm_decide", {
       engine: s.llmEngine ?? "builtin",
@@ -57,10 +57,10 @@ export async function llmText(system: string, phrase: string, ctx: SkillContext)
       phrase,
     }),
     120_000,
-    "LLM не ответила за 120 секунд",
+    L("LLM не ответила за 120 секунд", "The LLM did not answer within 120 seconds"),
   );
   const out = dec.text ?? "";
-  ctx.logChat("artus", `LLM по экрану: ответ (${out.length} симв.)`, true, "screen:llm");
+  ctx.logChat("artus", L(`LLM по экрану: ответ (${out.length} симв.)`, `Screen LLM: answer (${out.length} chars)`), true, "screen:llm");
   return out;
 }
 
@@ -70,18 +70,21 @@ async function getSelected(ctx: SkillContext): Promise<SelectedResult | null> {
   try {
     r = await invoke<SelectedResult>("read_selected");
   } catch (e) {
-    ctx.logChat("artus", `Выделенный текст: Ctrl+C не удался (${e})`, false, "screen:selected");
-    ctx.reply("Не смог прочитать выделение — попробуйте ещё раз.", "error");
+    ctx.logChat("artus", L(`Выделенный текст: Ctrl+C не удался (${e})`, `Selected text: Ctrl+C failed (${e})`), false, "screen:selected");
+    ctx.reply(L("Не смог прочитать выделение — попробуйте ещё раз.", "Couldn't read the selection — please try again."), "error");
     return null;
   }
   if (!r.text.trim()) {
-    ctx.logChat("artus", "Выделенный текст: буфер пуст после Ctrl+C — ничего не выделено", true, "screen:selected");
+    ctx.logChat("artus", L("Выделенный текст: буфер пуст после Ctrl+C — ничего не выделено", "Selected text: clipboard empty after Ctrl+C — nothing selected"), true, "screen:selected");
     ctx.reply(L("Ничего не выделено. Выделите текст и повторите.", "Nothing selected. Select some text and try again."), "");
     return null;
   }
   ctx.logChat(
     "artus",
-    `Выделенный текст: ${r.text.length} симв., буфер ${r.restored ? "восстановлен" : "восстановить не удалось (старое было не текстом)"}`,
+    L(
+      `Выделенный текст: ${r.text.length} симв., буфер ${r.restored ? "восстановлен" : "восстановить не удалось (старое было не текстом)"}`,
+      `Selected text: ${r.text.length} chars, clipboard ${r.restored ? "restored" : "could not be restored (the old content was not text)"}`,
+    ),
     true,
     "screen:selected",
   );
@@ -93,8 +96,13 @@ async function getSelected(ctx: SkillContext): Promise<SelectedResult | null> {
 
 const skill: Skill = {
   id: "screen",
-  name: "Контекст экрана",
-  desc: "«что на экране», «прочитай/переведи/объясни выделенное» — OCR и буфер",
+  get name() { return L("Контекст экрана", "Screen context"); },
+  get desc() {
+    return L(
+      "«что на экране», «прочитай/переведи/объясни выделенное» — OCR и буфер",
+      "«what's on the screen», «read/translate/explain the selection» — OCR and clipboard",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -151,13 +159,34 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "screenText {}", desc: "что сейчас на экране: скриншот → OCR → описание" },
-    { sig: "readSelected {}", desc: "прочитать выделенный пользователем текст в активном окне" },
-    { sig: "translateSelected {lang}", desc: "перевести выделенный текст (lang — необязательно, иначе авто)" },
-    { sig: "explainSelected {}", desc: "объяснить выделенный текст простыми словами" },
-    { sig: "clipboardSummary {}", desc: "пересказать текст из буфера обмена" },
-    { sig: "clipboardTranslate {lang}", desc: "перевести текст из буфера обмена" },
-    { sig: "clipboardExplain {}", desc: "объяснить текст из буфера обмена" },
+    {
+      sig: "screenText {}",
+      get desc() { return L("что сейчас на экране: скриншот → OCR → описание", "what's on the screen right now: screenshot → OCR → description"); },
+    },
+    {
+      sig: "readSelected {}",
+      get desc() { return L("прочитать выделенный пользователем текст в активном окне", "read the text the user selected in the active window"); },
+    },
+    {
+      sig: "translateSelected {lang}",
+      get desc() { return L("перевести выделенный текст (lang — необязательно, иначе авто)", "translate the selected text (lang — optional, otherwise auto)"); },
+    },
+    {
+      sig: "explainSelected {}",
+      get desc() { return L("объяснить выделенный текст простыми словами", "explain the selected text in simple words"); },
+    },
+    {
+      sig: "clipboardSummary {}",
+      get desc() { return L("пересказать текст из буфера обмена", "summarize the clipboard text"); },
+    },
+    {
+      sig: "clipboardTranslate {lang}",
+      get desc() { return L("перевести текст из буфера обмена", "translate the clipboard text"); },
+    },
+    {
+      sig: "clipboardExplain {}",
+      get desc() { return L("объяснить текст из буфера обмена", "explain the clipboard text"); },
+    },
   ],
   kinds: ["screenText", "readSelected", "translateSelected", "explainSelected",
     "clipboardShow", "clipboardSummary", "clipboardTranslate", "clipboardExplain"],
@@ -171,35 +200,45 @@ const skill: Skill = {
           text = await invoke<string>("ocr_screen");
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `OCR экрана: ошибка (${e})`, false, "screen:ocr");
-          ctx.reply(`Не смог распознать экран: ${e}`, "error");
+          ctx.logChat("artus", L(`OCR экрана: ошибка (${e})`, `Screen OCR: error (${e})`), false, "screen:ocr");
+          ctx.reply(L(`Не смог распознать экран: ${e}`, `Couldn't recognize the screen: ${e}`), "error");
           return true;
         }
         ctx.typing(false);
         if (!text.trim()) {
-          ctx.logChat("artus", "OCR экрана: текст не найден (картинка/видео?)", true, "screen:ocr");
+          ctx.logChat("artus", L("OCR экрана: текст не найден (картинка/видео?)", "Screen OCR: no text found (image/video?)"), true, "screen:ocr");
           ctx.reply(L("Текста на экране не нашла — похоже, там картинка или видео.", "No text on the screen — it looks like an image or a video."), "");
           return true;
         }
-        ctx.logChat("artus", `OCR экрана: ${text.length} символов`, true, "screen:ocr");
+        ctx.logChat("artus", L(`OCR экрана: ${text.length} символов`, `Screen OCR: ${text.length} chars`), true, "screen:ocr");
         ctx.addMsg("artus", `${L("Текст с экрана", "Text from the screen")}:\n${text.slice(0, 1500)}${text.length > 1500 ? "…" : ""}`);
         try {
           const answer = await llmText(
-            [
-              "Ты АРТУС. Пользователь спрашивает, что у него на экране компьютера.",
-              "Ниже текст, распознанный с экрана (OCR, возможны ошибки распознавания).",
-              "Кратко опиши по-русски (2-4 предложения), что перед пользователем:",
-              "какая программа/сайт, что происходит. Если текст пуст или бессмысленный — скажи честно.",
-              "",
-              "ТЕКСТ С ЭКРАНА:",
-              text,
-            ].join("\n"),
-            "что на экране",
+            getLang() === "en"
+              ? [
+                  "You are ARTUS. The user asks what is currently on their computer screen.",
+                  "Below is text recognized from the screen (OCR, recognition errors are possible).",
+                  "Briefly describe in English (2-4 sentences) what is in front of the user:",
+                  "which program/site it is, what is happening. If the text is empty or meaningless — say so honestly.",
+                  "",
+                  "SCREEN TEXT:",
+                  text,
+                ].join("\n")
+              : [
+                  "Ты АРТУС. Пользователь спрашивает, что у него на экране компьютера.",
+                  "Ниже текст, распознанный с экрана (OCR, возможны ошибки распознавания).",
+                  "Кратко опиши по-русски (2-4 предложения), что перед пользователем:",
+                  "какая программа/сайт, что происходит. Если текст пуст или бессмысленный — скажи честно.",
+                  "",
+                  "ТЕКСТ С ЭКРАНА:",
+                  text,
+                ].join("\n"),
+            L("что на экране", "what's on the screen"),
             ctx,
           );
           ctx.reply(answer || L("На экране, судя по тексту, ничего осмысленного.", "Judging by the text, there is nothing meaningful on the screen."), "ok", answer);
         } catch (e) {
-          ctx.logChat("artus", `LLM по экрану: ошибка (${e})`, false, "screen:llm");
+          ctx.logChat("artus", L(`LLM по экрану: ошибка (${e})`, `Screen LLM: error (${e})`), false, "screen:llm");
           // LLM недоступна — честно отдаём сырой OCR-текст
           ctx.reply(`${L("Экран без описания, вот что распознала", "No description — here is what I recognized")}:\n${text.slice(0, 800)}`, "");
         }
@@ -220,21 +259,27 @@ const skill: Skill = {
         ctx.typing(true);
         try {
           const answer = await llmText(
-            [
-              "Ты переводчик. Твой ответ — ТОЛЬКО перевод, одна строка, без пояснений и без кавычек.",
-              lang ? `Целевой язык: ${lang}.` : "Если текст на русском — переведи на английский, иначе на русский.",
-              "Возврат исходника вместо перевода — ошибка.",
-            ].join(" "),
+            getLang() === "en"
+              ? [
+                  "You are a translator. Your answer is ONLY the translation, one line, no explanations, no quotes.",
+                  lang ? `Target language: ${lang}.` : "If the text is in English — translate into Russian, otherwise into English.",
+                  "Returning the source text instead of the translation is an error.",
+                ].join(" ")
+              : [
+                  "Ты переводчик. Твой ответ — ТОЛЬКО перевод, одна строка, без пояснений и без кавычек.",
+                  lang ? `Целевой язык: ${lang}.` : "Если текст на русском — переведи на английский, иначе на русский.",
+                  "Возврат исходника вместо перевода — ошибка.",
+                ].join(" "),
             // текст в кавычках-ограничителях: модель принимает его за команду себе
-            `Текст: «${r.text}»`,
+            L(`Текст: «${r.text}»`, `Text: «${r.text}»`),
             ctx,
           );
           ctx.typing(false);
-          ctx.reply(answer || "Перевод не удался — модель вернула пусто.", "ok", answer);
+          ctx.reply(answer || L("Перевод не удался — модель вернула пусто.", "Translation failed — the model returned nothing."), "ok", answer);
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Перевод выделенного: ошибка (${e})`, false, "screen:llm");
-          ctx.reply(`Перевод не удался: ${e}`, "error");
+          ctx.logChat("artus", L(`Перевод выделенного: ошибка (${e})`, `Selection translation: error (${e})`), false, "screen:llm");
+          ctx.reply(L(`Перевод не удался: ${e}`, `Translation failed: ${e}`), "error");
         }
         return true;
       }
@@ -245,20 +290,26 @@ const skill: Skill = {
         ctx.typing(true);
         try {
           const answer = await llmText(
-            [
-              "Ты АРТУС. Объясни текст пользователя простыми словами по-русски (3-6 предложений):",
-              "что это такое, зачем нужно, на что обратить внимание.",
-              "Если текст непонятный или слишком короткий — честно скажи.",
-            ].join(" "),
+            getLang() === "en"
+              ? [
+                  "You are ARTUS. Explain the user's text in simple words in English (3-6 sentences):",
+                  "what it is, what it is for, what to pay attention to.",
+                  "If the text is unclear or too short — say so honestly.",
+                ].join(" ")
+              : [
+                  "Ты АРТУС. Объясни текст пользователя простыми словами по-русски (3-6 предложений):",
+                  "что это такое, зачем нужно, на что обратить внимание.",
+                  "Если текст непонятный или слишком короткий — честно скажи.",
+                ].join(" "),
             r.text,
             ctx,
           );
           ctx.typing(false);
-          ctx.reply(answer || "Не смог объяснить — модель вернула пусто.", "ok", answer);
+          ctx.reply(answer || L("Не смог объяснить — модель вернула пусто.", "Couldn't explain — the model returned nothing."), "ok", answer);
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Объяснение выделенного: ошибка (${e})`, false, "screen:llm");
-          ctx.reply(`Объяснение не удалось: ${e}`, "error");
+          ctx.logChat("artus", L(`Объяснение выделенного: ошибка (${e})`, `Selection explanation: error (${e})`), false, "screen:llm");
+          ctx.reply(L(`Объяснение не удалось: ${e}`, `Explanation failed: ${e}`), "error");
         }
         return true;
       }
@@ -266,11 +317,11 @@ const skill: Skill = {
       case "clipboardShow": {
         const text = await invoke<string>("clipboard_read").catch(() => "");
         if (!text.trim()) {
-          ctx.logChat("artus", "Буфер: пуст или не текст", true, "clipboard:show");
-          ctx.reply("Буфер пуст или там не текст.", "");
+          ctx.logChat("artus", L("Буфер: пуст или не текст", "Clipboard: empty or not text"), true, "clipboard:show");
+          ctx.reply(L("Буфер пуст или там не текст.", "The clipboard is empty or has no text."), "");
           return true;
         }
-        ctx.logChat("artus", `Буфер: ${text.length} символов`, true, "clipboard:show");
+        ctx.logChat("artus", L(`Буфер: ${text.length} символов`, `Clipboard: ${text.length} chars`), true, "clipboard:show");
         ctx.reply(text, "ok", text);
         return true;
       }
@@ -280,31 +331,40 @@ const skill: Skill = {
       case "clipboardExplain": {
         const text = await invoke<string>("clipboard_read").catch(() => "");
         if (!text.trim()) {
-          ctx.logChat("artus", "Буфер: пуст или не текст", true, "clipboard:show");
-          ctx.reply("В буфере нет текста — скопируйте что-нибудь и повторите.", "");
+          ctx.logChat("artus", L("Буфер: пуст или не текст", "Clipboard: empty or not text"), true, "clipboard:show");
+          ctx.reply(L("В буфере нет текста — скопируйте что-нибудь и повторите.", "There is no text in the clipboard — copy something and try again."), "");
           return true;
         }
-        ctx.logChat("artus", `Буфер: ${text.length} символов → ${intent.kind}`, true, "clipboard:show");
+        ctx.logChat("artus", L(`Буфер: ${text.length} символов → ${intent.kind}`, `Clipboard: ${text.length} chars → ${intent.kind}`), true, "clipboard:show");
         const kind = intent.kind;
         ctx.typing(true);
         try {
           const lang = String(intent.params.lang ?? "").trim();
+          const en = getLang() === "en";
           const system =
             kind === "clipboardSummary"
-              ? "Ты АРТУС. Перескажи кратко (2-4 предложения) текст пользователя по-русски."
+              ? en
+                ? "You are ARTUS. Summarize the user's text briefly (2-4 sentences) in English."
+                : "Ты АРТУС. Перескажи кратко (2-4 предложения) текст пользователя по-русски."
               : kind === "clipboardTranslate"
-                ? "Ты переводчик. Твой ответ — ТОЛЬКО перевод, одна строка, без пояснений и без кавычек. " +
-                  (lang ? `Целевой язык: ${lang}.` : "Если текст на русском — переведи на английский, иначе на русский.") +
-                  " Возврат исходника вместо перевода — ошибка."
-                : "Ты АРТУС. Объясни текст пользователя простыми словами по-русски (3-6 предложений).";
+                ? en
+                  ? "You are a translator. Your answer is ONLY the translation, one line, no explanations, no quotes. " +
+                    (lang ? `Target language: ${lang}.` : "If the text is in English — translate into Russian, otherwise into English.") +
+                    " Returning the source text instead of the translation is an error."
+                  : "Ты переводчик. Твой ответ — ТОЛЬКО перевод, одна строка, без пояснений и без кавычек. " +
+                    (lang ? `Целевой язык: ${lang}.` : "Если текст на русском — переведи на английский, иначе на русский.") +
+                    " Возврат исходника вместо перевода — ошибка."
+                : en
+                  ? "You are ARTUS. Explain the user's text in simple words in English (3-6 sentences)."
+                  : "Ты АРТУС. Объясни текст пользователя простыми словами по-русски (3-6 предложений).";
           // текст в кавычках-ограничителях: иначе модель принимает его за команду себе
-          const answer = await llmText(system, `Текст: «${text}»`, ctx);
+          const answer = await llmText(system, L(`Текст: «${text}»`, `Text: «${text}»`), ctx);
           ctx.typing(false);
-          ctx.reply(answer || "Модель вернула пусто.", "ok", answer);
+          ctx.reply(answer || L("Модель вернула пусто.", "The model returned nothing."), "ok", answer);
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Буфер: LLM не удалась (${e})`, false, "clipboard:llm");
-          ctx.reply(`Не удалось: ${e}`, "error");
+          ctx.logChat("artus", L(`Буфер: LLM не удалась (${e})`, `Clipboard: LLM failed (${e})`), false, "clipboard:llm");
+          ctx.reply(L(`Не удалось: ${e}`, `Failed: ${e}`), "error");
         }
         return true;
       }

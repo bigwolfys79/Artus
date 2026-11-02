@@ -7,6 +7,7 @@
 
 import type { Intent } from "../brain";
 import { CORE_ACTIONS } from "../brain";
+import { L } from "../i18n";
 import { registerSkill, skillActions } from "./registry";
 import type { Skill, SkillContext, StepDef } from "./types";
 
@@ -72,17 +73,17 @@ export function stepToIntent(step: StepDef, label: string): Intent | null {
   }
   // опасные шаги — стандартная формулировка подтверждения
   const DANGEROUS: Record<string, string> = {
-    kill: "Принудительно завершить процесс (шаг навыка)?",
-    delete: "Удалить безвозвратно (шаг навыка)?",
-    phoneCall: "Набрать номер на телефоне (шаг навыка)?",
+    kill: L("Принудительно завершить процесс (шаг навыка)?", "Force-kill the process (skill step)?"),
+    delete: L("Удалить безвозвратно (шаг навыка)?", "Delete permanently (skill step)?"),
+    phoneCall: L("Набрать номер на телефоне (шаг навыка)?", "Dial the number on the phone (skill step)?"),
   };
   let confirm: string | undefined;
   if (action === "power" && ["shutdown", "restart", "sleep"].includes(String(params.action))) {
-    confirm = "Действие с питанием компьютера (шаг навыка)?";
+    confirm = L("Действие с питанием компьютера (шаг навыка)?", "Computer power action (skill step)?");
   } else if (DANGEROUS[action]) {
     confirm = DANGEROUS[action];
   } else if (step.confirm) {
-    confirm = `Выполнить шаг «${action}» навыка «${label}»?`;
+    confirm = L(`Выполнить шаг «${action}» навыка «${label}»?`, `Run step «${action}» of skill «${label}»?`);
   }
   return { kind: action as Intent["kind"], params, confirm, reply: "" };
 }
@@ -94,8 +95,13 @@ function findByName(name: string): UserCommand | null {
 
 const skill: Skill = {
   id: "userCommands",
-  name: "Свои команды",
-  desc: "свои фразы-триггеры с набором действий (создаются голосом или в ⚙)",
+  get name() { return L("Свои команды", "My commands"); },
+  get desc() {
+    return L(
+      "свои фразы-триггеры с набором действий (создаются голосом или в ⚙)",
+      "custom trigger phrases with action sets (created by voice or in ⚙)",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -129,10 +135,21 @@ const skill: Skill = {
   tools: [
     {
       sig: "saveCommand {name, phrases, actions}",
-      desc: 'сохранить НОВУЮ команду пользователя: name — короткое имя; phrases — массив фраз-триггеров (русские, как их будет говорить пользователь); actions — массив шагов {action, args} из этого же каталога. Пример: пользователь сказал «запомни команду „работа“: открой браузер и включи погоду» → {"name":"работа", "phrases":["работа","начать работу"], "actions":[{"action":"openApp","args":{"name":"firefox"}},{"action":"weather","args":{}}]}',
+      get desc() {
+        return L(
+          'сохранить НОВУЮ команду пользователя: name — короткое имя; phrases — массив фраз-триггеров (русские, как их будет говорить пользователь); actions — массив шагов {action, args} из этого же каталога. Пример: пользователь сказал «запомни команду „работа“: открой браузер и включи погоду» → {"name":"работа", "phrases":["работа","начать работу"], "actions":[{"action":"openApp","args":{"name":"firefox"}},{"action":"weather","args":{}}]}',
+          'save a NEW user command: name — a short name; phrases — array of trigger phrases (as the user will say them); actions — array of steps {action, args} from this same catalog. Example: the user said «remember the command „work“: open the browser and turn on the weather» → {"name":"work", "phrases":["work","start work"], "actions":[{"action":"openApp","args":{"name":"firefox"}},{"action":"weather","args":{}}]}',
+        );
+      },
     },
-    { sig: "myCommands {}", desc: "показать сохранённые команды пользователя" },
-    { sig: "delCommand {name}", desc: "удалить команду пользователя по имени" },
+    {
+      sig: "myCommands {}",
+      get desc() { return L("показать сохранённые команды пользователя", "show the user's saved commands"); },
+    },
+    {
+      sig: "delCommand {name}",
+      get desc() { return L("удалить команду пользователя по имени", "delete a user command by name"); },
+    },
   ],
   kinds: ["saveCommand", "myCommands", "delCommand"],
 
@@ -144,7 +161,7 @@ const skill: Skill = {
           .map((p) => String(p).trim()).filter(Boolean);
         const rawSteps = Array.isArray(intent.params.actions) ? intent.params.actions : [];
         if (!name || !phrases.length || !rawSteps.length) {
-          ctx.reply("Не хватает деталей для команды: нужно имя, фраза-триггер и хотя бы один шаг.", "error");
+          ctx.reply(L("Не хватает деталей для команды: нужно имя, фраза-триггер и хотя бы один шаг.", "Not enough details for the command: I need a name, a trigger phrase and at least one step."), "error");
           return true;
         }
         const steps: StepDef[] = [];
@@ -154,30 +171,33 @@ const skill: Skill = {
           }
         }
         if (!steps.length) {
-          ctx.reply("Шаги команды не распознал — используйте только известные инструменты.", "error");
+          ctx.reply(L("Шаги команды не распознал — используйте только известные инструменты.", "I couldn't recognize the command's steps — use only known tools."), "error");
           return true;
         }
         const list = load().filter((c) => norm(c.name) !== norm(name));
         list.push({ name, phrases, steps, startup: false, created: Date.now() });
         save(list);
         ctx.reply(
-          `Команду «${name}» сохранил: ${steps.length} шаг${steps.length === 1 ? "" : steps.length < 5 ? "а" : "ов"}. Говорите «${phrases[0]}».`,
+          L(
+            `Команду «${name}» сохранил: ${steps.length} шаг${steps.length === 1 ? "" : steps.length < 5 ? "а" : "ов"}. Говорите «${phrases[0]}».`,
+            `Saved the «${name}» command: ${steps.length} step${steps.length === 1 ? "" : "s"}. Say «${phrases[0]}».`,
+          ),
           "ok",
-          `Команду ${name} сохранил`,
+          L(`Команду ${name} сохранил`, `Saved the ${name} command`),
         );
         return true;
       }
       case "myCommands": {
         const list = load();
         if (!list.length) {
-          ctx.reply("Своих команд пока нет. В умном режиме скажите: «запомни команду „работа“: открой почту и погоду».", "");
+          ctx.reply(L("Своих команд пока нет. В умном режиме скажите: «запомни команду „работа“: открой почту и погоду».", "No custom commands yet. In smart mode say: «remember the command „work“: open mail and weather»."), "");
         } else {
           ctx.addMsg(
             "artus",
-            list.map((c) => `• «${c.name}» (${c.phrases.join(", ")}) — ${c.steps.map((s) => s.action).join(" → ")}${c.startup ? " · автозапуск" : ""}`).join("\n"),
+            list.map((c) => `• «${c.name}» (${c.phrases.join(", ")}) — ${c.steps.map((s) => s.action).join(" → ")}${c.startup ? L(" · автозапуск", " · autostart") : ""}`).join("\n"),
             "ok",
           );
-          ctx.reply("", "ok", `Сохранённых команд: ${list.length}`);
+          ctx.reply("", "ok", L(`Сохранённых команд: ${list.length}`, `Saved commands: ${list.length}`));
         }
         return true;
       }
@@ -185,10 +205,10 @@ const skill: Skill = {
         const name = String(intent.params.name ?? "").trim();
         const list = load().filter((c) => norm(c.name) !== norm(name));
         if (list.length === load().length) {
-          ctx.reply(`Команду «${name}» не нашёл.`, "");
+          ctx.reply(L(`Команду «${name}» не нашёл.`, `I couldn't find the «${name}» command.`), "");
         } else {
           save(list);
-          ctx.reply(`Команду «${name}» удалил.`, "ok", "Команду удалил");
+          ctx.reply(L(`Команду «${name}» удалил.`, `Deleted the «${name}» command.`), "ok", L("Команду удалил", "Command deleted"));
         }
         return true;
       }
@@ -207,9 +227,9 @@ function chainIntent(cmd: UserCommand): Intent {
   };
 }
 
-/** Команды с автозапуском — вызывает main после старта приложения. */
-export function runStartupCommands(run: (intent: Intent) => Promise<void>): void {
-  void (async () => {
+/** Команды с автозапуском — вызывает main после старта приложения (из очереди фраз). */
+export function runStartupCommands(run: (intent: Intent) => Promise<void>): Promise<void> {
+  return (async () => {
     for (const cmd of load().filter((c) => c.startup)) {
       const intent = chainIntent(cmd);
       if (intent.steps?.length) await run(intent);

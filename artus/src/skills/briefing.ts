@@ -41,8 +41,13 @@ const DAY_MS = 86_400_000;
 
 const skill: Skill = {
   id: "briefing",
-  name: "Проактивная сводка",
-  desc: "«доброе утро», «что на сегодня» — погода + будильники + рутины + напоминания + факты",
+  get name() { return L("Проактивная сводка", "Daily briefing"); },
+  get desc() {
+    return L(
+      "«доброе утро», «что на сегодня» — погода + будильники + рутины + напоминания + факты",
+      "«what's on today» — weather + alarms + routines + reminders + facts",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -64,7 +69,15 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "briefing {}", desc: "сводка на сегодня: погода, будильники, рутины, напоминания, недавние факты" },
+    {
+      sig: "briefing {}",
+      get desc() {
+        return L(
+          "сводка на сегодня: погода, будильники, рутины, напоминания, недавние факты",
+          "today's briefing: weather, alarms, routines, reminders, recent facts",
+        );
+      },
+    },
   ],
   kinds: ["briefing"],
 
@@ -89,17 +102,23 @@ const skill: Skill = {
     const city = (ctx.settings.city ?? "").trim();
     if (!city) {
       weatherChat = L("🌤 Погоду не покажу: город не указан — задайте его в ⚙.", "🌤 No weather: city is not set — configure it in ⚙.");
-      ctx.logChat("artus", "Сводка: погода пропущена — город не указан в настройках", false, "briefing:weather");
+      ctx.logChat("artus", L("Сводка: погода пропущена — город не указан в настройках", "Summary: weather skipped — no city in settings"), false, "briefing:weather");
     } else {
       try {
         const w = await invoke<WeatherInfo>("get_weather", { city, tomorrow: false });
         const t = Math.round(w.temp);
-        weatherChat = `🌤 ${w.name}${w.country ? `, ${w.country}` : ""}: ${w.description}, ${t} ${plural(t, ["градус", "градуса", "градусов"])}, ветер до ${Math.round(w.wind)} м/с`;
-        weatherSpoken = `В ${w.name} ${t} ${plural(t, ["градус", "градуса", "градусов"])}, ветер до ${Math.round(w.wind)} м/с`;
-        ctx.logChat("artus", `Сводка: погода ${w.name} — ${w.description}, ${t}°`, true, "briefing:weather");
+        const wind = Math.round(w.wind);
+        if (en) {
+          weatherChat = `🌤 ${w.name}${w.country ? `, ${w.country}` : ""}: ${w.description}, ${t} degrees, wind up to ${wind} m/s`;
+          weatherSpoken = `In ${w.name} it is ${t} degrees, wind up to ${wind} m/s`;
+        } else {
+          weatherChat = `🌤 ${w.name}${w.country ? `, ${w.country}` : ""}: ${w.description}, ${t} ${plural(t, ["градус", "градуса", "градусов"])}, ветер до ${wind} м/с`;
+          weatherSpoken = `В ${w.name} ${t} ${plural(t, ["градус", "градуса", "градусов"])}, ветер до ${wind} м/с`;
+        }
+        ctx.logChat("artus", L(`Сводка: погода ${w.name} — ${w.description}, ${t}°`, `Summary: weather ${w.name} — ${w.description}, ${t}°`), true, "briefing:weather");
       } catch (e) {
         weatherChat = L("🌤 Погоду не узнал: нет связи с сервисом погоды.", "🌤 Could not fetch the weather: no connection to the weather service.");
-        ctx.logChat("artus", `Сводка: погода не удалась (${e})`, false, "briefing:weather");
+        ctx.logChat("artus", L(`Сводка: погода не удалась (${e})`, `Summary: weather failed (${e})`), false, "briefing:weather");
       }
     }
 
@@ -111,24 +130,31 @@ const skill: Skill = {
       const alarms = sched.alarms.filter((a) => a.h * 60 + a.m >= nowMin);
       const routines = sched.routines;
       const repeats = sched.repeats.filter((r) => r.nextAt < dayStart + DAY_MS);
-      for (const a of alarms) planLines.push(`⏰ будильник ${hhmm(a.h, a.m)}${a.text ? ` — ${a.text}` : ""}`);
-      for (const r of routines) planLines.push(`🔁 рутина ${hhmm(r.h, r.m)} — «${r.command}»`);
+      for (const a of alarms) planLines.push(L(`⏰ будильник ${hhmm(a.h, a.m)}${a.text ? ` — ${a.text}` : ""}`, `⏰ alarm ${hhmm(a.h, a.m)}${a.text ? ` — ${a.text}` : ""}`));
+      for (const r of routines) planLines.push(L(`🔁 рутина ${hhmm(r.h, r.m)} — «${r.command}»`, `🔁 routine ${hhmm(r.h, r.m)} — «${r.command}»`));
       for (const r of repeats) {
         const every = Math.round(r.everyMs / 60_000);
-        planLines.push(`⏲ «${r.text}» каждые ${every} ${plural(every, ["минуту", "минуты", "минут"])} (ближайшее в ${hhmm(new Date(r.nextAt).getHours(), new Date(r.nextAt).getMinutes())})`);
+        const at = hhmm(new Date(r.nextAt).getHours(), new Date(r.nextAt).getMinutes());
+        planLines.push(L(`⏲ «${r.text}» каждые ${every} ${plural(every, ["минуту", "минуты", "минут"])} (ближайшее в ${at})`, `⏲ «${r.text}» every ${every} min (next at ${at})`));
       }
       const planCount = alarms.length + routines.length + repeats.length;
       ctx.logChat(
         "artus",
-        `Сводка: расписание — будильников ${alarms.length}, рутин ${routines.length}, повторов сегодня ${repeats.length}`,
+        L(
+          `Сводка: расписание — будильников ${alarms.length}, рутин ${routines.length}, повторов сегодня ${repeats.length}`,
+          `Summary: schedule — ${alarms.length} alarms, ${routines.length} routines, ${repeats.length} repeats today`,
+        ),
         true,
         "briefing:schedule",
       );
       planSpoken = planCount
-        ? `Запланировано: ${plural(alarms.length, ["будильник", "будильника", "будильников"])}, ${plural(routines.length, ["рутина", "рутины", "рутин"])}, ${plural(repeats.length, ["повтор напоминания", "повтора напоминания", "повторов напоминания"])}.`
+        ? L(
+            `Запланировано: ${plural(alarms.length, ["будильник", "будильника", "будильников"])}, ${plural(routines.length, ["рутина", "рутины", "рутин"])}, ${plural(repeats.length, ["повтор напоминания", "повтора напоминания", "повторов напоминания"])}.`,
+            `Scheduled: ${alarms.length} alarms, ${routines.length} routines, ${repeats.length} repeating reminders.`,
+          )
         : "";
     } catch (e) {
-      ctx.logChat("artus", `Сводка: расписание не прочитал (${e})`, false, "briefing:schedule");
+      ctx.logChat("artus", L(`Сводка: расписание не прочитал (${e})`, `Summary: could not read the schedule (${e})`), false, "briefing:schedule");
     }
 
     // ── 3. Напоминания (reminders.ts) ───────────────────
@@ -142,13 +168,16 @@ const skill: Skill = {
         const d = new Date(r.at);
         remindLines.push(`🔔 ${hhmm(d.getHours(), d.getMinutes())} — ${r.text}`);
       }
-      if (later > 0) remindLines.push(`🔔 ещё ${later} ${plural(later, ["напоминание", "напоминания", "напоминаний"])} на следующие дни`);
+      if (later > 0) remindLines.push(L(`🔔 ещё ${later} ${plural(later, ["напоминание", "напоминания", "напоминаний"])} на следующие дни`, `🔔 ${later} more reminders on the following days`));
       remindSpoken = pending.length
-        ? `${plural(pending.length, ["Активное напоминание", "Активных напоминания", "Активных напоминаний"])}: ${pending.length}.`
-        : "Напоминаний нет.";
-      ctx.logChat("artus", `Сводка: напоминаний активных ${pending.length}, из них сегодня ${today.length}`, true, "briefing:reminders");
+        ? L(
+            `${plural(pending.length, ["Активное напоминание", "Активных напоминания", "Активных напоминаний"])}: ${pending.length}.`,
+            `${pending.length} active reminders.`,
+          )
+        : L("Напоминаний нет.", "No reminders.");
+      ctx.logChat("artus", L(`Сводка: напоминаний активных ${pending.length}, из них сегодня ${today.length}`, `Summary: ${pending.length} active reminders, ${today.length} today`), true, "briefing:reminders");
     } catch (e) {
-      ctx.logChat("artus", `Сводка: напоминания не прочитал (${e})`, false, "briefing:reminders");
+      ctx.logChat("artus", L(`Сводка: напоминания не прочитал (${e})`, `Summary: could not read reminders (${e})`), false, "briefing:reminders");
     }
 
     // ── 4. Факты (этап 5) ───────────────────────────────
@@ -158,13 +187,16 @@ const skill: Skill = {
       if (count) {
         const facts = await invoke<Fact[]>("facts_list");
         const recent = [...facts].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0)).slice(0, 3);
-        factsLine = `🧠 В памяти ${count} ${plural(count, ["факт", "факта", "фактов"])}${recent.length ? `. Недавние: ${recent.map((f) => `«${f.text}»`).join(", ")}` : ""}`;
-        ctx.logChat("artus", `Сводка: фактов в памяти ${count}, показал ${recent.length}`, true, "briefing:facts");
+        factsLine = L(
+          `🧠 В памяти ${count} ${plural(count, ["факт", "факта", "фактов"])}${recent.length ? `. Недавние: ${recent.map((f) => `«${f.text}»`).join(", ")}` : ""}`,
+          `🧠 ${count} facts in memory${recent.length ? `. Recent: ${recent.map((f) => `«${f.text}»`).join(", ")}` : ""}`,
+        );
+        ctx.logChat("artus", L(`Сводка: фактов в памяти ${count}, показал ${recent.length}`, `Summary: ${count} facts in memory, showing ${recent.length}`), true, "briefing:facts");
       } else {
-        ctx.logChat("artus", "Сводка: память фактов пуста", true, "briefing:facts");
+        ctx.logChat("artus", L("Сводка: память фактов пуста", "Summary: fact memory is empty"), true, "briefing:facts");
       }
     } catch (e) {
-      ctx.logChat("artus", `Сводка: факты не прочитал (${e})`, false, "briefing:facts");
+      ctx.logChat("artus", L(`Сводка: факты не прочитал (${e})`, `Summary: could not read facts (${e})`), false, "briefing:facts");
     }
 
     // ── Сборка ответа ───────────────────────────────────

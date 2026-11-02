@@ -19,8 +19,13 @@ function norm(s: string): string {
 
 const skill: Skill = {
   id: "companion",
-  name: "Найди телефон",
-  desc: "«найди телефон» / «где телефон» — экран + звук на телефоне по USB",
+  get name() { return L("Найди телефон", "Find my phone"); },
+  get desc() {
+    return L(
+      "«найди телефон» / «где телефон» — экран + звук на телефоне по USB",
+      "«find my phone» / «where's my phone» — screen + sound on the phone via USB",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -34,7 +39,10 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "phoneFind {}", desc: "найти телефон: разбудить экран и запустить звук (по USB)" },
+    {
+      sig: "phoneFind {}",
+      get desc() { return L("найти телефон: разбудить экран и запустить звук (по USB)", "find the phone: wake the screen and play a sound (via USB)"); },
+    },
   ],
   kinds: ["phoneFind"],
 
@@ -43,11 +51,11 @@ const skill: Skill = {
     ctx.typing(true);
     try {
       const msg = await invoke<string>("phone_find", { serial: ctx.settings.phoneSerial || null });
-      ctx.logChat("artus", `Найди телефон: ${msg}`, true, "companion:find");
+      ctx.logChat("artus", L(`Найди телефон: ${msg}`, `Find my phone: ${msg}`), true, "companion:find");
       ctx.reply(`${L("Телефон нашла", "Found the phone")}: ${msg}.`, "ok", L("Телефон звенит", "The phone is ringing"));
     } catch (e) {
       ctx.typing(false);
-      ctx.logChat("artus", `Найди телефон: не удалось (${e})`, false, "companion:find");
+      ctx.logChat("artus", L(`Найди телефон: не удалось (${e})`, `Find my phone: failed (${e})`), false, "companion:find");
       ctx.reply(String(e), "");
     }
     return true;

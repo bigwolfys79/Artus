@@ -82,8 +82,13 @@ function humanDelayEnMinutes(min: number): string {
 
 const skill: Skill = {
   id: "sysmon",
-  name: "Контроль системы",
-  desc: "«место на диске», «температура», «выключи через час», «как компьютер»",
+  get name() { return L("Контроль системы", "System monitor"); },
+  get desc() {
+    return L(
+      "«место на диске», «температура», «выключи через час», «как компьютер»",
+      "«disk space», «temperature», «shut down in an hour», «how's the computer»",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -126,10 +131,28 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "sysDisk {}", desc: "свободное место на дисках" },
-    { sig: "sysTemp {}", desc: "температура процессора/системы (если датчик доступен)" },
-    { sig: "sysStatus {}", desc: "полный статус компьютера: CPU, память, диск, температура, батарея" },
-    { sig: "delayedPower {action, minutes}", desc: 'отложенное выключение/перезагрузка: action — "shutdown"|"restart", minutes — через сколько минут', dangerous: true },
+    {
+      sig: "sysDisk {}",
+      get desc() { return L("свободное место на дисках", "free disk space"); },
+    },
+    {
+      sig: "sysTemp {}",
+      get desc() { return L("температура процессора/системы (если датчик доступен)", "CPU/system temperature (if the sensor is available)"); },
+    },
+    {
+      sig: "sysStatus {}",
+      get desc() { return L("полный статус компьютера: CPU, память, диск, температура, батарея", "full computer status: CPU, memory, disks, temperature, battery"); },
+    },
+    {
+      sig: "delayedPower {action, minutes}",
+      get desc() {
+        return L(
+          'отложенное выключение/перезагрузка: action — "shutdown"|"restart", minutes — через сколько минут',
+          'delayed shutdown/restart: action — "shutdown"|"restart", minutes — after how many minutes',
+        );
+      },
+      dangerous: true,
+    },
   ],
   kinds: ["sysDisk", "sysTemp", "sysStatus", "delayedPower"],
 
@@ -142,11 +165,11 @@ const skill: Skill = {
             const usedPct = Math.round((1 - d.free_gb / d.total_gb) * 100);
             return `• ${d.drive}: ${L("свободно", "free")} ${d.free_gb.toFixed(1)} ${L("из", "of")} ${d.total_gb.toFixed(1)} GB (${usedPct}% ${L("занято", "used")})`;
           });
-          ctx.logChat("artus", `Диски: ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb} ГБ`).join(", ")}`, true, "sysmon:disk");
+          ctx.logChat("artus", L(`Диски: ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb} ГБ`).join(", ")}`, `Disks: ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb} GB`).join(", ")}`), true, "sysmon:disk");
           ctx.reply(lines.join("\n"), "ok", L(`${disks[0].free_gb.toFixed(0)} из ${disks[0].total_gb.toFixed(0)} гигабайт свободно на диске Ц`, `${disks[0].free_gb.toFixed(0)} of ${disks[0].total_gb.toFixed(0)} gigabytes free on drive C`));
           return true;
         } catch (e) {
-          ctx.logChat("artus", `Диски: не удалось (${e})`, false, "sysmon:disk");
+          ctx.logChat("artus", L(`Диски: не удалось (${e})`, `Disks: failed (${e})`), false, "sysmon:disk");
           ctx.reply(L("Не смог узнать состояние дисков.", "Could not check the disks."), "error");
           return true;
         }
@@ -155,12 +178,15 @@ const skill: Skill = {
       case "sysTemp": {
         const temp = await invoke<number | null>("sys_temp").catch(() => "err" as const);
         if (typeof temp === "number") {
-          ctx.logChat("artus", `Температура: ${temp}°C`, true, "sysmon:temp");
+          ctx.logChat("artus", L(`Температура: ${temp}°C`, `Temperature: ${temp}°C`), true, "sysmon:temp");
           ctx.reply(`${L("Температура системы", "System temperature")}: ${temp}°C`, "ok", `${L("Температура", "Temperature")} ${temp} ${L("градусов", "degrees")}`);
         } else {
           ctx.logChat(
             "artus",
-            `Температура: датчик недоступен${temp === "err" ? " (ошибка запроса)" : " (платформа не отдаёт)"}`,
+            L(
+              `Температура: датчик недоступен${temp === "err" ? " (ошибка запроса)" : " (платформа не отдаёт)"}`,
+              `Temperature: sensor unavailable${temp === "err" ? " (request error)" : " (not exposed by the platform)"}`,
+            ),
             false,
             "sysmon:temp",
           );
@@ -177,21 +203,21 @@ const skill: Skill = {
         let temp: number | null = null;
         try {
           sys = await invoke<SysInfo>("system_info");
-          ctx.logChat("artus", `Статус: CPU ${sys.cpu_load ?? "?"}%, память ${sys.mem_free_gb ?? "?"}/${sys.mem_total_gb ?? "?"} ГБ, батарея ${sys.battery_percent ?? "—"}`, true, "sysmon:status:sysinfo");
+          ctx.logChat("artus", L(`Статус: CPU ${sys.cpu_load ?? "?"}%, память ${sys.mem_free_gb ?? "?"}/${sys.mem_total_gb ?? "?"} ГБ, батарея ${sys.battery_percent ?? "—"}`, `Status: CPU ${sys.cpu_load ?? "?"}%, memory ${sys.mem_free_gb ?? "?"}/${sys.mem_total_gb ?? "?"} GB, battery ${sys.battery_percent ?? "—"}`), true, "sysmon:status:sysinfo");
         } catch (e) {
-          ctx.logChat("artus", `Статус: system_info не удался (${e})`, false, "sysmon:status:sysinfo");
+          ctx.logChat("artus", L(`Статус: system_info не удался (${e})`, `Status: system_info failed (${e})`), false, "sysmon:status:sysinfo");
         }
         try {
           disks = await invoke<DiskInfo[]>("sys_disk");
-          ctx.logChat("artus", `Статус: диски ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb}`).join(", ")}`, true, "sysmon:status:disk");
+          ctx.logChat("artus", L(`Статус: диски ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb}`).join(", ")}`, `Status: disks ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb}`).join(", ")}`), true, "sysmon:status:disk");
         } catch (e) {
-          ctx.logChat("artus", `Статус: диски не удались (${e})`, false, "sysmon:status:disk");
+          ctx.logChat("artus", L(`Статус: диски не удались (${e})`, `Status: disks failed (${e})`), false, "sysmon:status:disk");
         }
         try {
           temp = await invoke<number | null>("sys_temp");
-          ctx.logChat("artus", `Статус: температура ${temp ?? "нет датчика"}`, true, "sysmon:status:temp");
+          ctx.logChat("artus", L(`Статус: температура ${temp ?? "нет датчика"}`, `Status: temperature ${temp ?? "no sensor"}`), true, "sysmon:status:temp");
         } catch (e) {
-          ctx.logChat("artus", `Статус: температура не удалась (${e})`, false, "sysmon:status:temp");
+          ctx.logChat("artus", L(`Статус: температура не удалась (${e})`, `Status: temperature failed (${e})`), false, "sysmon:status:temp");
         }
         ctx.typing(false);
         if (!sys && !disks && temp === null) {
@@ -219,7 +245,10 @@ const skill: Skill = {
         }
         lines.push(`${L("Температура", "Temperature")}: ${temp !== null ? `${temp}°C` : L("датчик недоступен", "sensor unavailable")}`);
         const spoken = sys
-          ? `Процессор загружен на ${sys.cpu_load ?? 0} процентов, температура ${temp !== null ? `${temp} градусов` : "неизвестна"}`
+          ? L(
+              `Процессор загружен на ${sys.cpu_load ?? 0} процентов, температура ${temp !== null ? `${temp} градусов` : "неизвестна"}`,
+              `CPU at ${sys.cpu_load ?? 0} percent, temperature ${temp !== null ? `${temp} degrees` : "unknown"}`,
+            )
           : lines[0];
         ctx.reply(lines.join("\n"), "ok", spoken);
         return true;
@@ -233,7 +262,7 @@ const skill: Skill = {
         if (await ctx.askConfirm(`${label} ${L("компьютер", "the computer")} ${inMin}?`)) {
           try {
             await invoke("power_action", { action, confirmed: true, delaySecs: minutes * 60 });
-            ctx.logChat("artus", `${label} запланировано через ${humanDelay(minutes)} (shutdown /t ${minutes * 60})`, true, "sysmon:delayed");
+            ctx.logChat("artus", L(`${label} запланировано через ${humanDelay(minutes)} (shutdown /t ${minutes * 60})`, `${label} scheduled ${inMin} (shutdown /t ${minutes * 60})`), true, "sysmon:delayed");
             ctx.reply(
               action === "restart"
                 ? L(`Перезагрузка запланирована через ${humanDelay(minutes)}. Отменить — скажите «отмени выключение».`, `Restart scheduled ${inMin}. To cancel, say «cancel the shutdown».`)
@@ -242,11 +271,11 @@ const skill: Skill = {
               L(`Запланировала через ${humanDelay(minutes)}`, `Scheduled ${inMin}`),
             );
           } catch (e) {
-            ctx.logChat("artus", `Отложенное ${action}: не удалось (${e})`, false, "sysmon:delayed");
+            ctx.logChat("artus", L(`Отложенное ${action}: не удалось (${e})`, `Delayed ${action}: failed (${e})`), false, "sysmon:delayed");
             ctx.reply(`${L("Не смог запланировать", "Could not schedule")}: ${e}`, "error");
           }
         } else {
-          ctx.logChat("artus", `Отложенное ${action} через ${humanDelay(minutes)}: пользователь отменил`, true, "sysmon:delayed:declined");
+          ctx.logChat("artus", L(`Отложенное ${action} через ${humanDelay(minutes)}: пользователь отменил`, `Delayed ${action} ${inMin}: cancelled by the user`), true, "sysmon:delayed:declined");
         }
         return true;
       }

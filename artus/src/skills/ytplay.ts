@@ -8,6 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -30,22 +31,22 @@ async function play(
         ? await invoke<string>("twitch_play", { query: play.query, skip })
         : await invoke<string>("yt_play", { query: play.query, skip });
     ctx.reply(
-      skip > 0 ? `Следующий: «${title}»` : `Включаю: «${title}» на ${play.site}`,
+      skip > 0 ? L(`Следующий: «${title}»`, `Next: «${title}»`) : L(`Включаю: «${title}» на ${play.site}`, `Playing: «${title}» on ${play.site}`),
       "ok",
-      skip > 0 ? "Включаю следующий" : "Включаю",
+      skip > 0 ? L("Включаю следующий", "Playing the next one") : L("Включаю", "Playing"),
     );
   } catch (e) {
     const done = String(e).includes("больше нечего");
     if (skip > 0 || done) {
       // «следующий» иссяк — дальше листать нечего, поиск не открываем
-      ctx.reply("Это был последний — больше не нашёл по запросу «" + play.query + "».", "");
+      ctx.reply(L("Это был последний — больше не нашёл по запросу «" + play.query + "».", "That was the last one — nothing more found for «" + play.query + "»."), "");
       if (skip > 0) skipIndex = Math.max(0, skipIndex - 1);
       return;
     }
     // первый результат вытащить не удалось — открываем страницу результатов
-    ctx.addMsg("artus", `Не смог выбрать ${play.site === "Twitch" ? "канал" : "ролик"} (${e}) — открыл поиск.`, "progress");
+    ctx.addMsg("artus", L(`Не смог выбрать ${play.site === "Twitch" ? "канал" : "ролик"} (${e}) — открыл поиск.`, `Couldn't pick a ${play.site === "Twitch" ? "channel" : "video"} (${e}) — opened the search.`), "progress");
     if (play.fallback) await openUrl(play.fallback);
-    ctx.reply(`Ищу «${play.query}» на ${play.site} — выберите вручную.`, "");
+    ctx.reply(L(`Ищу «${play.query}» на ${play.site} — выберите вручную.`, `Searching «${play.query}» on ${play.site} — pick one manually.`), "");
   } finally {
     ctx.typing(false);
   }
@@ -53,15 +54,25 @@ async function play(
 
 const skill: Skill = {
   id: "ytplay",
-  name: "YouTube/Twitch — включить",
-  desc: "«включи музыку на ютубе (на твиче)» — сразу играет; «следующий» — переключает",
+  get name() { return L("YouTube/Twitch — включить", "YouTube/Twitch — play"); },
+  get desc() {
+    return L(
+      "«включи музыку на ютубе (на твиче)» — сразу играет; «следующий» — переключает",
+      "«play music on YouTube (on Twitch)» — plays right away; «next» — switches",
+    );
+  },
 
   kinds: ["ytPlay", "ytNext"],
 
   tools: [
     {
       sig: "ytPlay {query, site}",
-      desc: "включить музыку/видео/стрим сразу БЕЗ страницы результатов: query — что искать; site = youtube (по умолчанию) | twitch. «включи что-нибудь спокойное» → ytPlay {query:\"спокойная музыка\"}",
+      get desc() {
+        return L(
+          "включить музыку/видео/стрим сразу БЕЗ страницы результатов: query — что искать; site = youtube (по умолчанию) | twitch. «включи что-нибудь спокойное» → ytPlay {query:\"спокойная музыка\"}",
+          "play music/video/a stream right away WITHOUT a results page: query — what to search; site = youtube (default) | twitch",
+        );
+      },
     },
   ],
 

@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 
 use crate::util::{data_dir, ps};
+use crate::{tr, trf};
 
 const MIN_SCORE: u32 = 70; // автозапуск без вопросов
 const SUGGEST_SCORE: u32 = 50; // ниже — предложить варианты списком
@@ -43,8 +44,19 @@ fn read_stored(app: &tauri::AppHandle) -> StoredSettings {
         .unwrap_or_default()
 }
 
-fn write_stored(app: &tauri::AppHandle, s: &StoredSettings) {
-    let _ = std::fs::write(settings_path(app), serde_json::to_string_pretty(s).unwrap_or_default());
+fn write_stored(app: &tauri::AppHandle, s: &StoredSettings) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    // атомарно: temp + rename, чтобы параллельные окна не оставили обрезанный файл
+    let tmp = settings_path(app).with_extension("json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, settings_path(app)).map_err(|e| e.to_string())
+}
+
+/// read-modify-write settings.json должен быть атомарным: два окна
+/// (настройки + главное) могли затереть изменения друг друга.
+fn settings_lock() -> &'static std::sync::Mutex<()> {
+    static L: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    L.get_or_init(|| std::sync::Mutex::new(()))
 }
 
 #[tauri::command]
@@ -52,11 +64,12 @@ pub fn get_apps_permission(app: tauri::AppHandle) -> Option<bool> {
     read_stored(&app).apps_scan_allowed
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_apps_permission(app: tauri::AppHandle, allowed: bool) -> Result<usize, String> {
+    let _g = settings_lock().lock().map_err(|_| tr!("настройки заняты", "settings are busy"))?;
     let mut s = read_stored(&app);
     s.apps_scan_allowed = Some(allowed);
-    write_stored(&app, &s);
+    write_stored(&app, &s)?;
     if allowed {
         // Возвращаем размер собранного индекса для подтверждения в интерфейсе.
         let apps = scan_and_cache(&app)?;
@@ -193,7 +206,7 @@ fn load_cache(app: &tauri::AppHandle) -> Option<AppsCache> {
     serde_json::from_str(&raw).ok()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn scan_apps(app: tauri::AppHandle) -> Result<Vec<AppEntry>, String> {
     let s = read_stored(&app);
     if s.apps_scan_allowed != Some(true) {
@@ -434,12 +447,12 @@ fn launch_entry(entry: &AppEntry) -> Result<String, String> {
                 .arg(format!("shell:appsFolder\\{}", entry.path))
                 .spawn()
                 .map_err(|e| e.to_string())?;
-            Ok(format!("Запускаю {} (приложение Windows)", entry.name))
+            Ok(trf!("Запускаю {} (приложение Windows)", "Launching {} (Windows app)", entry.name))
         }
         _ => {
             // путь передаём как есть: std сам закавычит аргумент с пробелами
             crate::util::open_in_shell(&entry.path).map_err(|e| e.to_string())?;
-            Ok(format!("Запускаю {}", entry.name))
+            Ok(trf!("Запускаю {}", "Launching {}", entry.name))
         }
     }
 }
@@ -448,18 +461,18 @@ fn launch_entry(entry: &AppEntry) -> Result<String, String> {
 #[tauri::command]
 pub fn launch_app(kind: &str, path: &str, name: &str) -> Result<String, String> {
     if path.trim().is_empty() || name.trim().is_empty() {
-        return Err("пустые параметры запуска".into());
+        return Err(tr!("пустые параметры запуска", "empty launch parameters"));
     }
     // path приходит с фронта и уходит в запуск: принимаем только UWP-идентификатор
     // (буквы/цифры/точки/дефисы) или абсолютный путь без метасимволов
     if kind == "uwp" {
         if !path.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')) {
-            return Err("некорректный идентификатор приложения".into());
+            return Err(tr!("некорректный идентификатор приложения", "invalid app identifier"));
         }
     } else {
         // ярлык/путь: обязан быть путём, а не произвольной командной строкой
         if !(path.contains('\\') || path.contains('/')) || path.contains('"') {
-            return Err("некорректный путь к программе".into());
+            return Err(tr!("некорректный путь к программе", "invalid program path"));
         }
     }
     let entry = AppEntry {
@@ -518,8 +531,9 @@ pub fn open_app_smart(name: &str, app: tauri::AppHandle) -> Result<LaunchOutcome
             .collect();
         return Ok(LaunchOutcome {
             status: "options".into(),
-            message: format!(
-                "Нашёл несколько похожих программ для «{name}». Какую запустить?"
+            message: trf!(
+                "Нашёл несколько похожих программ для «{name}». Какую запустить?",
+                "Found several similar programs for “{name}”. Which one should I run?"
             ),
             options,
         });
@@ -535,8 +549,9 @@ pub fn open_app_smart(name: &str, app: tauri::AppHandle) -> Result<LaunchOutcome
         }),
         Err(_) => Ok(LaunchOutcome {
             status: "not_found".into(),
-            message: format!(
-                "Не нашёл программу «{name}» в меню «Пуск». Скажите «список программ» или попробуйте другое название."
+            message: trf!(
+                "Не нашёл программу «{name}» в меню «Пуск». Скажите «список программ» или попробуйте другое название.",
+                "Could not find the program “{name}” in the Start menu. Say “program list” or try a different name."
             ),
             options: Vec::new(),
         }),

@@ -19,8 +19,9 @@ type VolMode = "whisper" | "quieter" | "louder" | "normal";
 
 const MIN_VOL = 0.1;
 const MAX_VOL = 1.0;
-// шёпот — заметный скачок вниз: 0.4→0.3 на слух почти не отличить (приёмка 01.11)
-const WHISPER_VOL = 0.2;
+// шёпот — громкость из ползунка ⚙ (whisperVolume, по умолчанию 20%):
+// пользователь настраивает её руками, голосовая команда применяет её
+const DEFAULT_WHISPER_VOL = 0.2;
 const NORMAL_VOL = 0.7;
 const STEP = 0.2;
 
@@ -30,8 +31,13 @@ function norm(s: string): string {
 
 const skill: Skill = {
   id: "voicepolite",
-  name: "Вежливый голос (шёпот)",
-  desc: "«шёпот», «говори тише/громче» — громкость голоса ассистента",
+  get name() { return L("Вежливый голос (шёпот)", "Polite voice (whisper)"); },
+  get desc() {
+    return L(
+      "«шёпот», «говори тише/громче» — громкость голоса ассистента",
+      "«whisper», «speak quieter/louder» — the assistant's voice volume",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -50,7 +56,15 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "voiceVolume {mode}", desc: 'громкость голоса ассистента: mode — "whisper" (шёпот) | "quieter" (тише) | "louder" (громче) | "normal" (обычная)' },
+    {
+      sig: "voiceVolume {mode}",
+      get desc() {
+        return L(
+          'громкость голоса ассистента: mode — "whisper" (шёпот) | "quieter" (тише) | "louder" (громче) | "normal" (обычная)',
+          'the assistant\'s voice volume: mode — "whisper" | "quieter" | "louder" | "normal"',
+        );
+      },
+    },
   ],
   kinds: ["voiceVolume"],
 
@@ -63,7 +77,8 @@ const skill: Skill = {
     let next = old;
     let chat: string;
     if (mode === "whisper") {
-      next = WHISPER_VOL;
+      next = Number(s.whisperVolume ?? DEFAULT_WHISPER_VOL);
+      if (!Number.isFinite(next) || next <= 0) next = DEFAULT_WHISPER_VOL;
       chat = L("Хорошо, перехожу на шёпот — буду говорить тише.", "Switching to whisper — I will speak softly.");
     } else if (mode === "quieter") {
       next = Math.max(MIN_VOL, old - STEP);
@@ -85,7 +100,10 @@ const skill: Skill = {
 
     ctx.logChat(
       "artus",
-      `Громкость голоса: ${old.toFixed(2)} → ${s.speechVolume.toFixed(2)} (${mode})${s.nightWhisper ? ", включён ночной шёпот" : ""}`,
+      L(
+        `Громкость голоса: ${old.toFixed(2)} → ${s.speechVolume.toFixed(2)} (${mode})${s.nightWhisper ? ", включён ночной шёпот" : ""}`,
+        `Voice volume: ${old.toFixed(2)} → ${s.speechVolume.toFixed(2)} (${mode})${s.nightWhisper ? ", night whisper is on" : ""}`,
+      ),
       true,
       "voicepolite:volume",
     );

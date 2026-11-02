@@ -8,6 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -31,7 +32,7 @@ async function start(ctx: SkillContext): Promise<void> {
     on = true;
     // ответ даст событие "dictation" type=started (оно и озвучит подсказку)
   } catch (e) {
-    ctx.reply(`Диктовка не запустилась: ${e}`, "error");
+    ctx.reply(L(`Диктовка не запустилась: ${e}`, `Dictation did not start: ${e}`), "error");
   }
 }
 
@@ -58,8 +59,13 @@ let wasWake = false;
 
 const skill: Skill = {
   id: "dictation",
-  name: "Диктовка",
-  desc: "«диктуй» — голос печатается в активное окно; Ctrl+Alt+D или «хватит диктовать»",
+  get name() { return L("Диктовка", "Dictation"); },
+  get desc() {
+    return L(
+      "«диктуй» — голос печатается в активное окно; Ctrl+Alt+D или «хватит диктовать»",
+      "«dictate» — your speech is typed into the active window; Ctrl+Alt+D to stop",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -73,15 +79,23 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "dictationStart {}", desc: "включить режим диктовки: речь пользователя печатается в активное окно" },
-    { sig: "dictationStop {}", desc: "выключить режим диктовки" },
+    {
+      sig: "dictationStart {}",
+      get desc() {
+        return L(
+          "включить режим диктовки: речь пользователя печатается в активное окно",
+          "start dictation mode: the user's speech is typed into the active window",
+        );
+      },
+    },
+    { sig: "dictationStop {}", get desc() { return L("выключить режим диктовки", "stop dictation mode"); } },
   ],
   kinds: ["dictationStart", "dictationStop"],
 
   async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
     if (intent.kind === "dictationStart") {
       if (on) {
-        ctx.reply("Диктовка уже идёт.", "");
+        ctx.reply(L("Диктовка уже идёт.", "Dictation is already running."), "");
       } else {
         await start(ctx);
       }
@@ -100,17 +114,24 @@ const skill: Skill = {
     void listen<{ type: string; message?: string; text?: string }>("dictation", (e) => {
       const p = e.payload;
       if (p.type === "started") {
-        ctx.addMsg("artus", "🎤 Диктую в активное окно. «хватит диктовать» или Ctrl+Alt+D — остановить.", "ok");
-        ctx.reply("", "ok", "Готова слушать, диктуйте");
+        ctx.addMsg(
+          "artus",
+          L(
+            "🎤 Диктую в активное окно. «хватит диктовать» или Ctrl+Alt+D — остановить.",
+            "🎤 Dictating into the active window. Ctrl+Alt+D — stop.",
+          ),
+          "ok",
+        );
+        ctx.reply("", "ok", L("Готова слушать, диктуйте", "Ready to listen — go ahead"));
       } else if (p.type === "stopped") {
-        ctx.addMsg("artus", "Диктовка завершена.", "ok");
-        ctx.reply("", "ok", "Диктовку закончила");
+        ctx.addMsg("artus", L("Диктовка завершена.", "Dictation finished."), "ok");
+        ctx.reply("", "ok", L("Диктовку закончила", "Done dictating"));
       } else if (p.type === "hotkey") {
         // Ctrl+Alt+D: запускаем/останавливаем с текущими настройками
         if (on) void stop(ctx);
         else void start(ctx);
       } else if (p.type === "error") {
-        ctx.reply(`Диктовка: ${p.message ?? "ошибка"}`, "error");
+        ctx.reply(L(`Диктовка: ${p.message ?? "ошибка"}`, `Dictation: ${p.message ?? "error"}`), "error");
       }
     });
   },

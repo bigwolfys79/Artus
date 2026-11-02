@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use rodio::{Decoder, OutputStream, Sink};
 
+use crate::{tr, trf};
+
 static SINK: Mutex<Option<Arc<Sink>>> = Mutex::new(None);
 
 /// Синхронно проиграть WAV из data:audio/wav;base64,... с громкостью 0..1.
@@ -21,15 +23,15 @@ pub async fn play_wav_data(data_url: String, volume: f32) -> Result<(), String> 
         let b64 = data_url
             .split_once(',')
             .map(|(_, b)| b)
-            .ok_or("в data URL нет данных")?;
+            .ok_or(tr!("в data URL нет данных", "no data in the data URL"))?;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(b64.trim())
-            .map_err(|e| format!("wav base64: {e}"))?;
+            .map_err(|e| trf!("wav base64: {e}", "wav base64: {e}"))?;
         let (_stream, handle) =
-            OutputStream::try_default().map_err(|e| format!("аудиоустройство: {e}"))?;
-        let sink = Sink::try_new(&handle).map_err(|e| format!("аудиоканал: {e}"))?;
+            OutputStream::try_default().map_err(|e| trf!("аудиоустройство: {e}", "audio device: {e}"))?;
+        let sink = Sink::try_new(&handle).map_err(|e| trf!("аудиоканал: {e}", "audio channel: {e}"))?;
         let source =
-            Decoder::new_wav(Cursor::new(bytes)).map_err(|e| format!("декодирование wav: {e}"))?;
+            Decoder::new_wav(Cursor::new(bytes)).map_err(|e| trf!("декодирование wav: {e}", "wav decoding: {e}"))?;
         sink.append(source);
         sink.set_volume(volume.clamp(0.0, 1.0));
         let sink = Arc::new(sink);
@@ -44,7 +46,7 @@ pub async fn play_wav_data(data_url: String, volume: f32) -> Result<(), String> 
         Ok(())
     })
     .await
-    .map_err(|e| format!("задача воспроизведения: {e}"))?
+    .map_err(|e| trf!("задача воспроизведения: {e}", "playback task: {e}"))?
 }
 
 /// Прервать текущее воспроизведение (stopSpeaking).

@@ -3,6 +3,8 @@
  * Работает локально, без интернета и LLM — на правилах и регулярках.
  */
 
+import { L } from "./i18n";
+
 export type Kind =
   | "greet" | "help" | "time" | "date" | "unknown"
   | "showChat" | "hideChat" | "openSettings" | "openHelp" | "closeHelp" | "overlayPass"   // интерфейс АРТУСа
@@ -208,7 +210,7 @@ export function parse(raw: string): Intent {
   const text = raw.trim().toLowerCase().replace(/[!.,?]+$/, "");
 
   if (/^(привет|здравствуй|здарова|хай|добр(ый|ое)\s(утро|день|вечер))/.test(text)) {
-    return { kind: "greet", params: {}, reply: "Слушаю вас. Чем могу быть полезен?" };
+    return { kind: "greet", params: {}, reply: L("Слушаю вас. Чем могу быть полезен?", "I'm listening. How can I help?") };
   }
   // ── Английские команды ядра (этап 33) — рядовой блок после приветствия ──
   if (/^(hi|hello|hey)( there|,? artus|,? jarvis)?$/.test(text)) {
@@ -276,17 +278,17 @@ export function parse(raw: string): Intent {
   }
   // свой интерфейс: чат и настройки
   if (/^(покажи|открой|верни)\s+(свой\s+)?чат$/.test(text)) {
-    return { kind: "showChat", params: {}, reply: "Открываю чат" };
+    return { kind: "showChat", params: {}, reply: L("Открываю чат", "Opening the chat") };
   }
   if (/^(скрой|спрячь|закрой|убери)\s+(свой\s+)?чат$/.test(text)) {
     return { kind: "hideChat", params: {}, reply: "" };
   }
   if (/^(откро[йю]\s+(свои|твои)\s+настройк[а-яё]*|откро[йю]\s+настройк[а-яё]*|настройки)$/.test(text)) {
-    return { kind: "openSettings", params: {}, reply: "Открываю настройки" };
+    return { kind: "openSettings", params: {}, reply: L("Открываю настройки", "Opening settings") };
   }
   // «справка» — отдельное окно с полным списком возможностей
   if (/^(справка|помощь в окне|открой (справку|помощь|окно справки)|покажи справку|что ты умеешь подробно)$/.test(text)) {
-    return { kind: "openHelp", params: {}, reply: "Открываю справку" };
+    return { kind: "openHelp", params: {}, reply: L("Открываю справку", "Opening the help") };
   }
   if (/^(закрой|сверни|убери)\s+(справку|помощь|окно справки)$/.test(text)) {
     return { kind: "closeHelp", params: {}, reply: "" };
@@ -310,15 +312,15 @@ export function parse(raw: string): Intent {
 
   // ── Телефон (проверяем ДО общего «открой») ──
   if (/статус телефона|состояние телефона|заряд телефона|батарея телефона|телефон на связи/.test(text)) {
-    return { kind: "phoneStatus", params: {}, reply: "Проверяю телефон" };
+    return { kind: "phoneStatus", params: {}, reply: L("Проверяю телефон", "Checking the phone") };
   }
   let m = text.match(/позвони\s+(?:на\s+)?([+\d][\d\s()\-]{5,})/);
   if (m) {
     const number = m[1].replace(/[^+\d]/g, "");
     return {
       kind: "phoneCall", params: { number },
-      confirm: `Набрать номер ${number} на телефоне?`,
-      reply: `Готовлю вызов ${number}`,
+      confirm: L(`Набрать номер ${number} на телефоне?`, `Dial ${number} on the phone?`),
+      reply: L(`Готовлю вызов ${number}`, `Dialling ${number}`),
     };
   }
   m = text.match(/(?:напиши|отправь)\s+(?:смс|sms|сообщение)?\s*(?:на\s+)?([+\d][\d\s()\-]{5,})\s+(?:с\sтекстом\s+)?(.+)/);
@@ -326,25 +328,25 @@ export function parse(raw: string): Intent {
     const number = m[1].replace(/[^+\d]/g, "");
     return {
       kind: "phoneSms", params: { number, text: m[2] },
-      reply: `Открываю черновик SMS для ${number}`,
+      reply: L(`Открываю черновик SMS для ${number}`, `Opening an SMS draft for ${number}`),
     };
   }
   m = text.match(/открой\s+(.+?)\s+на телефоне/);
   if (m) {
-    return { kind: "phoneOpenApp", params: { package: m[1].replace(/\s+/g, "") }, reply: `Ищу ${m[1]} на телефоне` };
+    return { kind: "phoneOpenApp", params: { package: m[1].replace(/\s+/g, "") }, reply: L(`Ищу ${m[1]} на телефоне`, `Looking for ${m[1]} on the phone`) };
   }
   if (/включи экран телефона|разбуди телефон|разбуди экран/.test(text)) {
-    return { kind: "phoneScreen", params: { on: true }, reply: "Бужу экран телефона" };
+    return { kind: "phoneScreen", params: { on: true }, reply: L("Бужу экран телефона", "Waking the phone screen") };
   }
   if (/выключи экран телефона|погаси экран телефона|заблокируй телефон/.test(text)) {
-    return { kind: "phoneScreen", params: { on: false }, reply: "Гашу экран телефона" };
+    return { kind: "phoneScreen", params: { on: false }, reply: L("Гашу экран телефона", "Turning off the phone screen") };
   }
   if (/скрин[а-яё]*\s(с|на)\sтелефон|покажи экран телефона|что на экране телефона/.test(text)) {
-    return { kind: "phoneShot", params: {}, reply: "Снимаю экран телефона" };
+    return { kind: "phoneShot", params: {}, reply: L("Снимаю экран телефона", "Capturing the phone screen") };
   }
   m = text.match(/(?:список|списке)\sприложений(?:\sна телефоне)?(?:\s+:(.+))?/);
   if (m) {
-    return { kind: "phonePkgs", params: { filter: (m[1] ?? "").trim() }, reply: "Получаю список приложений" };
+    return { kind: "phonePkgs", params: { filter: (m[1] ?? "").trim() }, reply: L("Получаю список приложений", "Getting the app list") };
   }
 
   if (/^(завтра|сегодня|вчера|послезавтра)$/.test(text)) {
@@ -354,10 +356,10 @@ export function parse(raw: string): Intent {
 
   // ── Программы (индекс меню Пуск) ──
   if (/^(список программ|какие программы|установленные программы|какие есть программы)/.test(text)) {
-    return { kind: "listApps", params: {}, reply: "Читаю индекс программ" };
+    return { kind: "listApps", params: {}, reply: L("Читаю индекс программ", "Reading the program index") };
   }
   if (/(обнови|пересканируй|перезагрузи|проверь)\s+(список\s+)?программ/.test(text)) {
-    return { kind: "rescanApps", params: {}, reply: "Пересканирую программы" };
+    return { kind: "rescanApps", params: {}, reply: L("Пересканирую программы", "Rescanning programs") };
   }
   if (/^(а?\s*(следующие|дальше|ещё|еще)|продолжи(ть)?|следующая страница)$/.test(text)) {
     return { kind: "nextApps", params: {}, reply: "" };
@@ -388,26 +390,26 @@ export function parse(raw: string): Intent {
         return {
           kind: "ytPlay",
           params: { query, site: site.label, fallback: site.search(query) },
-          reply: `Включаю «${query}» на ${site.label}`,
+          reply: L(`Включаю «${query}» на ${site.label}`, `Playing «${query}» on ${site.label}`),
         };
       }
       return {
         kind: "openUrl",
         params: { url: site.search(query) },
-        reply: `Ищу «${query}» на ${site.label}`,
+        reply: L(`Ищу «${query}» на ${site.label}`, `Searching «${query}» on ${site.label}`),
       };
     }
     const ch = site.squeeze ? translit(name.replace(/\s+/g, "")) : translit(name);
     return {
       kind: "openUrl",
       params: { url: site.url(ch) },
-      reply: `Открываю ${site.label}: ${ch}`,
+      reply: L(`Открываю ${site.label}: ${ch}`, `Opening ${site.label}: ${ch}`),
     };
   }
   // одно слово из словаря сайтов: «открой ютуб», «включи твич», «вк»
   m = text.match(/^(?:открой|запусти|включи)?\s*([a-zа-яё]+)$/);
   if (m && KNOWN_SITES[m[1]]) {
-    return { kind: "openUrl", params: { url: KNOWN_SITES[m[1]] }, reply: `Открываю ${m[1]}` };
+    return { kind: "openUrl", params: { url: KNOWN_SITES[m[1]] }, reply: L(`Открываю ${m[1]}`, `Opening ${m[1]}`) };
   }
   // «открой сайт твич», «а в той сайт твич» — про интернет, а не про программы;
   // иначе «сайт» заматчится в ярлык вроде «Сайт NTLite в Интернете»
@@ -416,23 +418,23 @@ export function parse(raw: string): Intent {
     const tail = m[1].trim();
     const site = KNOWN_SITES[tail] ? tail : tail.split(" ").pop() ?? tail;
     const url = KNOWN_SITES[site];
-    if (url) return { kind: "openUrl", params: { url }, reply: `Открываю ${site}` };
-    return { kind: "search", params: { query: tail }, reply: `Ищу сайт: ${tail}` };
+    if (url) return { kind: "openUrl", params: { url }, reply: L(`Открываю ${site}`, `Opening ${site}`) };
+    return { kind: "search", params: { query: tail }, reply: L(`Ищу сайт: ${tail}`, `Searching for the site: ${tail}`) };
   }
   m = text.match(/^(?:открой|запусти|включи)\s+(.+)$/);
   if (m) {
     const target = m[1].trim();
     if (isUrl(target)) {
       const url = /^https?:/i.test(target) ? target : `https://${target}`;
-      return { kind: "openUrl", params: { url }, reply: `Открываю ${target}` };
+      return { kind: "openUrl", params: { url }, reply: L(`Открываю ${target}`, `Opening ${target}`) };
     }
-    return { kind: "openApp", params: { name: target }, reply: `Открываю ${target}` };
+    return { kind: "openApp", params: { name: target }, reply: L(`Открываю ${target}`, `Opening ${target}`) };
   }
   m = text.match(/^(?:найди|поищи|погугли|поиск)\s+(?:в интернете\s+)?(.+)$/);
-  if (m) return { kind: "search", params: { query: m[1] }, reply: `Ищу: ${m[1]}` };
+  if (m) return { kind: "search", params: { query: m[1] }, reply: L(`Ищу: ${m[1]}`, `Searching: ${m[1]}`) };
   // «открой погоду» — явно к сайту; простая «погода …» — голосом
   if (/^открой\s+погод/.test(text)) {
-    return { kind: "weather", params: { open: true, city: "" }, reply: "Открываю погоду в браузере" };
+    return { kind: "weather", params: { open: true, city: "" }, reply: L("Открываю погоду в браузере", "Opening the weather in the browser") };
   }
   if (/^погода/.test(text) || /прогноз погоды/.test(text) || /^какая погода/.test(text)) {
     // \b не работает с кириллицей — ищем «завтра» через lookbehind,
@@ -447,32 +449,32 @@ export function parse(raw: string): Intent {
       .replace(/(послезавтра|завтра|сегодня|сейчас)/g, "")
       .replace(/[?!.]+$/, "")
       .trim();
-    return { kind: "weather", params: { city, tomorrow }, reply: city ? `Смотрю погоду: ${city}` : "Смотрю погоду" };
+    return { kind: "weather", params: { city, tomorrow }, reply: city ? L(`Смотрю погоду: ${city}`, `Checking the weather: ${city}`) : L("Смотрю погоду", "Checking the weather") };
   }
 
   // ── Звук, яркость, экран ──
   if (/громче|громкость (вверх|выше|больше)/.test(text)) {
-    return { kind: "volume", params: { action: "up" }, reply: "Делаю громче" };
+    return { kind: "volume", params: { action: "up" }, reply: L("Делаю громче", "Turning the volume up") };
   }
   if (/тише|громкость (вниз|ниже|меньше)/.test(text)) {
-    return { kind: "volume", params: { action: "down" }, reply: "Делаю тише" };
+    return { kind: "volume", params: { action: "down" }, reply: L("Делаю тише", "Turning the volume down") };
   }
   if (/выключи звук|без звука|убери звук|мьют/.test(text) || /^включи звук$/.test(text)) {
-    return { kind: "volume", params: { action: "mute" }, reply: "Переключаю звук" };
+    return { kind: "volume", params: { action: "mute" }, reply: L("Переключаю звук", "Toggling the sound") };
   }
   m = text.match(/яркость\s+(?:на\s+)?(\d+)/);
-  if (m) return { kind: "brightness", params: { level: parseInt(m[1], 10) }, reply: `Ставлю яркость ${m[1]}%` };
+  if (m) return { kind: "brightness", params: { level: parseInt(m[1], 10) }, reply: L(`Ставлю яркость ${m[1]}%`, `Setting the brightness to ${m[1]}%`) };
   if (/(сделай\s)?(скриншот|скрин|снимок) экрана|^скриншот$|^скрин$/.test(text)) {
-    return { kind: "screenshot", params: {}, reply: "Делаю скриншот" };
+    return { kind: "screenshot", params: {}, reply: L("Делаю скриншот", "Taking a screenshot") };
   }
 
   // ── Медиа: пауза и перемотка (клавиши получит плеер в фокусе) ──
   // «продолжай» проверяем раньше: «убери паузу» тоже содержит слово «пауза»
   if (/снять с паузы|убери паузу|продолжай|возобнови|продолж(ить|ай) (видео|фильм|стрим|просмотр)/.test(text) || /^(плей|играть|играем)$/.test(text)) {
-    return { kind: "media", params: { action: "resume" }, reply: "Продолжаю" };
+    return { kind: "media", params: { action: "resume" }, reply: L("Продолжаю", "Resuming") };
   }
   if (/пауз|останови (видео|фильм|стрим|просмотр)/.test(text)) {
-    return { kind: "media", params: { action: "pause" }, reply: "Пауза" };
+    return { kind: "media", params: { action: "pause" }, reply: L("Пауза", "Pausing") };
   }
   m = text.match(/(?:^|\s)((?:про|пере|от)?мо(?:та|к)|(?:про|пере|от)?матыв)[а-яё]*\s+(.+)$/);
   if (m) {
@@ -493,55 +495,55 @@ export function parse(raw: string): Intent {
     return {
       kind: "media",
       params: { action: back ? "back" : "forward", count },
-      reply: `Мотаю ${back ? "назад" : "вперёд"} на ${count * 5} секунд`,
+      reply: L(`Мотаю ${back ? "назад" : "вперёд"} на ${count * 5} секунд`, `Seeking ${back ? "back" : "forward"} ${count * 5} seconds`),
     };
   }
 
   // ── Процессы и питание ──
   if (/процессы|что грузит|список процессов|самые тяжёлые/.test(text)) {
-    return { kind: "processes", params: {}, reply: "Смотрю процессы" };
+    return { kind: "processes", params: {}, reply: L("Смотрю процессы", "Checking the processes") };
   }
   m = text.match(/(?:убей|заверши|сними задачу)\s+(?:процесс\s+)?(.+)/);
   if (m) {
     return {
       kind: "kill", params: { target: m[1].trim() },
-      confirm: `Принудительно завершить процесс «${m[1].trim()}»?`,
+      confirm: L(`Принудительно завершить процесс «${m[1].trim()}»?`, `Kill process «${m[1].trim()}»?`),
       reply: "",
     };
   }
   // «выключи АРТУС» — закрыть ассистента, а не ПК; раньше «выключи компьютер»
   if (/выключи (артус|артёма)|выключись|закрой(те)? (артус|артёма|приложение|себя)|заверши работу/.test(text)) {
-    return { kind: "exit", params: {}, reply: "До свидания. Все фоновые процессы выгружу." };
+    return { kind: "exit", params: {}, reply: L("До свидания. Все фоновые процессы выгружу.", "Goodbye. I'll unload all the background processes.") };
   }
   if (/выключи (компьютер|комп|пк|виндовс)/.test(text)) {
     return {
       kind: "power", params: { action: "shutdown" },
-      confirm: "Выключить компьютер через 10 секунд?",
+      confirm: L("Выключить компьютер через 10 секунд?", "Shut down the computer in 10 seconds?"),
       reply: "",
     };
   }
   if (/перезагруз/.test(text)) {
     return {
       kind: "power", params: { action: "restart" },
-      confirm: "Перезагрузить компьютер через 10 секунд?",
+      confirm: L("Перезагрузить компьютер через 10 секунд?", "Restart the computer in 10 seconds?"),
       reply: "",
     };
   }
   if (/спящий режим|усни|усыпи (компьютер|комп|пк)/.test(text)) {
     return {
       kind: "power", params: { action: "sleep" },
-      confirm: "Усыпить компьютер?",
+      confirm: L("Усыпить компьютер?", "Put the computer to sleep?"),
       reply: "",
     };
   }
   if (/заблокируй (компьютер|комп|пк|экран)|заблокируй$/.test(text)) {
-    return { kind: "power", params: { action: "lock" }, reply: "Блокирую экран" };
+    return { kind: "power", params: { action: "lock" }, reply: L("Блокирую экран", "Locking the screen") };
   }
   if (/отмени выключение|отмени перезагрузку/.test(text)) {
-    return { kind: "power", params: { action: "abort" }, reply: "Отменяю выключение" };
+    return { kind: "power", params: { action: "abort" }, reply: L("Отменяю выключение", "Cancelling the shutdown") };
   }
   if (/статус системы|состояние (системы|компьютера)|инфо(рмация)? о системе|как себя чувствует/.test(text)) {
-    return { kind: "sysinfo", params: {}, reply: "Проверяю систему" };
+    return { kind: "sysinfo", params: {}, reply: L("Проверяю систему", "Checking the system") };
   }
 
   // ── Напоминания и заметки ──
@@ -550,7 +552,7 @@ export function parse(raw: string): Intent {
     const now = new Date();
     let at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(m[1], 10), parseInt(m[2], 10));
     if (at.getTime() <= now.getTime()) at = new Date(at.getTime() + 86_400_000);
-    return { kind: "reminder", params: { at: at.getTime(), text: m[3] || "Напоминание" }, reply: "" };
+    return { kind: "reminder", params: { at: at.getTime(), text: m[3] || L("Напоминание", "Reminder") }, reply: "" };
   }
   m = text.match(/^напомни(?:\s+мне)?\s+через\s+(.+)$/);
   if (m) {
@@ -560,7 +562,7 @@ export function parse(raw: string): Intent {
       const noteText = rest.replace(/^(\d+|[а-яё ]+?)\s*(секунд[а-яё]*|минут[а-яё]*|час[а-яё]*)\s*/i, "").trim();
       return {
         kind: "reminder",
-        params: { at: Date.now() + delay, text: noteText || "Напоминание" },
+        params: { at: Date.now() + delay, text: noteText || L("Напоминание", "Reminder") },
         reply: "",
       };
     }
@@ -569,45 +571,45 @@ export function parse(raw: string): Intent {
   if (m) {
     const delay = parseDuration(m[1]);
     if (delay !== null) {
-      return { kind: "reminder", params: { at: Date.now() + delay, text: "⏰ Время вышло!" }, reply: "" };
+      return { kind: "reminder", params: { at: Date.now() + delay, text: L("⏰ Время вышло!", "⏰ Time's up!") }, reply: "" };
     }
   }
   m = text.match(/^(?:заметка|запиши)\s+(.+)$/);
   if (m) return { kind: "note", params: { text: m[1] }, reply: "" };
   if (/мои заметки|покажи заметки|что (я )?записывал/.test(text)) {
-    return { kind: "notes", params: {}, reply: "Читаю заметки" };
+    return { kind: "notes", params: {}, reply: L("Читаю заметки", "Reading the notes") };
   }
 
   // ── Файлы ──
   m = text.match(/^найди\s+файл[а-яё]*\s+(.+?)(?:\s+в\s+(.+))?$/);
-  if (m) return { kind: "findFile", params: { name: m[1], dir: m[2] ?? "" }, reply: `Ищу файлы «${m[1]}»` };
+  if (m) return { kind: "findFile", params: { name: m[1], dir: m[2] ?? "" }, reply: L(`Ищу файлы «${m[1]}»`, `Searching for files «${m[1]}»`) };
   m = text.match(/^удали\s+(?:файл|папку)\s+(.+)$/);
   if (m) {
     return {
       kind: "delete", params: { path: m[1].trim() },
-      confirm: `Удалить «${m[1].trim()}» безвозвратно?`,
+      confirm: L(`Удалить «${m[1].trim()}» безвозвратно?`, `Delete «${m[1].trim()}» permanently?`),
       reply: "",
     };
   }
   m = text.match(/^открой\s+(?:папку|директорию|каталог)\s+(.+)$/);
-  if (m) return { kind: "openPath", params: { path: m[1].trim() }, reply: `Открываю папку ${m[1]}` };
+  if (m) return { kind: "openPath", params: { path: m[1].trim() }, reply: L(`Открываю папку ${m[1]}`, `Opening the folder ${m[1]}`) };
   m = text.match(/^(?:покажи|что в|содержимое)\s+(?:папк\w+|каталог\w+|директор\w+)\s+(.+)$/);
-  if (m) return { kind: "listDir", params: { path: m[1].trim() }, reply: `Смотрю в ${m[1]}` };
+  if (m) return { kind: "listDir", params: { path: m[1].trim() }, reply: L(`Смотрю в ${m[1]}`, `Looking into ${m[1]}`) };
 
   // ── Буфер обмена, лог ──
   m = text.match(/^(?:скопируй|в буфер)\s+(.+)$/);
-  if (m) return { kind: "clipboardWrite", params: { text: m[1] }, reply: "Скопировал в буфер" };
+  if (m) return { kind: "clipboardWrite", params: { text: m[1] }, reply: L("Скопировал в буфер", "Copied to the clipboard") };
   if (/что в буфере|прочитай буфер|содержимое буфера/.test(text)) {
-    return { kind: "clipboardRead", params: {}, reply: "Читаю буфер" };
+    return { kind: "clipboardRead", params: {}, reply: L("Читаю буфер", "Reading the clipboard") };
   }
   if (/^(отчёт|отчет|журнал|лог|история команд)$/.test(text)) {
-    return { kind: "log", params: {}, reply: "Показываю журнал команд" };
+    return { kind: "log", params: {}, reply: L("Показываю журнал команд", "Showing the command log") };
   }
   if (/очисти(ть)? чат|сотри чат/.test(text)) {
     return { kind: "clear", params: {}, reply: "" };
   }
   if (/забудь\s+(весь\s+)?(разговор|диалог|контекст)|забудь всё|очисти (контекст|память диалога)/.test(text)) {
-    return { kind: "forget", params: {}, reply: "Разговор забыл, начинаю с чистого листа." };
+    return { kind: "forget", params: {}, reply: L("Разговор забыл, начинаю с чистого листа.", "Conversation forgotten — starting with a clean slate.") };
   }
 
   // ── Оценка последнего ответа (память действий) ──
@@ -621,6 +623,6 @@ export function parse(raw: string): Intent {
   return {
     kind: "unknown",
     params: {},
-    reply: "Не распознал команду. Скажите «что ты умеешь» — покажу список.",
+    reply: L("Не распознал команду. Скажите «что ты умеешь» — покажу список.", "I didn't recognize the command. Say «what can you do» and I'll show the list."),
   };
 }

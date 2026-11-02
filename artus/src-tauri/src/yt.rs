@@ -5,6 +5,7 @@
 //! Если разбор не удался, фронтенд откатывается на страницу результатов.
 
 use crate::util::CreationFlags;
+use crate::{tr, trf};
 use serde_json::json;
 use std::time::Duration;
 
@@ -40,7 +41,7 @@ fn collect_videos(html: &str) -> Vec<(String, String)> {
                 let raw: String = html[ts..].chars().take_while(|c| *c != '"').collect();
                 (!raw.is_empty()).then(|| raw)
             })
-            .unwrap_or_else(|| "ролик".into())
+            .unwrap_or_else(|| tr!("ролик", "video"))
             .replace(r"\u0026", "&")
             .replace(r#"\""#, "\"")
             .replace("\\/", "/");
@@ -61,18 +62,18 @@ fn yt_play_blocking(query: &str, skip: u32) -> Result<String, String> {
         .set("Accept-Language", "ru,en;q=0.8")
         .timeout(Duration::from_secs(20))
         .call()
-        .map_err(|e| format!("youtube не ответил: {e}"))?;
-    let html = resp.into_string().map_err(|e| format!("ответ youtube: {e}"))?;
+        .map_err(|e| trf!("youtube не ответил: {e}", "youtube did not respond: {e}"))?;
+    let html = resp.into_string().map_err(|e| trf!("ответ youtube: {e}", "youtube response: {e}"))?;
     let videos = collect_videos(&html);
     let (id, title) = videos
         .get(skip as usize)
-        .ok_or("по этому запросу больше нечего включать")?;
+        .ok_or_else(|| tr!("по этому запросу больше нечего включать", "nothing more to play for this query"))?;
     let watch = format!("https://www.youtube.com/watch?v={id}");
     std::process::Command::new("cmd")
         .args(["/C", "start", "", &watch])
         .creation_flags(0x08000000)
         .spawn()
-        .map_err(|e| format!("не открыть браузер: {e}"))?;
+        .map_err(|e| trf!("не открыть браузер: {e}", "failed to open the browser: {e}"))?;
     Ok(title.clone())
 }
 
@@ -82,7 +83,7 @@ fn yt_play_blocking(query: &str, skip: u32) -> Result<String, String> {
 pub async fn yt_play(query: String, skip: Option<u32>) -> Result<String, String> {
     tokio::task::spawn_blocking(move || yt_play_blocking(&query, skip.unwrap_or(0)))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))?
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 const TWITCH_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
@@ -98,15 +99,15 @@ fn first_twitch_channel(query: &str, skip: u32) -> Result<(String, String), Stri
         .set("client-id", TWITCH_CLIENT_ID)
         .timeout(Duration::from_secs(15))
         .send_json(body)
-        .map_err(|e| format!("twitch не ответил: {e}"))?;
-    let v: serde_json::Value = resp.into_json().map_err(|e| format!("ответ twitch: {e}"))?;
+        .map_err(|e| trf!("twitch не ответил: {e}", "twitch did not respond: {e}"))?;
+    let v: serde_json::Value = resp.into_json().map_err(|e| trf!("ответ twitch: {e}", "twitch response: {e}"))?;
     let items = v["data"]["searchFor"]["channels"]["items"]
         .as_array()
-        .ok_or("twitch вернул неожиданный ответ")?;
+        .ok_or_else(|| tr!("twitch вернул неожиданный ответ", "twitch returned an unexpected response"))?;
     let first = items
         .get(skip as usize)
-        .ok_or("на twitch больше нечего включать")?;
-    let login = first["login"].as_str().ok_or("у канала нет логина")?;
+        .ok_or_else(|| tr!("на twitch больше нечего включать", "nothing more to play on twitch"))?;
+    let login = first["login"].as_str().ok_or_else(|| tr!("у канала нет логина", "the channel has no login"))?;
     let name = first["displayName"].as_str().unwrap_or(login);
     Ok((login.to_string(), name.to_string()))
 }
@@ -121,9 +122,9 @@ pub async fn twitch_play(query: String, skip: Option<u32>) -> Result<String, Str
             .args(["/C", "start", "", &url])
             .creation_flags(0x08000000)
             .spawn()
-            .map_err(|e| format!("не открыть браузер: {e}"))?;
+            .map_err(|e| trf!("не открыть браузер: {e}", "failed to open the browser: {e}"))?;
         Ok::<String, String>(name.to_string())
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }

@@ -9,6 +9,8 @@ use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
 
+use crate::{tr, trf};
+
 /// Снять HTML-теги и раскодировать основные сущности (script/style — вырезаем).
 fn strip_tags(html: &str) -> String {
     let mut no_blocks = String::with_capacity(html.len());
@@ -212,7 +214,7 @@ fn fetch_page_text(url: &str) -> Option<String> {
 #[tauri::command]
 pub async fn web_answer(query: String) -> Result<String, String> {
     if query.trim().is_empty() {
-        return Err("пустой запрос".into());
+        return Err(tr!("пустой запрос", "empty query"));
     }
     tokio::task::spawn_blocking(move || {
         let q = crate::pc::utf8_percent(&query);
@@ -222,12 +224,12 @@ pub async fn web_answer(query: String) -> Result<String, String> {
             .set("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.5")
             .timeout(Duration::from_secs(15))
             .call()
-            .map_err(|e| format!("поиск недоступен: {e}"))?;
+            .map_err(|e| trf!("поиск недоступен: {e}", "search is unavailable: {e}"))?;
         let mut html = String::new();
         resp.into_reader()
             .take(3_000_000)
             .read_to_string(&mut html)
-            .map_err(|e| format!("не прочитать выдачу: {e}"))?;
+            .map_err(|e| trf!("не прочитать выдачу: {e}", "failed to read the results page: {e}"))?;
         // DuckDuckGo чередует кавычки: class='result-link' то в одинарных,
         // то в двойных — нормализуем к двойным, иначе парсер слепой
         let html = html
@@ -237,7 +239,7 @@ pub async fn web_answer(query: String) -> Result<String, String> {
         let urls = extract_result_urls(&html);
         let snippets = extract_fragments(&html, "class=\"result-snippet\"", "</td>");
         if urls.is_empty() && snippets.is_empty() {
-            return Err("поиск не дал результатов".into());
+            return Err(tr!("поиск не дал результатов", "the search returned no results"));
         }
 
         // качаем до 3 страниц ПАРАЛЛЕЛЬНО (8 с на страницу)
@@ -265,7 +267,7 @@ pub async fn web_answer(query: String) -> Result<String, String> {
                 out.push_str(&format!("ФРАГМЕНТ {}: {}\n", i + 1, sn));
             }
             if out.is_empty() {
-                return Err("страницы результатов недоступны".into());
+                return Err(tr!("страницы результатов недоступны", "result pages are unreachable"));
             }
         } else {
             for s in &sources {
@@ -281,7 +283,7 @@ pub async fn web_answer(query: String) -> Result<String, String> {
         Ok(cut)
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Определить страну пользователя по IP: ipwho.is, при сбое — ipapi.co
@@ -296,10 +298,10 @@ pub async fn geo_ip() -> Result<String, String> {
                 Err(e) => last_err = e,
             }
         }
-        Err(format!("геолокация не сработала: {last_err}"))
+        Err(trf!("геолокация не сработала: {last_err}", "geolocation failed: {last_err}"))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Запросить провайдера и вытащить страну/валюту (два формата ответа).
@@ -313,11 +315,11 @@ fn geo_from_provider(url: &str) -> Result<String, String> {
     resp.into_reader()
         .take(500_000)
         .read_to_string(&mut body)
-        .map_err(|e| format!("не прочитать ответ: {e}"))?;
+        .map_err(|e| trf!("не прочитать ответ: {e}", "failed to read the response: {e}"))?;
     let v: Value = serde_json::from_str(&body)
-        .map_err(|e| format!("кривой ответ геолокации: {e}"))?;
+        .map_err(|e| trf!("кривой ответ геолокации: {e}", "malformed geolocation response: {e}"))?;
     if v["success"].as_bool() == Some(false) {
-        return Err("провайдер вернул отказ".into());
+        return Err(tr!("провайдер вернул отказ", "the provider returned a refusal"));
     }
     // ipwho.is: {country, currency: {code}}; ipapi.co: {country_name, currency: "BYN"}
     let country = v["country"]
@@ -332,7 +334,7 @@ fn geo_from_provider(url: &str) -> Result<String, String> {
         .to_string();
     let city = v["city"].as_str().unwrap_or("").to_string();
     if currency.is_empty() {
-        return Err("не удалось определить валюту страны".into());
+        return Err(tr!("не удалось определить валюту страны", "could not determine the country's currency"));
     }
     Ok(format!("{country}|{currency}|{city}"))
 }
@@ -345,7 +347,7 @@ pub async fn exchange_rate(base: String, target: String) -> Result<String, Strin
     let target = target.trim().to_uppercase();
     for c in [&base, &target] {
         if c.is_empty() || c.len() != 3 || !c.chars().all(|ch| ch.is_ascii_alphabetic()) {
-            return Err(format!("неверный код валюты: {c}"));
+            return Err(trf!("неверный код валюты: {c}", "invalid currency code: {c}"));
         }
     }
     tokio::task::spawn_blocking(move || {
@@ -354,20 +356,20 @@ pub async fn exchange_rate(base: String, target: String) -> Result<String, Strin
             .set("User-Agent", PAGE_UA)
             .timeout(Duration::from_secs(10))
             .call()
-            .map_err(|e| format!("сервис курсов недоступен: {e}"))?;
+            .map_err(|e| trf!("сервис курсов недоступен: {e}", "the exchange rate service is unavailable: {e}"))?;
         let mut body = String::new();
         resp.into_reader()
             .take(2_000_000)
             .read_to_string(&mut body)
-            .map_err(|e| format!("не прочитать курсы: {e}"))?;
+            .map_err(|e| trf!("не прочитать курсы: {e}", "failed to read the rates: {e}"))?;
         let v: Value = serde_json::from_str(&body)
-            .map_err(|e| format!("кривой ответ сервиса: {e}"))?;
+            .map_err(|e| trf!("кривой ответ сервиса: {e}", "malformed service response: {e}"))?;
         if v["result"].as_str() != Some("success") {
-            return Err("сервис вернул ошибку".into());
+            return Err(tr!("сервис вернул ошибку", "the service returned an error"));
         }
         let rate = v["rates"][&target]
             .as_f64()
-            .ok_or_else(|| format!("{target} нет в списке курсов"))?;
+            .ok_or_else(|| trf!("{target} нет в списке курсов", "{target} is not in the list of rates"))?;
         let date = v["time_last_update_utc"]
             .as_str()
             .unwrap_or("")
@@ -378,5 +380,5 @@ pub async fn exchange_rate(base: String, target: String) -> Result<String, Strin
         Ok(format!("{rate:.2}|{date}|{base}|{target}"))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }

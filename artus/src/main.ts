@@ -4,7 +4,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { parse, fixLayout, type Intent } from "./brain";
 import { loadSettings, saveSettings, type Settings } from "./settings";
-import { speak, stopSpeaking } from "./tts";
+import { getSecret, setSecret, initSecrets } from "./secrets";
+import { speak, stopSpeaking, resetPiperEnCache } from "./tts";
 import { SpeechInput } from "./stt";
 import { addReminder, setReminderHandler } from "./reminders";
 import { setState } from "./core";
@@ -14,7 +15,7 @@ import { askLlm, ensureLlmReady, forgetConversation, rememberPhrase, rememberRep
 import { memoryAdd, memoryClear, memoryLookup, type MemoryEntry } from "./memory";
 import { numToRu, numToRuGen, plural, percents } from "./ru-speech";
 import { artusVoice } from "./gender";
-import { L, getLang, applyStaticI18n } from "./i18n";
+import { L, getLang, applyStaticI18n, resetLangCache, syncBackendLang } from "./i18n";
 import { helpText, helpHtml } from "./help";
 import * as skills from "./skills";
 
@@ -117,6 +118,11 @@ async function applyChatVisible(): Promise<void> {
 if (!IS_SETTINGS) initNeural($<HTMLCanvasElement>("neural"));
 
 let settings: Settings = loadSettings();
+// язык пользовательских строк Rust-команд — синхронизируем при старте
+syncBackendLang();
+// секреты (sttKey/haToken) — в DPAPI-хранилище Rust: грузим кэш и мигрируем
+// из localStorage ДО заполнения формы и первых обращений к ключам
+void initSecrets();
 let pending: { label: string; resolve: (yes: boolean) => void } | null = null;
 const mic = new SpeechInput();
 let lastArtus = "";
@@ -209,19 +215,19 @@ function attachFeedback(msgDiv: HTMLElement, text: string): void {
       };
       void memoryAdd(entry).catch(() => {});
       const done = document.createElement("span");
-      done.textContent = mark === "like" ? "запомнил ✓" : "отметил как ошибку";
+      done.textContent = mark === "like" ? L("запомнил ✓", "saved ✓") : L("отметил как ошибку", "marked as an error");
       done.className = "fb-note";
       fb.replaceWith(done);
     });
     return b;
   };
-  fb.appendChild(mk("👍", "Верно — запомнить это действие", "like"));
-  fb.appendChild(mk("👎", "Неверно — пометить как ошибку", "dislike"));
+  fb.appendChild(mk("👍", L("Верно — запомнить это действие", "Correct — remember this action"), "like"));
+  fb.appendChild(mk("👎", L("Неверно — пометить как ошибку", "Wrong — mark as an error"), "dislike"));
   msgDiv.appendChild(fb);
 }
 
 function addImage(dataUrl: string): void {
-  const div = addMsg("artus", "Экран телефона:");
+  const div = addMsg("artus", L("Экран телефона:", "Phone screen:"));
   const img = document.createElement("img");
   img.src = dataUrl;
   div.appendChild(img);
@@ -292,7 +298,7 @@ function askConfirm(label: string): Promise<boolean> {
     chatVisible = true;
     void applyChatVisible();
     confirmBar.classList.remove("hidden");
-    speak("Подтвердите действие");
+    speak(L("Подтвердите действие", "Please confirm the action"));
   });
 }
 
@@ -306,7 +312,7 @@ function resolveConfirm(yes: boolean): void {
   } else {
     cancelChain(); // исполнитель цепочки остановится после текущего шага
     action.resolve(false);
-    reply("Отменил.");
+    reply(L("Отменил.", "Cancelled."));
   }
 }
 
@@ -339,7 +345,7 @@ function fillMicDevices(): Promise<void> {
       sel.innerHTML = "";
       const def = document.createElement("option");
       def.value = "";
-      def.textContent = "Системный по умолчанию";
+      def.textContent = L("Системный по умолчанию", "System default");
       sel.appendChild(def);
       for (const d of devices) {
         const opt = document.createElement("option");
@@ -356,22 +362,22 @@ function fillMicDevices(): Promise<void> {
 
 function testMic(): void {
   const btn = $("setMicTest");
-  btn.textContent = "Слушаю… скажите что-нибудь";
+  btn.textContent = L("Слушаю… скажите что-нибудь", "Listening… say something");
   btn.setAttribute("disabled", "true");
   const dev = $<HTMLSelectElement>("setMic").value || null;
   void invoke<number>("stt_test", { device: dev })
     .then((peak) => {
       if (peak >= 5) {
-        reply(`Слышу вас отлично (уровень ${peak}%). Микрофон работает.`, "ok");
+        reply(L(`Слышу вас отлично (уровень ${peak}%). Микрофон работает.`, `I hear you perfectly (level ${peak}%). The microphone works.`), "ok");
       } else if (peak > 0) {
-        reply(`Слышу очень тихо (${peak}%) — поднесите микрофон ближе или выберите другое устройство.`, "error");
+        reply(L(`Слышу очень тихо (${peak}%) — поднесите микрофон ближе или выберите другое устройство.`, `I hear you very quietly (${peak}%) — move the microphone closer or choose another device.`), "error");
       } else {
-        reply("Ноль звука. Выберите другой микрофон или проверьте, что он включён в системе.", "error");
+        reply(L("Ноль звука. Выберите другой микрофон или проверьте, что он включён в системе.", "Zero sound. Choose another microphone or check that it's enabled in the system."), "error");
       }
     })
     .catch((e) => reply(String(e), "error"))
     .finally(() => {
-      btn.textContent = "Проверить микрофон (скажи что-нибудь)";
+      btn.textContent = L("Проверить микрофон (скажи что-нибудь)", "Test microphone (say something)");
       btn.removeAttribute("disabled");
     });
 }
@@ -381,7 +387,7 @@ $("setMicTest").addEventListener("click", () => testMic());
 async function handleAppsError(e: unknown): Promise<void> {
   if (String(e).includes("SCAN_NOT_ALLOWED")) {
     showPermissionDialog();
-    reply("Нужно разрешение на сканирование программ — открыл запрос.");
+    reply(L("Нужно разрешение на сканирование программ — открыл запрос.", "I need permission to scan programs — I've opened the request."));
   } else {
     reply(String(e), "error");
   }
@@ -450,8 +456,8 @@ async function execute(intent: Intent): Promise<void> {
       await applyChatVisible();
       reply(
         passClicks
-          ? "Пропускаю клики сквозь окно — перетаскивание отключится. «верни управление» — верну."
-          : "Управление окном вернул: можно перетаскивать за анимацию.",
+          ? L("Пропускаю клики сквозь окно — перетаскивание отключится. «верни управление» — верну.", "Clicks pass through the window — dragging is disabled. Say «give me back control» to restore it.")
+          : L("Управление окном вернул: можно перетаскивать за анимацию.", "Window control is back: you can drag it by the animation again."),
         "ok",
       );
       break;
@@ -464,15 +470,17 @@ async function execute(intent: Intent): Promise<void> {
       break;
     }
 
-    case "time":
-      reply(`Сейчас ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`);
+    case "time": {
+      const t = new Date().toLocaleTimeString(getLang() === "en" ? "en-US" : "ru-RU", { hour: "2-digit", minute: "2-digit" });
+      reply(L(`Сейчас ${t}`, `It's ${t}`));
       break;
+    }
 
     case "date": {
       const offset = Number(p.offset ?? 0);
       const d = new Date(Date.now() + offset * 86_400_000);
-      const when = offset === 1 ? "Завтра" : offset === 2 ? "Послезавтра" : offset === -1 ? "Вчера" : "Сегодня";
-      const formatted = d.toLocaleDateString("ru-RU", {
+      const when = offset === 1 ? L("Завтра", "Tomorrow") : offset === 2 ? L("Послезавтра", "Day after tomorrow") : offset === -1 ? L("Вчера", "Yesterday") : L("Сегодня", "Today");
+      const formatted = d.toLocaleDateString(getLang() === "en" ? "en-US" : "ru-RU", {
         weekday: "long", day: "numeric", month: "long", year: offset === 0 ? "numeric" : undefined,
       });
       reply(`${when} — ${formatted}`);
@@ -492,9 +500,9 @@ async function execute(intent: Intent): Promise<void> {
           if (outcome.status === "options" && outcome.options.length > 0) {
             setPendingOptions(outcome.options);
             const lines = outcome.options.map((o, i) => `${i + 1}. ${o.name}`);
-            const msg = `${outcome.message}\n\n${lines.join("\n")}\n\nСкажите номер или название.`;
+            const msg = `${outcome.message}\n\n${lines.join("\n")}\n\n${L("Скажите номер или название.", "Say the number or the name.")}`;
             addMsg("artus", msg);
-            speak("Нашёл несколько похожих программ. Назовите номер или название.");
+            speak(L("Нашёл несколько похожих программ. Назовите номер или название.", "I found several similar programs. Say the number or the name."));
             return null;
           }
           return outcome; // not_found
@@ -506,14 +514,14 @@ async function execute(intent: Intent): Promise<void> {
           try {
             const res = await resolveMissedApp(String(p.name));
             if (res.action === "openUrl") {
-              addMsg("artus", `«${p.name}» — это сайт, открываю…`, "progress");
+              addMsg("artus", L(`«${p.name}» — это сайт, открываю…`, `«${p.name}» is a website — opening…`), "progress");
               await openUrl(res.url);
-              reply(`Открываю ${res.url}`, "ok");
+              reply(L(`Открываю ${res.url}`, `Opening ${res.url}`), "ok");
               return;
             }
             if (res.action === "search") {
               // запрос — точное слово пользователя, а не пересказ модели
-              addMsg("artus", `Не знаю такого — ищу в интернете: «${p.name}»…`, "progress");
+              addMsg("artus", L(`Не знаю такого — ищу в интернете: «${p.name}»…`, `I don't know that one — searching the web for «${p.name}»…`), "progress");
               reply(await invoke<string>("web_search", { query: String(p.name) }));
               return;
             }
@@ -521,7 +529,7 @@ async function execute(intent: Intent): Promise<void> {
               res.action === "openApp" &&
               res.name.toLowerCase() !== String(p.name).toLowerCase()
             ) {
-              addMsg("artus", `Пробую найти как «${res.name}»…`, "progress");
+              addMsg("artus", L(`Пробую найти как «${res.name}»…`, `Trying to find it as «${res.name}»…`), "progress");
               miss = await tryLaunch(res.name);
             }
           } catch {
@@ -539,7 +547,7 @@ async function execute(intent: Intent): Promise<void> {
       } catch (e) {
         if (String(e).includes("SCAN_NOT_ALLOWED")) {
           showPermissionDialog();
-          reply("Чтобы запускать любые программы, разрешите сканирование меню «Пуск».");
+          reply(L("Чтобы запускать любые программы, разрешите сканирование меню «Пуск».", "To launch any program, allow scanning of the Start menu."));
         } else {
           reply(String(e), "error");
         }
@@ -552,9 +560,9 @@ async function execute(intent: Intent): Promise<void> {
         appsOffset = 0;
         const apps = await invoke<string[]>("list_apps", { offset: 0 });
         const lines = apps.map((a, i) => `${(i + 1).toString().padStart(2)}. ${a}`);
-        addMsg("artus", `Программы ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`);
+        addMsg("artus", L(`Программы ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`, `Programs ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`));
         logChat("artus", `Показал список программ (${apps.length})`, true);
-        speak(`Показал первые ${apps.length} программ`);
+        speak(L(`Показал первые ${apps.length} программ`, `Showed the first ${apps.length} programs`));
       } catch (e) {
         handleAppsError(e);
       } finally { typing(false); }
@@ -565,13 +573,13 @@ async function execute(intent: Intent): Promise<void> {
       try {
         const apps = await invoke<string[]>("list_apps", { offset: appsOffset + 80 });
         if (apps.length === 0) {
-          reply("Это всё — дальше программ в индексе нет.");
+          reply(L("Это всё — дальше программ в индексе нет.", "That's all — no more programs in the index."));
         } else {
           appsOffset += 80;
           const lines = apps.map((a, i) => `${(appsOffset + i + 1).toString().padStart(2)}. ${a}`);
-          addMsg("artus", `Программы ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`);
+          addMsg("artus", L(`Программы ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`, `Programs ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`));
           logChat("artus", `Показал следующую страницу программ (${apps.length})`, true);
-          speak(`Следующие ${apps.length} программ`);
+          speak(L(`Следующие ${apps.length} программ`, `Next ${apps.length} programs`));
         }
       } catch (e) {
         handleAppsError(e);
@@ -637,7 +645,7 @@ async function execute(intent: Intent): Promise<void> {
           // в фокусе. Метки в журнале покажут маршрут для диагностики
           const msg = await invoke<string>("media_key", { action: p.action, count: mediaCount });
           logChat("artus", msg, true, "seek:sendkeys");
-          reply(msg, "", "Выполняю");
+          reply(msg, "", L("Выполняю", "Done"));
           if (clicked) {
             await invoke("video_click_focus", { ...CLICK_ARGS, doubleClick: false }).catch(() => {});
           }
@@ -668,7 +676,7 @@ async function execute(intent: Intent): Promise<void> {
       }
       const city = String(p.city || settings.city || "").trim();
       if (!city) {
-        reply("Скажите «погода в Москве» или укажите город по умолчанию в настройках (⚙).");
+        reply(L("Скажите «погода в Москве» или укажите город по умолчанию в настройках (⚙).", "Say «weather in Moscow» or set a default city in settings (⚙)."));
         break;
       }
       typing(true);
@@ -681,15 +689,15 @@ async function execute(intent: Intent): Promise<void> {
         const place = `${w.name}${w.country ? `, ${w.country}` : ""}`;
         const deg = plural(w.tomorrow ? w.tmax : w.temp, ["градус", "градуса", "градусов"]);
         const msg = w.tomorrow
-          ? `Завтра в ${place}: ${w.description}, от ${Math.round(w.tmin)}° до ${Math.round(w.tmax)}°, ветер до ${Math.round(w.wind)} м/с.`
-          : `${place}: ${w.description}, ${Math.round(w.temp)}°C (ощущается как ${Math.round(w.feels)}°), ветер ${Math.round(w.wind)} м/с, влажность ${w.hum}%.`;
+          ? L(`Завтра в ${place}: ${w.description}, от ${Math.round(w.tmin)}° до ${Math.round(w.tmax)}°, ветер до ${Math.round(w.wind)} м/с.`, `Tomorrow in ${place}: ${w.description}, from ${Math.round(w.tmin)}° to ${Math.round(w.tmax)}°, wind up to ${Math.round(w.wind)} m/s.`)
+          : L(`${place}: ${w.description}, ${Math.round(w.temp)}°C (ощущается как ${Math.round(w.feels)}°), ветер ${Math.round(w.wind)} м/с, влажность ${w.hum}%.`, `${place}: ${w.description}, ${Math.round(w.temp)}°C (feels like ${Math.round(w.feels)}°), wind ${Math.round(w.wind)} m/s, humidity ${w.hum}%.`);
         // для озвучки — словами, чтобы TTS не читал «°C» и «м/с»
         const spoken = w.tomorrow
-          ? `Завтра в ${w.name}: ${w.description}, от ${numToRuGen(w.tmin)} до ${numToRuGen(w.tmax)} ${deg}, ветер до ${numToRuGen(w.wind)} ${plural(w.wind, ["метра", "метров", "метров"])} в секунду.`
-          : `${w.name}: ${w.description}, ${numToRu(w.temp)} ${deg}, ощущается как ${numToRu(w.feels)} ${plural(w.feels, ["градус", "градуса", "градусов"])}, ветер ${numToRu(w.wind)} ${plural(w.wind, ["метр", "метра", "метров"])} в секунду, влажность ${percents(w.hum)}.`;
+          ? L(`Завтра в ${w.name}: ${w.description}, от ${numToRuGen(w.tmin)} до ${numToRuGen(w.tmax)} ${deg}, ветер до ${numToRuGen(w.wind)} ${plural(w.wind, ["метра", "метров", "метров"])} в секунду.`, `Tomorrow in ${w.name}: ${w.description}, from ${Math.round(w.tmin)} to ${Math.round(w.tmax)} degrees, wind up to ${Math.round(w.wind)} meters per second.`)
+          : L(`${w.name}: ${w.description}, ${numToRu(w.temp)} ${deg}, ощущается как ${numToRu(w.feels)} ${plural(w.feels, ["градус", "градуса", "градусов"])}, ветер ${numToRu(w.wind)} ${plural(w.wind, ["метр", "метра", "метров"])} в секунду, влажность ${percents(w.hum)}.`, `${w.name}: ${w.description}, ${Math.round(w.temp)} degrees, feels like ${Math.round(w.feels)} degrees, wind ${Math.round(w.wind)} meters per second, humidity ${w.hum} percent.`);
         reply(msg, "ok", spoken);
       } catch (e) {
-        reply(`Не смог узнать погоду: ${e}. Могу открыть сайт — скажите «открой погоду».`, "error");
+        reply(L(`Не смог узнать погоду: ${e}. Могу открыть сайт — скажите «открой погоду».`, `Couldn't get the weather: ${e}. I can open the website — say «open the weather».`), "error");
       } finally { typing(false); }
       break;
     }
@@ -722,7 +730,7 @@ async function execute(intent: Intent): Promise<void> {
       try {
         reply(await invoke<string>("brightness", { level: p.level }));
       } catch (e) {
-        reply("Не удалось изменить яркость — возможно, это стационарный монитор.", "error");
+        reply(L("Не удалось изменить яркость — возможно, это стационарный монитор.", "Couldn't change the brightness — this may be a stationary monitor."), "error");
       }
       break;
 
@@ -730,7 +738,7 @@ async function execute(intent: Intent): Promise<void> {
       typing(true);
       try {
         const path = await invoke<string>("screenshot");
-        reply(`Скриншот сохранён: ${path}`);
+        reply(L(`Скриншот сохранён: ${path}`, `Screenshot saved: ${path}`));
       } catch (e) {
         reply(String(e), "error");
       } finally { typing(false); }
@@ -742,8 +750,8 @@ async function execute(intent: Intent): Promise<void> {
         const procs = await invoke<ProcInfo[]>("list_processes");
         const top = [...procs].sort((a, b) => b.mem_kb - a.mem_kb).slice(0, 10);
         const lines = top.map((pr) => `${pr.name.padEnd(30)} ${String(pr.pid).padEnd(8)} ${fmtBytes(pr.mem_kb)}`);
-        addMsg("artus", `Топ-10 процессов по памяти:\n\n${lines.join("\n")}`, "ok");
-        speak("Показал топ процессов по памяти");
+        addMsg("artus", L(`Топ-10 процессов по памяти:\n\n${lines.join("\n")}`, `Top-10 processes by memory:\n\n${lines.join("\n")}`), "ok");
+        speak(L("Показал топ процессов по памяти", "Showed the top processes by memory"));
       } catch (e) {
         reply(String(e), "error");
       } finally { typing(false); }
@@ -783,15 +791,15 @@ async function execute(intent: Intent): Promise<void> {
         const memUsed = s.mem_total_gb !== null && s.mem_free_gb !== null
           ? (s.mem_total_gb - s.mem_free_gb).toFixed(1) : "?";
         const lines = [
-          `Компьютер: ${s.computer} (пользователь ${s.user})`,
-          `CPU: ${s.cpu_load ?? "?"}% загрузка`,
-          `Память: ${memUsed} / ${s.mem_total_gb ?? "?"} ГБ занято`,
+          L(`Компьютер: ${s.computer} (пользователь ${s.user})`, `Computer: ${s.computer} (user ${s.user})`),
+          L(`CPU: ${s.cpu_load ?? "?"}% загрузка`, `CPU: ${s.cpu_load ?? "?"}% load`),
+          L(`Память: ${memUsed} / ${s.mem_total_gb ?? "?"} ГБ занято`, `Memory: ${memUsed} / ${s.mem_total_gb ?? "?"} GB used`),
           s.battery_percent !== null
-            ? `Батарея: ${s.battery_percent}%${s.battery_charging ? " (заряжается)" : ""}`
-            : "Батарея: не обнаружена",
+            ? L(`Батарея: ${s.battery_percent}%${s.battery_charging ? " (заряжается)" : ""}`, `Battery: ${s.battery_percent}%${s.battery_charging ? " (charging)" : ""}`)
+            : L("Батарея: не обнаружена", "Battery: not detected"),
         ].join("\n");
         addMsg("artus", lines, "ok");
-        speak(`Процессор загружен на ${s.cpu_load ?? 0} процентов`);
+        speak(L(`Процессор загружен на ${s.cpu_load ?? 0} процентов`, `The processor is at ${s.cpu_load ?? 0} percent`));
       } catch (e) {
         reply(String(e), "error");
       } finally { typing(false); }
@@ -815,7 +823,7 @@ async function execute(intent: Intent): Promise<void> {
       if (notes.trim()) {
         addMsg("artus", notes.trim().split("\n").slice(-20).join("\n"));
       } else {
-        reply("Заметок пока нет. Скажите «запиши …».");
+        reply(L("Заметок пока нет. Скажите «запиши …».", "No notes yet. Say «write down …»."));
       }
       break;
     }
@@ -825,11 +833,11 @@ async function execute(intent: Intent): Promise<void> {
       try {
         const files = await invoke<FoundFile[]>("find_files", { name: p.name, dir: p.dir, maxDepth: 4 });
         if (files.length === 0) {
-          reply("Ничего не нашёл.");
+          reply(L("Ничего не нашёл.", "Nothing found."));
         } else {
           const lines = files.map((f) => `${f.path}  (${fmtBytes(f.size_kb)})`);
-          addMsg("artus", `Нашёл ${files.length}:\n\n${lines.join("\n")}`);
-          speak(`Нашёл ${files.length} файлов`);
+          addMsg("artus", L(`Нашёл ${files.length}:\n\n${lines.join("\n")}`, `Found ${files.length}:\n\n${lines.join("\n")}`));
+          speak(L(`Нашёл ${files.length} файлов`, `Found ${files.length} files`));
         }
       } catch (e) {
         reply(String(e), "error");
@@ -851,7 +859,7 @@ async function execute(intent: Intent): Promise<void> {
       try {
         reply(await invoke<string>("open_path", { path: p.path }));
       } catch (e) {
-        reply(`Не удалось открыть: ${e}`, "error");
+        reply(L(`Не удалось открыть: ${e}`, `Couldn't open: ${e}`), "error");
       }
       break;
 
@@ -859,9 +867,9 @@ async function execute(intent: Intent): Promise<void> {
       typing(true);
       try {
         const items = await invoke<FoundFile[]>("list_dir", { path: p.path });
-        const lines = items.slice(0, 40).map((f) => `${f.path.split(/[\\/]/).pop()}${f.size_kb ? ` (${fmtBytes(f.size_kb)})` : " (папка)"}`);
-        addMsg("artus", `Содержимое ${p.path}:\n\n${lines.join("\n")}`);
-        speak(`В папке ${items.length} элементов`);
+        const lines = items.slice(0, 40).map((f) => `${f.path.split(/[\\/]/).pop()}${f.size_kb ? ` (${fmtBytes(f.size_kb)})` : L(" (папка)", " (folder)")}`);
+        addMsg("artus", L(`Содержимое ${p.path}:\n\n${lines.join("\n")}`, `Contents of ${p.path}:\n\n${lines.join("\n")}`));
+        speak(L(`В папке ${items.length} элементов`, `${items.length} items in the folder`));
       } catch (e) {
         reply(String(e), "error");
       } finally { typing(false); }
@@ -874,13 +882,13 @@ async function execute(intent: Intent): Promise<void> {
       try {
         const st = await invoke<PhoneStatus>("phone_status", { serial: serial() });
         if (!st.connected) {
-          reply("Телефон не найден. Подключите по USB и разрешите отладку, или проверьте adb devices.");
+          reply(L("Телефон не найден. Подключите по USB и разрешите отладку, или проверьте adb devices.", "Phone not found. Connect it via USB and enable debugging, or check adb devices."));
         } else {
-          const batt = st.battery_level !== null ? `, батарея ${st.battery_level}%${st.charging ? " (заряжается)" : ""}` : "";
+          const batt = st.battery_level !== null ? L(`, батарея ${st.battery_level}%${st.charging ? " (заряжается)" : ""}`, `, battery ${st.battery_level}%${st.charging ? " (charging)" : ""}`) : "";
           const battSpoken = st.battery_level !== null
-            ? `, батарея ${percents(st.battery_level)}${st.charging ? ", заряжается" : ""}`
+            ? L(`, батарея ${percents(st.battery_level)}${st.charging ? ", заряжается" : ""}`, `, battery ${st.battery_level} percent${st.charging ? ", charging" : ""}`)
             : "";
-          reply(`Телефон на связи: ${st.model || st.serial}${batt}`, "", `Телефон на связи: ${st.model || st.serial}${battSpoken}.`);
+          reply(L(`Телефон на связи: ${st.model || st.serial}${batt}`, `Phone connected: ${st.model || st.serial}${batt}`), "", L(`Телефон на связи: ${st.model || st.serial}${battSpoken}.`, `Phone connected: ${st.model || st.serial}${battSpoken}.`));
         }
       } catch (e) {
         reply(String(e), "error");
@@ -917,7 +925,7 @@ async function execute(intent: Intent): Promise<void> {
           if (pkgs.length > 0) {
             reply(await invoke<string>("phone_open_app", { package: pkgs[0], serial: serial() }));
           } else {
-            reply(`Приложение «${p.package}» на телефоне не найдено.`, "error");
+            reply(L(`Приложение «${p.package}» на телефоне не найдено.`, `App «${p.package}» not found on the phone.`), "error");
           }
         } catch (e2) {
           reply(String(e2) || String(e), "error");
@@ -940,7 +948,7 @@ async function execute(intent: Intent): Promise<void> {
         if (data.startsWith("data:")) {
           addImage(data);
         } else {
-          reply(`Скриншот сохранён: ${data}`);
+          reply(L(`Скриншот сохранён: ${data}`, `Screenshot saved: ${data}`));
         }
       } catch (e) {
         reply(String(e), "error");
@@ -951,8 +959,8 @@ async function execute(intent: Intent): Promise<void> {
       typing(true);
       try {
         const pkgs = await invoke<string[]>("phone_list_packages", { filter: p.filter, serial: serial() });
-        addMsg("artus", pkgs.length ? `Приложения:\n\n${pkgs.join("\n")}` : "Ничего не найдено.");
-        speak(`Найдено ${pkgs.length} приложений`);
+        addMsg("artus", pkgs.length ? L(`Приложения:\n\n${pkgs.join("\n")}`, `Apps:\n\n${pkgs.join("\n")}`) : L("Ничего не найдено.", "Nothing found."));
+        speak(L(`Найдено ${pkgs.length} приложений`, `Found ${pkgs.length} apps`));
       } catch (e) {
         reply(String(e), "error");
       } finally { typing(false); }
@@ -972,7 +980,7 @@ async function execute(intent: Intent): Promise<void> {
     case "clipboardRead":
       try {
         const text = await invoke<string>("clipboard_read");
-        reply(text ? `В буфере: ${text}` : "Буфер пуст.");
+        reply(text ? L(`В буфере: ${text}`, `In the clipboard: ${text}`) : L("Буфер пуст.", "The clipboard is empty."));
       } catch (e) {
         reply(String(e), "error");
       }
@@ -981,16 +989,16 @@ async function execute(intent: Intent): Promise<void> {
     case "log": {
       const entries = await invoke<LogEntry[]>("get_log", { limit: 50 });
       if (entries.length === 0) {
-        reply("Журнал пуст.");
+        reply(L("Журнал пуст.", "The log is empty."));
       } else {
         const lines = entries.map((e) => {
-          const who = e.kind === "user" ? "Вы" : "АРТУС";
+          const who = e.kind === "user" ? L("Вы", "You") : L("АРТУС", "ARTUS");
           const mark = e.ok ? "✓" : "✗";
           const det = e.detail ? `  [${e.detail}]` : "";
           return `${e.ts}  ${mark} ${who}: ${e.text}${det}`;
         });
-        addMsg("artus", `Журнал (${entries.length}, свежие сверху):\n\n${lines.join("\n")}`);
-        speak(`В журнале ${entries.length} записей`);
+        addMsg("artus", L(`Журнал (${entries.length}, свежие сверху):\n\n${lines.join("\n")}`, `Log (${entries.length}, newest first):\n\n${lines.join("\n")}`));
+        speak(L(`В журнале ${entries.length} записей`, `${entries.length} entries in the log`));
       }
       break;
     }
@@ -1000,7 +1008,7 @@ async function execute(intent: Intent): Promise<void> {
       try {
         const apps = await invoke<unknown[]>("scan_apps");
         appsOffset = 0;
-        reply(`Пересканировал: ${apps.length} программ в индексе.`, "ok");
+        reply(L(`Пересканировал: ${apps.length} программ в индексе.`, `Rescanned: ${apps.length} programs in the index.`), "ok");
       } catch (e) {
         handleAppsError(e);
       } finally { typing(false); }
@@ -1008,6 +1016,9 @@ async function execute(intent: Intent): Promise<void> {
 
     case "clear":
       chat.innerHTML = "";
+      // прогресс подготовки указывал на отвязанный узел: сбрасываем,
+      // иначе скачивание модели после «очисти чат» шло «в никуда»
+      llmProgressEl = null;
       break;
 
     case "exit":
@@ -1016,7 +1027,7 @@ async function execute(intent: Intent): Promise<void> {
       setTimeout(() => {
         getCurrentWindow()
           .close()
-          .catch((e) => reply(`Не смог закрыться: ${e}`, "error"));
+          .catch((e) => reply(L(`Не смог закрыться: ${e}`, `Couldn't close: ${e}`), "error"));
       }, 1500);
       break;
 
@@ -1035,9 +1046,9 @@ async function execute(intent: Intent): Promise<void> {
           mark: "like",
           ts: Date.now(),
         }).catch(() => {});
-        reply("Спасибо — запомнил, в следующий раз сделаю без раздумий.", "ok");
+        reply(L("Спасибо — запомнил, в следующий раз сделаю без раздумий.", "Thanks — remembered, next time I'll do it without hesitation."), "ok");
       } else {
-        reply("Нечего запоминать — оцените ответ кнопкой 👍 под сообщением.");
+        reply(L("Нечего запоминать — оцените ответ кнопкой 👍 под сообщением.", "Nothing to remember — rate the reply with the 👍 button under the message."));
       }
       break;
 
@@ -1051,9 +1062,9 @@ async function execute(intent: Intent): Promise<void> {
           mark: "dislike",
           ts: Date.now(),
         }).catch(() => {});
-        reply("Отметил как ошибку. Напишите, как было надо правильно — и поставьте 👍 под новым ответом.", "", "Отметил как ошибку");
+        reply(L("Отметил как ошибку. Напишите, как было надо правильно — и поставьте 👍 под новым ответом.", "Marked as an error. Write how it should have been done — and give 👍 to the new answer."), "", L("Отметил как ошибку", "Marked as an error"));
       } else {
-        reply("Нечего оценивать — предыдущей команды не было.");
+        reply(L("Нечего оценивать — предыдущей команды не было.", "Nothing to rate — there was no previous command."));
       }
       break;
 
@@ -1142,7 +1153,7 @@ async function handleUserText(text: string): Promise<void> {
       const retry = skills.skillMatch(fixed) ?? parse(fixed);
       if (retry.kind !== "unknown") {
         intent = retry;
-        addMsg("artus", `Понял как: «${fixed}»`, "progress");
+        addMsg("artus", L(`Понял как: «${fixed}»`, `Understood as: «${fixed}»`), "progress");
       }
     }
   }
@@ -1152,7 +1163,7 @@ async function handleUserText(text: string): Promise<void> {
     const hit = await memoryLookup(text).catch(() => null);
     if (hit) {
       final = { kind: hit.kind as Intent["kind"], params: hit.params ?? {}, reply: "" };
-      addMsg("artus", "Уже выучено — делаю как вы показали 👍", "progress");
+      addMsg("artus", L("Уже выучено — делаю как вы показали 👍", "Already learned — doing it as you showed 👍"), "progress");
     }
   }
   // Умный режим: нераспознанное уходит в локальную LLM
@@ -1212,14 +1223,16 @@ async function micStart(): Promise<void> {
   if ($("btnMic").classList.contains("recording")) return;
   $("btnMic").classList.add("recording");
   setState("listening");
-  setStatus(settings.sttUrl ? "слушаю…" : "слушаю… (офлайн, нажмите ещё раз, чтобы отправить)");
+  setStatus(settings.sttUrl
+    ? L("слушаю…", "listening…")
+    : L("слушаю… (офлайн, нажмите ещё раз, чтобы отправить)", "listening… (offline, press again to send)"));
   if (settings.sttUrl) {
     try {
       await mic.start(settings.micDevice || undefined);
     } catch {
       $("btnMic").classList.remove("recording");
       setState("idle");
-      reply("Нет доступа к микрофону. Проверьте, что он включён, и выберите устройство в настройках (⚙).", "error");
+      reply(L("Нет доступа к микрофону. Проверьте, что он включён, и выберите устройство в настройках (⚙).", "No microphone access. Check that it's enabled and choose the device in settings (⚙)."), "error");
     }
   } else {
     try {
@@ -1231,7 +1244,7 @@ async function micStart(): Promise<void> {
     } catch (e) {
       $("btnMic").classList.remove("recording");
       setState("idle");
-      reply(`Локальное распознавание не запустилось: ${e}`, "error");
+      reply(L(`Локальное распознавание не запустилось: ${e}`, `Local recognition failed to start: ${e}`), "error");
     }
   }
 }
@@ -1239,7 +1252,7 @@ async function micStart(): Promise<void> {
 async function micStop(): Promise<void> {
   if (!$("btnMic").classList.contains("recording")) return;
   $("btnMic").classList.remove("recording");
-  setStatus("распознаю речь…");
+  setStatus(L("распознаю речь…", "recognizing speech…"));
   setState("thinking");
   if (settings.sttUrl) {
     try {
@@ -1249,12 +1262,12 @@ async function micStop(): Promise<void> {
       } else {
         setState("idle");
         setStatus(L("готов", "ready"));
-        reply("Не расслышал. Попробуйте ещё раз.");
+        reply(L("Не расслышал. Попробуйте ещё раз.", "I didn't catch that. Try again."));
       }
     } catch (e) {
       setState("error", 2600);
       setStatus(L("готов", "ready"));
-      reply(`Ошибка распознавания: ${e}`, "error");
+      reply(L(`Ошибка распознавания: ${e}`, `Recognition error: ${e}`), "error");
     }
   } else {
     try {
@@ -1264,12 +1277,12 @@ async function micStop(): Promise<void> {
       } else {
         setState("idle");
         setStatus(L("готов", "ready"));
-        reply("Не расслышал. Зажмите 🎙 и говорите чуть дольше.", "error");
+        reply(L("Не расслышал. Зажмите 🎙 и говорите чуть дольше.", "I didn't catch that. Hold 🎙 and speak a bit longer."), "error");
       }
     } catch (e) {
       setState("error", 2600);
       setStatus(L("готов", "ready"));
-      reply(`Ошибка распознавания: ${e}`, "error");
+      reply(L(`Ошибка распознавания: ${e}`, `Recognition error: ${e}`), "error");
     }
   }
 }
@@ -1314,14 +1327,14 @@ $("btnTts").addEventListener("click", (e) => {
   saveSettings(settings);
   const btn = e.currentTarget as HTMLElement;
   btn.classList.toggle("active", settings.ttsMode !== "off");
-  btn.title = `Озвучка: ${settings.ttsMode === "piper" ? "локальная" : settings.ttsMode === "edge" ? "Джарвис (онлайн)" : "выключена"}`;
+  btn.title = L(`Озвучка: ${settings.ttsMode === "piper" ? "локальная" : settings.ttsMode === "edge" ? "Джарвис (онлайн)" : "выключена"}`, `Voice: ${settings.ttsMode === "piper" ? "local" : settings.ttsMode === "edge" ? "Jarvis (online)" : "off"}`);
   if (settings.ttsMode === "off") stopSpeaking();
 });
 
 /** Заполнить форму настроек текущими значениями. */
 function fillSettingsForm(): void {
   $<HTMLInputElement>("setSttUrl").value = settings.sttUrl;
-  $<HTMLInputElement>("setSttKey").value = settings.sttKey;
+  $<HTMLInputElement>("setSttKey").value = getSecret("sttKey"); // ключ — из DPAPI-хранилища
   $<HTMLInputElement>("setSerial").value = settings.phoneSerial;
   $<HTMLInputElement>("setCity").value = settings.city;
   $<HTMLSelectElement>("setTtsMode").value = settings.ttsMode;
@@ -1331,9 +1344,16 @@ function fillSettingsForm(): void {
   $<HTMLInputElement>("setNotifsSpeak").checked = settings.notifsSpeak;
   $<HTMLInputElement>("setMusicDir").value = settings.musicDir;
   $<HTMLInputElement>("setHaUrl").value = settings.haUrl;
-  $<HTMLInputElement>("setHaToken").value = settings.haToken;
+  $<HTMLInputElement>("setHaToken").value = getSecret("haToken"); // токен — из DPAPI-хранилища
   $<HTMLSelectElement>("setSpeechRate").value = String(settings.speechRate);
-  $<HTMLSelectElement>("setSpeechVolume").value = String(settings.speechVolume);
+  // точная громкость — ползунки 0–100% (обычная и шёпот)
+  const vol = Math.round(settings.speechVolume * 100);
+  $<HTMLInputElement>("setSpeechVolume").value = String(vol);
+  $("setSpeechVolumeVal").textContent = `${vol}%`;
+  const wv = Math.round((settings.whisperVolume ?? 0.2) * 100);
+  $<HTMLInputElement>("setWhisperVolume").value = String(wv);
+  $("setWhisperVolumeVal").textContent = `${wv}%`;
+  $<HTMLSelectElement>("setUiLang").value = settings.uiLang;
   void fillMicDevices();
   $<HTMLSelectElement>("setSttModel").value = settings.sttModel;
   $<HTMLInputElement>("setSttGpu").checked = settings.sttGpu;
@@ -1355,7 +1375,7 @@ function fillSettingsForm(): void {
     const ok = files.filter((f) => !f.error && !f.disabled).length;
     const bad = files.filter((f) => f.error).length;
     $("skillsStatus").textContent = files.length
-      ? `Файлов навыков: ${files.length} (рабочих ${ok}${bad ? `, с ошибками ${bad}` : ""}).`
+      ? L(`Файлов навыков: ${files.length} (рабочих ${ok}${bad ? `, с ошибками ${bad}` : ""}).`, `Skill files: ${files.length} (working ${ok}${bad ? `, with errors ${bad}` : ""}).`)
       : L("Навыков нет — создайте пример.", "No skills yet — create the sample.");
   });
 }
@@ -1363,6 +1383,27 @@ function fillSettingsForm(): void {
 // Настройки открываются отдельным окном («открой свои настройки» или ⚙)
 $("btnSettings").addEventListener("click", () => {
   void invoke("open_settings").catch(() => {});
+});
+
+// живые подписи ползунков громкости (точная настройка 0–100%)
+$<HTMLInputElement>("setSpeechVolume").addEventListener("input", () => {
+  $("setSpeechVolumeVal").textContent = `${$<HTMLInputElement>("setSpeechVolume").value}%`;
+});
+$<HTMLInputElement>("setWhisperVolume").addEventListener("input", () => {
+  $("setWhisperVolumeVal").textContent = `${$<HTMLInputElement>("setWhisperVolume").value}%`;
+});
+
+// ручной выбор языка интерфейса: применяется сразу, рассылается всем окнам
+$<HTMLSelectElement>("setUiLang").addEventListener("change", (e) => {
+  const lang = (e.currentTarget as HTMLSelectElement).value === "en" ? "en" : "ru";
+  if (loadSettings().uiLang === lang) return;
+  const fresh = loadSettings();
+  fresh.uiLang = lang;
+  saveSettings(fresh);
+  resetLangCache();
+  syncBackendLang();
+  applyStaticI18n();
+  void import("@tauri-apps/api/event").then(({ emit }) => emit("ui-lang"));
 });
 
 // В окне настроек панель видна сразу и заполнена текущими значениями;
@@ -1374,16 +1415,18 @@ if (IS_SETTINGS) {
     $<HTMLElement>("helpPanel").classList.remove("hidden");
   } else {
     settingsPanel.classList.remove("hidden");
-    fillSettingsForm();
+    // форма ждёт кэш секретов: initSecrets асинхронен, поля ключей заполняются
+    // из DPAPI-хранилища после его загрузки
+    void initSecrets().then(() => fillSettingsForm());
   }
 }
 
 const VOICE_LABELS: Record<string, string> = {
-  "ru_RU-denis-medium": "Денис (мужской)",
-  "ru_RU-dmitri-medium": "Дмитрий (мужской)",
-  "ru_RU-irina-medium": "Ирина (женский)",
-  "ru_RU-ruslan-medium": "Руслан (мужской)",
-  "en_US-ryan-medium": "Ryan — English (мужской)",
+  "ru_RU-denis-medium": L("Денис (мужской)", "Denis (male)"),
+  "ru_RU-dmitri-medium": L("Дмитрий (мужской)", "Dmitri (male)"),
+  "ru_RU-irina-medium": L("Ирина (женский)", "Irina (female)"),
+  "ru_RU-ruslan-medium": L("Руслан (мужской)", "Ruslan (male)"),
+  "en_US-ryan-medium": L("Ryan — English (мужской)", "Ryan — English (male)"),
 };
 
 /** Голоса, показываемые в списке всегда (при отсутствии скачаются). */
@@ -1404,7 +1447,7 @@ function fillPiperVoices(): Promise<void> {
       const all = [...new Set([...installed, ...KNOWN_PIPER_VOICES])].sort();
       sel.innerHTML = "";
       if (!all.length) {
-        sel.innerHTML = '<option value="">голоса не установлены</option>';
+        sel.innerHTML = `<option value="">${L("голоса не установлены", "no voices installed")}</option>`;
         return;
       }
       for (const v of all) {
@@ -1412,7 +1455,7 @@ function fillPiperVoices(): Promise<void> {
         opt.value = v;
         const base = v.replace(/\.onnx$/i, "");
         const missing = !installed.includes(v);
-        opt.textContent = (VOICE_LABELS[base] ?? base) + (missing ? " — скачается при сохранении" : "");
+        opt.textContent = (VOICE_LABELS[base] ?? base) + (missing ? L(" — скачается при сохранении", " — will download on save") : "");
         sel.appendChild(opt);
       }
       // выбранный голос мог быть удалён из папки — тогда не подставляем мёртвое значение
@@ -1458,7 +1501,7 @@ async function fillLlmModels(): Promise<void> {
     const opt = document.createElement("option");
     opt.value = m.id;
     opt.dataset.custom = "1";
-    opt.textContent = `${friendlyModelName(m.file)} — своя, ${m.size_mb} МБ`;
+    opt.textContent = L(`${friendlyModelName(m.file)} — своя, ${m.size_mb} МБ`, `${friendlyModelName(m.file)} — custom, ${m.size_mb} MB`);
     sel.appendChild(opt);
   }
   // выбранная модель могла быть пользовательской — восстановим выбор
@@ -1473,8 +1516,8 @@ $("setLlmModelsReload").addEventListener("click", () => {
     const customCount = sel.querySelectorAll("option[data-custom]").length;
     reply(
       customCount
-        ? `Нашёл ${customCount} сво${customCount === 1 ? "ю модель" : "и модели"} — в списке выбора.`
-        : "Своих моделей в папке нет. Положите .gguf и нажмите ещё раз.",
+        ? L(`Нашёл ${customCount} сво${customCount === 1 ? "ю модель" : "и модели"} — в списке выбора.`, customCount === 1 ? `Found ${customCount} custom model — it's in the selection list.` : `Found ${customCount} custom models — they're in the selection list.`)
+        : L("Своих моделей в папке нет. Положите .gguf и нажмите ещё раз.", "No custom models in the folder. Put a .gguf there and press again."),
       "ok",
     );
   });
@@ -1482,7 +1525,7 @@ $("setLlmModelsReload").addEventListener("click", () => {
 $("setMemClear").addEventListener("click", () => {
   settingsPanel.classList.add("hidden");
   void memoryClear()
-    .then(() => reply("Выученное забыл — начинаю с чистой памяти.", "ok"))
+    .then(() => reply(L("Выученное забыл — начинаю с чистой памяти.", "Forgot what I learned — starting with a clean slate."), "ok"))
     .catch((e) => reply(String(e), "error"));
 });
 
@@ -1512,12 +1555,12 @@ function renderSkillSettings(): void {
 async function renderFacts(): Promise<void> {
   const count = await invoke<number>("facts_count").catch(() => 0);
   $("factsCount").textContent = count
-    ? `В постоянной памяти ${count} факт${count === 1 ? "" : count < 5 ? "а" : "ов"}.`
+    ? L(`В постоянной памяти ${count} факт${count === 1 ? "" : count < 5 ? "а" : "ов"}.`, `Long-term memory has ${count} facts.`)
     : L("Постоянная память пуста — скажите «запомни …».", "Long-term memory is empty — say «remember …».");
 }
 $("setFactsClear").addEventListener("click", () => {
   void invoke("facts_clear")
-    .then(() => reply("Постоянную память очистил.", "ok"))
+    .then(() => reply(L("Постоянную память очистил.", "Long-term memory cleared."), "ok"))
     .catch((e) => reply(String(e), "error"))
     .finally(() => void renderFacts());
 });
@@ -1542,13 +1585,13 @@ function renderCommands(): void {
     const startCb = document.createElement("input");
     startCb.type = "checkbox";
     startCb.checked = c.startup;
-    startCb.title = "Выполнять при запуске АРТУСА";
+    startCb.title = L("Выполнять при запуске АРТУСА", "Run when ARTUS starts");
     startCb.addEventListener("change", () => skills.setStartup(c.name, startCb.checked));
     startLabel.appendChild(startCb);
-    startLabel.appendChild(document.createTextNode(" при старте"));
+    startLabel.appendChild(document.createTextNode(L(" при старте", " at startup")));
     const del = document.createElement("button");
     del.textContent = "✕";
-    del.title = "Удалить команду";
+    del.title = L("Удалить команду", "Delete command");
     del.addEventListener("click", () => {
       skills.deleteCommand(c.name);
       renderCommands();
@@ -1563,7 +1606,7 @@ async function renderRemote(): Promise<void> {
   try {
     const st = await invoke<{ running: boolean; url_with_token: string }>("remote_status");
     $("remoteStatus").textContent = st.running ? L("Пульт работает.", "Remote is running.") : L("Пульт выключен.", "Remote is off.");
-    $("remoteUrl").textContent = st.running && st.url_with_token ? `Ссылка для телефона: ${st.url_with_token}` : "";
+    $("remoteUrl").textContent = st.running && st.url_with_token ? L(`Ссылка для телефона: ${st.url_with_token}`, `Phone link: ${st.url_with_token}`) : "";
   } catch {
     $("remoteStatus").textContent = L("Пульт выключен.", "Remote is off.");
   }
@@ -1573,14 +1616,14 @@ $("setRemoteToggle").addEventListener("click", () => {
     const st = await invoke<{ running: boolean }>("remote_status").catch(() => ({ running: false }));
     if (st.running) {
       await invoke("remote_stop");
-      reply("Пульт остановил.", "ok");
+      reply(L("Пульт остановил.", "Remote stopped."), "ok");
     } else {
       const res = await invoke<{ url_with_token: string }>("remote_start").catch((e) => {
-        reply(`Пульт не запустился: ${e}`, "error");
+        reply(L(`Пульт не запустился: ${e}`, `Remote failed to start: ${e}`), "error");
         return null;
       });
       if (res?.url_with_token) {
-        reply("Пульт запущен — ссылка в настройках, откройте её на телефоне.", "ok");
+        reply(L("Пульт запущен — ссылка в настройках, откройте её на телефоне.", "Remote started — the link is in settings, open it on your phone."), "ok");
       }
     }
     await renderRemote();
@@ -1591,9 +1634,9 @@ $("setRemoteToggle").addEventListener("click", () => {
 async function renderDocs(): Promise<void> {
   try {
     const st = await invoke<{ files: number; chunks: number; dir: string }>("docs_status");
-    $("docsStatusText").textContent = `${st.files} файлов, ${st.chunks} чанков.\n${st.dir}`;
+    $("docsStatusText").textContent = L(`${st.files} файлов, ${st.chunks} чанков.\n${st.dir}`, `${st.files} files, ${st.chunks} chunks.\n${st.dir}`);
   } catch {
-    $("docsStatusText").textContent = "Библиотека не индексирована.";
+    $("docsStatusText").textContent = L("Библиотека не индексирована.", "The library is not indexed.");
   }
 }
 $("setDocsOpen").addEventListener("click", () => void invoke("docs_open_dir").catch(() => {}));
@@ -1602,7 +1645,7 @@ $("setDocsReindex").addEventListener("click", () => {
     try {
       await invoke("docs_index_clear");
       const res = await invoke<{ files: unknown[]; chunks: number }>("docs_reindex");
-      reply(`Библиотека: ${res.files.length} файлов, ${res.chunks} чанков.`, "ok");
+      reply(L(`Библиотека: ${res.files.length} файлов, ${res.chunks} чанков.`, `Library: ${res.files.length} files, ${res.chunks} chunks.`), "ok");
     } catch (e) {
       reply(String(e), "error");
     }
@@ -1614,20 +1657,25 @@ $("setDocsReindex").addEventListener("click", () => {
 $("setSkillsOpen").addEventListener("click", () => void invoke("skills_open_dir").catch(() => {}));
 $("setSkillsSample").addEventListener("click", () => {
   void invoke<string>("skills_create_sample")
-    .then((p) => reply(`Пример навыка создал: ${p}`, "ok"))
+    .then((p) => reply(L(`Пример навыка создал: ${p}`, `Sample skill created: ${p}`), "ok"))
     .catch((e) => reply(String(e), "error"));
 });
 $("setSkillsReload").addEventListener("click", () => {
   void skills.reloadTomlSkills().then((r) => {
-    $("skillsStatus").textContent = `Навыков подключено: ${r.ok}${r.errors.length ? `, ошибок: ${r.errors.length}` : ""}`;
-    reply(`Навыки перечитал: рабочих ${r.ok}${r.errors.length ? `, с ошибками ${r.errors.length}` : ""}.`, "ok");
+    $("skillsStatus").textContent = L(`Навыков подключено: ${r.ok}${r.errors.length ? `, ошибок: ${r.errors.length}` : ""}`, `Skills loaded: ${r.ok}${r.errors.length ? `, errors: ${r.errors.length}` : ""}`);
+    reply(L(`Навыки перечитал: рабочих ${r.ok}${r.errors.length ? `, с ошибками ${r.errors.length}` : ""}.`, `Skills reloaded: working ${r.ok}${r.errors.length ? `, with errors ${r.errors.length}` : ""}.`), "ok");
+    if (IS_SETTINGS) {
+      // реестр навыков — модуль-массив КОНКРЕТНОГО окна: перечитывать надо
+      // и в главном окне, иначе «Перечитать навыки» из ⚙ было холостой
+      void import("@tauri-apps/api/event").then(({ emit }) => emit("skills-reloaded"));
+    }
   });
 });
 $("setRescan").addEventListener("click", () => {
   settingsPanel.classList.add("hidden");
   typing(true);
   invoke<unknown[]>("scan_apps")
-    .then((apps) => reply(`Пересканировал: ${apps.length} программ.`, "ok"))
+    .then((apps) => reply(L(`Пересканировал: ${apps.length} программ.`, `Rescanned: ${apps.length} programs.`), "ok"))
     .catch((e) => handleAppsError(e))
     .finally(() => typing(false));
 });
@@ -1637,12 +1685,20 @@ $<HTMLInputElement>("setScan").addEventListener("change", (e) => {
     .then((apps) => {
       reply(
         allowed
-          ? `Сканирование разрешено. Собрал индекс: ${apps} программ.`
-          : "Сканирование программ отключено.",
+          ? L(`Сканирование разрешено. Собрал индекс: ${apps} программ.`, `Scanning allowed. Built the index: ${apps} programs.`)
+          : L("Сканирование программ отключено.", "Program scanning is off."),
       );
     })
     .catch((err) => reply(String(err), "error"));
 });
+/** Ползунок «0–100» → доля 0..1. 0% валиден (Math.trunc от «0» не подменяется
+ *  дефолтом через ||), дефолт — только для NaN/пустого значения. */
+function clampPct(raw: string, fallbackPct: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || raw.trim() === "") return fallbackPct / 100;
+  return Math.min(100, Math.max(0, n)) / 100;
+}
+
 $("setSave").addEventListener("click", () => {
   const sttModel = $<HTMLSelectElement>("setSttModel").value;
   const sttGpu = $<HTMLInputElement>("setSttGpu").checked;
@@ -1653,46 +1709,49 @@ $("setSave").addEventListener("click", () => {
       const need = statuses.find((m) => m.id === sttModel && !m.downloaded);
       if (need) {
         typing(true);
-        llmProgress(`Скачиваю модель распознавания (${sttModel})… 0%`);
+        llmProgress(L(`Скачиваю модель распознавания (${sttModel})… 0%`, `Downloading the recognition model (${sttModel})… 0%`));
         const off = await listen<{ id: string; percent: number }>("stt-dl", (e) => {
           if (e.payload.id === sttModel) {
-            llmProgress(`Скачиваю модель распознавания (${sttModel})… ${e.payload.percent}%`);
+            llmProgress(L(`Скачиваю модель распознавания (${sttModel})… ${e.payload.percent}%`, `Downloading the recognition model (${sttModel})… ${e.payload.percent}%`));
           }
         });
         try {
           await invoke("stt_download_model", { id: sttModel });
           llmProgressDone();
-          reply(`Модель распознавания «${sttModel}» скачана.`, "ok");
+          reply(L(`Модель распознавания «${sttModel}» скачана.`, `Recognition model «${sttModel}» downloaded.`), "ok");
         } finally {
           off();
         }
       }
     } catch (e) {
       llmProgressDone();
-      reply(`Не смог скачать модель распознавания: ${e}. Оставил прежнюю.`, "error");
+      reply(L(`Не смог скачать модель распознавания: ${e}. Оставил прежнюю.`, `Couldn't download the recognition model: ${e}. Keeping the previous one.`), "error");
     }
     settings = {
+      // базой берём СВЕЖЕЕ состояние из хранилища: пока окно ⚙ открыто,
+      // голосом могли изменить шёпот/язык/уведомления — снимок на момент
+      // открытия окна затирал бы эти изменения
+      ...loadSettings(),
       sttUrl: $<HTMLInputElement>("setSttUrl").value.trim(),
-      sttKey: $<HTMLInputElement>("setSttKey").value.trim(),
       phoneSerial: $<HTMLInputElement>("setSerial").value.trim(),
       city: $<HTMLInputElement>("setCity").value.trim(),
       ttsMode: $<HTMLSelectElement>("setTtsMode").value as Settings["ttsMode"],
       speechRate: Number($<HTMLSelectElement>("setSpeechRate").value) || 1,
-      speechVolume: Number($<HTMLSelectElement>("setSpeechVolume").value ?? 1) || 1,
+      // ползунки: 0% валиден — «|| дефолт» превратил бы ноль в дефолт
+      speechVolume: clampPct($<HTMLInputElement>("setSpeechVolume").value, 70),
+      whisperVolume: clampPct($<HTMLInputElement>("setWhisperVolume").value, 20),
+      uiLang: $<HTMLSelectElement>("setUiLang").value === "en" ? "en" : "ru",
       speechVolumeMigrated: true,
       micDevice: $<HTMLSelectElement>("setMic").value,
       tts: true,
       neuralTts: true,
-      piperVoice: $<HTMLSelectElement>("setPiperVoice").value || settings.piperVoice,
+      piperVoice: $<HTMLSelectElement>("setPiperVoice").value || loadSettings().piperVoice,
       wakeMode: $<HTMLInputElement>("setWake").checked,
       bargeIn: $<HTMLInputElement>("setBargeIn").checked,
       nightWhisper: $<HTMLInputElement>("setNightWhisper").checked,
       notifsSpeak: $<HTMLInputElement>("setNotifsSpeak").checked,
       musicDir: $<HTMLInputElement>("setMusicDir").value.trim(),
       haUrl: $<HTMLInputElement>("setHaUrl").value.trim(),
-      haToken: $<HTMLInputElement>("setHaToken").value.trim(),
-      answerLang: settings.answerLang,
-      uiLang: settings.uiLang,
       llmMode: $<HTMLSelectElement>("setLlmMode").value as Settings["llmMode"],
       llmEngine: $<HTMLSelectElement>("setLlmEngine").value as Settings["llmEngine"],
       llmModel: $<HTMLSelectElement>("setLlmModel").value,
@@ -1700,6 +1759,9 @@ $("setSave").addEventListener("click", () => {
       sttGpu,
       sileroVoice: $<HTMLSelectElement>("setSileroVoice").value || "baya",
     };
+    // ключи — в DPAPI-хранилище, НЕ в localStorage
+    void setSecret("sttKey", $<HTMLInputElement>("setSttKey").value.trim());
+    void setSecret("haToken", $<HTMLInputElement>("setHaToken").value.trim());
     saveSettings(settings);
     if (IS_SETTINGS) {
       // главное окно перечитает настройки, подготовит движок/wake, подтвердит
@@ -1726,18 +1788,20 @@ function applySettingsSideEffects(): void {
       const installed = await invoke<string[]>("piper_voices");
       if (installed.includes(settings.piperVoice)) return;
       typing(true);
-      const el = addMsg("artus", `Скачиваю голос Piper ${settings.piperVoice}… 0%`, "progress");
+      const el = addMsg("artus", L(`Скачиваю голос Piper ${settings.piperVoice}… 0%`, `Downloading the Piper voice ${settings.piperVoice}… 0%`), "progress");
       const off = await listen<{ pct: number }>("piper-dl", (e) => {
-        el.textContent = `Скачиваю голос Piper ${settings.piperVoice}… ${e.payload.pct}%`;
+        el.textContent = L(`Скачиваю голос Piper ${settings.piperVoice}… ${e.payload.pct}%`, `Downloading the Piper voice ${settings.piperVoice}… ${e.payload.pct}%`);
       });
       try {
         await invoke("piper_download_voice", { name: settings.piperVoice });
         el.classList.remove("progress");
-        el.textContent = `Голос ${settings.piperVoice} установлен.`;
+        el.textContent = L(`Голос ${settings.piperVoice} установлен.`, `Voice ${settings.piperVoice} installed.`);
+        // кэш «Piper en недоступен» сбрасываем: голос мог докачаться в этом же сеансе
+        resetPiperEnCache();
         logChat("artus", `Голос Piper установлен: ${settings.piperVoice}`, true, "piper:voice");
       } catch (e) {
         el.classList.remove("progress");
-        el.textContent = `Голос Piper не скачался: ${e}`;
+        el.textContent = L(`Голос Piper не скачался: ${e}`, `Piper voice download failed: ${e}`);
         logChat("artus", `Голос Piper: ошибка скачивания (${e})`, false, "piper:voice");
       } finally {
         off();
@@ -1753,7 +1817,7 @@ function applySettingsSideEffects(): void {
     void ensureLlmReady(settings.llmModel, settings.llmEngine, llmProgress)
       .then(() => {
         llmProgressDone();
-        reply("Умный режим готов: движок и модель на месте, всё работает офлайн.", "ok");
+        reply(L("Умный режим готов: движок и модель на месте, всё работает офлайн.", "Smart mode is ready: the engine and model are in place, everything works offline."), "ok");
       })
       .catch((e) => {
         llmProgressDone();
@@ -1776,6 +1840,14 @@ function applySettingsSideEffects(): void {
 // ── Голосовая активация (wake word «Артус») ──────────────────────────────
 $<HTMLInputElement>("setWake").addEventListener("change", (e) => {
   const on = (e.currentTarget as HTMLInputElement).checked;
+  if (IS_SETTINGS) {
+    // окно настроек НЕ запускает движок (главное окно применит через
+    // settings-changed) и НЕ сохраняет весь свой снимок настроек — только поле
+    const fresh = loadSettings();
+    fresh.wakeMode = on;
+    saveSettings(fresh);
+    return;
+  }
   settings.wakeMode = on;
   saveSettings(settings);
   if (on) {
@@ -1785,7 +1857,7 @@ $<HTMLInputElement>("setWake").addEventListener("change", (e) => {
       model: settings.sttModel,
       gpu: settings.sttGpu,
     })
-      .then(() => reply("Слушаю по имени. Скажите: «Артус, который час» — и не трогайте клавиатуру.", "ok"))
+      .then(() => reply(L("Слушаю по имени. Скажите: «Артус, который час» — и не трогайте клавиатуру.", "Listening for my name. Say: «Artus, what time is it» — and don't touch the keyboard."), "ok"))
       .catch((err) => {
         reply(String(err), "error");
         settings.wakeMode = false;
@@ -1795,7 +1867,7 @@ $<HTMLInputElement>("setWake").addEventListener("change", (e) => {
       .finally(() => typing(false));
   } else {
     void invoke("stt_stop").catch(() => {});
-    reply("Голосовая активация выключена.");
+    reply(L("Голосовая активация выключена.", "Wake word is off."));
   }
 });
 
@@ -1809,7 +1881,7 @@ if (!IS_SETTINGS) {
       setState("listening", 10000);
       // голосовое подтверждение активации; после озвучки возвращаем «слушаю»
       // (speak на время реплики глушит микрофон — антиэхо)
-      void speak("Слушаю").then(() => setState("listening", 10000));
+      void speak(L("Слушаю", "Listening")).then(() => setState("listening", 10000));
     } else if (p.type === "bargein") {
       // перебивание: пользователь заговорил громче озвучки — замолкаем
       // и дослушиваем команду (wake-движок уже в режиме «команда»)
@@ -1819,9 +1891,11 @@ if (!IS_SETTINGS) {
     } else if (p.type === "command" && p.text) {
       handleUserTextQueued(p.text);
     } else if (p.type === "muted") {
-      reply(p.muted ? "Прослушивание приостановлено. Ctrl+Alt+M — продолжить." : "Снова слушаю по имени.");
+      reply(p.muted
+        ? L("Прослушивание приостановлено. Ctrl+Alt+M — продолжить.", "Listening paused. Ctrl+Alt+M to resume.")
+        : L("Снова слушаю по имени.", "Listening for my name again."));
     } else if (p.type === "error") {
-      reply(`Голосовая активация: ${p.message ?? "ошибка"}`, "error");
+      reply(L(`Голосовая активация: ${p.message ?? "ошибка"}`, `Wake word: ${p.message ?? "error"}`), "error");
       settings.wakeMode = false;
       saveSettings(settings);
       $<HTMLInputElement>("setWake").checked = false;
@@ -1845,13 +1919,13 @@ $("confirmNo").addEventListener("click", () => resolveConfirm(false));
 $("permAllow").addEventListener("click", () => {
   hidePermissionDialog();
   void invoke("set_apps_permission", { allowed: true }).then((apps) => {
-    reply(`Принято. Собрал индекс: ${apps} программ — теперь я могу запускать их по названию.`, "ok");
+    reply(L(`Принято. Собрал индекс: ${apps} программ — теперь я могу запускать их по названию.`, `Done. Built the index: ${apps} programs — now I can launch them by name.`), "ok");
   }).catch((e) => reply(String(e), "error"));
 });
 $("permDeny").addEventListener("click", () => {
   hidePermissionDialog();
   void invoke("set_apps_permission", { allowed: false }).catch(() => {});
-  reply("Хорошо, ограничусь системными программами. Разрешение можно дать позже в настройках (⚙).");
+  reply(L("Хорошо, ограничусь системными программами. Разрешение можно дать позже в настройках (⚙).", "Fine, I'll stick to system programs. You can grant permission later in settings (⚙)."));
 });
 
 // Подсказки-чипы
@@ -1885,8 +1959,20 @@ if (!IS_SETTINGS) {
   void skills.reloadTomlSkills().then((r) => {
     for (const err of r.errors) console.warn("навык:", err);
   });
-  // команды с автозапуском (этап 8) — чуть позже старта, когда всё поднялось
-  setTimeout(() => skills.runStartupCommands((i) => execute(i)), 4000);
+  // «Перечитать навыки» из окна настроек: реестр — модуль-массив конкретного
+  // окна, главное окно должно перечитать само
+  void listen("skills-reloaded", () => {
+    void skills.reloadTomlSkills();
+  });
+  // команды с автозапуском (этап 8) — чуть позже старта, когда всё поднялось.
+  // Идут через общую очередь фраз: параллельно с первой командой пользователя
+  // они затирали бы lastArtus/pendingOptions, а исключение execute оставалось
+  // бы необработанным
+  setTimeout(() => {
+    userTaskQueue = userTaskQueue
+      .then(() => skills.runStartupCommands((i) => execute(i)))
+      .catch((e) => reportJsError("startup-commands", e));
+  }, 4000);
 }
 
 applyStaticI18n(); // этап 33: статические подписи ⚙ на языке интерфейса
@@ -1919,7 +2005,7 @@ if (!IS_SETTINGS) {
       model: settings.sttModel,
       gpu: settings.sttGpu,
     }).catch((e) => {
-      reply(`Голосовая активация не запустилась: ${e}`, "error");
+      reply(L(`Голосовая активация не запустилась: ${e}`, `Wake word failed to start: ${e}`), "error");
       settings.wakeMode = false;
       saveSettings(settings);
     });

@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::util::{data_dir, CreationFlags};
+use crate::{tr, trf};
 
 const DEFAULT_VOICE: &str = "ru_RU-denis-medium.onnx";
 
@@ -88,10 +89,10 @@ fn synthesize_blocking(
 ) -> Result<Vec<u8>, String> {
     let (exe, model) = piper_paths(app, voice);
     if !exe.exists() {
-        return Err("Piper не установлен (нет piper.exe)".into());
+        return Err(tr!("Piper не установлен (нет piper.exe)", "Piper is not installed (piper.exe is missing)").into());
     }
     if !model.exists() {
-        return Err("Голосовая модель Piper не найдена".into());
+        return Err(tr!("Голосовая модель Piper не найдена", "Piper voice model not found").into());
     }
 
     // length-scale обратно пропорционален скорости: 1.25× → 0.8
@@ -111,65 +112,88 @@ fn synthesize_blocking(
         .stderr(Stdio::null())
         .creation_flags(0x08000000)
         .spawn()
-        .map_err(|e| format!("запуск piper: {e}"))?;
+        .map_err(|e| trf!("запуск piper: {e}", "failed to start piper: {e}"))?;
     // Job Object: при падении АРТУСА процесс убьётся ядром Windows
     crate::job::assign(&child);
+    let mut child = child;
 
-    // Текст в stdin (UTF-8). Watchdog запускаем ДО записи: если piper умер
-    // сразу, пайп закроется и write_all завершится ошибкой, а не зависнет.
+    let mut stdin = child.stdin.take().ok_or(tr!("нет stdin", "no stdin"))?;
+    let mut stdout = child.stdout.take().ok_or(tr!("нет stdout", "no stdout"))?;
+
+    // stdin пишем в отдельном потоке и читаем stdout concurrently — иначе
+    // большой вывод (>~64 КБ) заблокирует piper на записи stdout, а нас —
+    // на write_all (классический pipe-deadlock). EOF в stdin — после записи.
+    let text_owned = text.to_string();
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(text_owned.as_bytes());
+        let _ = stdin.flush();
+    });
+
+    // Watchdog по активности: убивает процесс только если он N секунд не
+    // отдал ни байта (не режет честно долгий синтез, как фиксированный лимит).
+    let last_activity = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    ));
+    const IDLE_LIMIT_MS: u64 = 30_000;
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
     {
         let watchdog_child = child.clone();
-        std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + Duration::from_secs(15);
-            loop {
-                std::thread::sleep(Duration::from_millis(200));
-                let Ok(mut c) = watchdog_child.lock() else { break };
-                match c.try_wait() {
-                    Ok(Some(_)) => break,           // уже завершился сам
-                    Ok(None) => {}
-                    Err(_) => break,
-                }
-                if std::time::Instant::now() > deadline {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                    break;
-                }
+        let watchdog_last = last_activity.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(200));
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let Ok(mut c) = watchdog_child.lock() else { break };
+            match c.try_wait() {
+                Ok(Some(_)) => break, // уже завершился сам
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            let last = watchdog_last.load(std::sync::atomic::Ordering::Relaxed);
+            if now.saturating_sub(last) > IDLE_LIMIT_MS {
+                let _ = c.kill();
+                let _ = c.wait();
+                break;
             }
         });
     }
-    if let Some(mut stdin) = child.lock().map_err(|_| "piper занят")?.stdin.take() {
-        stdin.write_all(text.as_bytes()).map_err(|e| format!("stdin: {e}"))?;
-    }
 
-    // Читаем stdout; общий лимит 15 с обеспечивает watchdog — блокирующий
-    // read() сам не проверит дедлайн, если piper не отдал ни байта
-    let mut stdout = child
-        .lock()
-        .map_err(|_| "piper занят")?
-        .stdout
-        .take()
-        .ok_or("нет stdout")?;
     let mut wav: Vec<u8> = Vec::with_capacity(512 * 1024);
     let mut buf = [0u8; 65536];
-
     loop {
         match stdout.read(&mut buf) {
             Ok(0) => {
-                let mut c = child.lock().map_err(|_| "piper занят")?;
+                let mut c = child.lock().map_err(|_| tr!("piper занят", "piper is busy"))?;
                 match c.try_wait() {
                     Ok(Some(_)) => break,
                     Ok(None) => std::thread::sleep(Duration::from_millis(20)),
                     Err(e) => return Err(format!("piper: {e}")),
                 }
             }
-            Ok(n) => wav.extend_from_slice(&buf[..n]),
-            Err(e) => return Err(format!("чтение piper: {e}")),
+            Ok(n) => {
+                last_activity.store(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                wav.extend_from_slice(&buf[..n]);
+            }
+            Err(e) => return Err(trf!("чтение piper: {e}", "failed to read piper output: {e}")),
         }
+    }
+    if let Ok(mut c) = child.lock() {
+        let _ = c.wait();
     }
 
     if wav.len() < 100 {
-        return Err("Piper вернул пустой звук".into());
+        return Err(tr!("Piper вернул пустой звук", "Piper returned no audio").into());
     }
     Ok(pcm_to_wav(&wav, model_sample_rate(&model)))
 }
@@ -193,7 +217,7 @@ pub async fn piper_speak(
     let owned = text.clone();
     let wav = tokio::task::spawn_blocking(move || synthesize_blocking(&handle, &owned, voice.as_deref(), rate))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))??;
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))??;
     if let Ok(mut cache) = tts_cache().lock() {
         if cache.len() >= 128 {
             cache.clear();
@@ -239,7 +263,7 @@ fn voice_url(name: &str, file: &str, mirror: bool) -> Result<String, String> {
     let stem = name.trim_end_matches(".onnx");
     let parts: Vec<&str> = stem.split('-').collect();
     let [lang, locale, speaker, quality] = parts.as_slice() else {
-        return Err(format!("неверное имя голоса: {name}"));
+        return Err(trf!("неверное имя голоса: {name}", "invalid voice name: {name}"));
     };
     let base = if mirror {
         "https://hf-mirror.com/rhasspy/piper-voices/resolve/v1.0.0"
@@ -249,8 +273,19 @@ fn voice_url(name: &str, file: &str, mirror: bool) -> Result<String, String> {
     Ok(format!("{base}/{lang}/{locale}/{speaker}/{quality}/{file}"))
 }
 
+/// Сериализация скачиваний: два параллельных запроса не должны писать в один
+/// .part-файл (как это возможно при двойном «выбери голос» в UI).
+fn download_mutex() -> &'static std::sync::Mutex<()> {
+    static DL: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    DL.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 /// Скачать файл с прогрессом (событие piper-dl, шаг 10%); HF → hf-mirror.
+/// Атомарность: пишем в `<dest>.part`, проверяем полный размер и только потом
+/// переименовываем — обрыв связи не оставляет «установленный» усечённый файл.
 fn download_voice_file(app: &tauri::AppHandle, name: &str, file: &str, dest: &std::path::Path) -> Result<(), String> {
+    let _guard = download_mutex().lock().map_err(|_| tr!("загрузка занята", "a download is already in progress"))?;
+    let part = dest.with_extension("part");
     let mut last_err = String::new();
     for mirror in [false, true] {
         let url = voice_url(name, file, mirror)?;
@@ -268,19 +303,21 @@ fn download_voice_file(app: &tauri::AppHandle, name: &str, file: &str, dest: &st
             .header("content-length")
             .and_then(|v| v.parse::<usize>().ok());
         let mut reader = resp.into_reader();
-        let mut out = match std::fs::File::create(dest) {
+        let mut out = match std::fs::File::create(&part) {
             Ok(f) => f,
             Err(e) => return Err(format!("{e}")),
         };
         let mut buf = [0u8; 65536];
         let mut got = 0usize;
         let mut last_pct = 0usize;
+        let mut failed: Option<String> = None;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     if out.write_all(&buf[..n]).is_err() {
-                        return Err("не записать файл голоса".into());
+                        failed = Some(tr!("не записать файл голоса", "failed to write the voice file"));
+                        break;
                     }
                     got += n;
                     if let Some(total) = total {
@@ -295,10 +332,38 @@ fn download_voice_file(app: &tauri::AppHandle, name: &str, file: &str, dest: &st
                         }
                     }
                 }
-                Err(e) => return Err(format!("чтение потока: {e}")),
+                Err(e) => {
+                    failed = Some(trf!("чтение потока: {e}", "failed to read the stream: {e}"));
+                    break;
+                }
             }
         }
-        return Ok(());
+        drop(out);
+        if let Some(e) = failed {
+            let _ = std::fs::remove_file(&part);
+            last_err = e;
+            continue; // пробуем зеркало
+        }
+        // проверяем полный размер: обрыв без ошибки чтения (keep-alive reset) тоже ловим
+        if let Some(total) = total {
+            if got != total {
+                let _ = std::fs::remove_file(&part);
+                last_err = trf!("скачано {got} из {total} байт — обрыв связи", "downloaded {got} of {total} bytes — connection dropped");
+                continue;
+            }
+        }
+        if got == 0 {
+            let _ = std::fs::remove_file(&part);
+            last_err = tr!("сервер вернул пустой файл", "the server returned an empty file");
+            continue;
+        }
+        return match std::fs::rename(&part, dest) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                Err(trf!("не переименовать в итоговый файл: {e}", "failed to rename to the final file: {e}"))
+            }
+        };
     }
     Err(last_err)
 }
@@ -309,21 +374,29 @@ pub async fn piper_download_voice(app: tauri::AppHandle, name: String) -> Result
     tokio::task::spawn_blocking(move || {
         let name = name.trim().to_string();
         if !name.ends_with(".onnx") || name.contains('/') || name.contains('\\') || name.contains("..") {
-            return Err("неверное имя голоса".into());
+            return Err(tr!("неверное имя голоса", "invalid voice name").into());
         }
         let dir = data_dir(&app).join("piper").join("voices");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{e}"))?;
         let model = dir.join(&name);
         if model.exists() {
-            return Ok(format!("голос {name} уже установлен"));
+            return Ok(trf!("голос {name} уже установлен", "voice {name} is already installed"));
         }
-        for file in [name.clone(), format!("{name}.json")] {
-            let dest = dir.join(&file);
-            if dest.exists() && file.ends_with(".json") {
-                continue; // json докачиваем только вместе с моделью
+        let result = (|| -> Result<(), String> {
+            for file in [name.clone(), format!("{name}.json")] {
+                let dest = dir.join(&file);
+                if dest.exists() && file.ends_with(".json") {
+                    continue; // json докачиваем только вместе с моделью
+                }
+                download_voice_file(&app, &name, &file, &dest)?;
             }
-            download_voice_file(&app, &name, &file, &dest)?;
+            Ok(())
+        })();
+        // при неудаче убираем и json-хвост: голос остаётся «не установленным»
+        if result.is_err() {
+            let _ = std::fs::remove_file(dir.join(format!("{name}.json")));
         }
+        result?;
         let _ = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -332,8 +405,8 @@ pub async fn piper_download_voice(app: tauri::AppHandle, name: String) -> Result
                 use std::io::Write;
                 writeln!(f, "\n\n[piper] voice installed: {name}")
             });
-        Ok(format!("голос {name} установлен"))
+        Ok(trf!("голос {name} установлен", "voice {name} installed"))
     })
     .await
-    .map_err(|e| format!("задача скачивания: {e}"))?
+    .map_err(|e| trf!("задача скачивания: {e}", "download task: {e}"))?
 }

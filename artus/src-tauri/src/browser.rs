@@ -27,6 +27,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 use crate::util::CreationFlags;
+use crate::{tr, trf};
 
 const PORT: u16 = 9222;
 const TABS_LIMIT: usize = 40; // защита от бесконечных перечислений
@@ -42,25 +43,7 @@ fn port_open() -> bool {
 }
 
 fn firefox_exe() -> Option<PathBuf> {
-    // 1) App Paths из реестра (куда бы ни установили)
-    if let Ok(out) = std::process::Command::new("reg")
-        .args([
-            "query",
-            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\firefox.exe",
-            "/ve",
-        ])
-        .creation_flags(0x08000000)
-        .output()
-    {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(line) = text.lines().find(|l| l.contains("REG_SZ")) {
-            let path = line.split("REG_SZ").nth(1).unwrap_or("").trim().to_string();
-            if !path.is_empty() && PathBuf::from(&path).exists() {
-                return Some(PathBuf::from(path));
-            }
-        }
-    }
-    // 2) стандартные пути
+    // 1) стандартные пути (быстро, без процессов)
     for p in [
         r"C:\Program Files\Mozilla Firefox\firefox.exe",
         r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
@@ -69,6 +52,22 @@ fn firefox_exe() -> Option<PathBuf> {
         if pb.exists() {
             return Some(pb);
         }
+    }
+    // 2) App Paths из реестра (куда бы ни установили)
+    let out = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\firefox.exe",
+            "/ve",
+        ])
+        .creation_flags(0x08000000)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().find(|l| l.contains("REG_SZ"))?;
+    let path = line.split("REG_SZ").nth(1)?.trim().to_string();
+    if !path.is_empty() && PathBuf::from(&path).exists() {
+        return Some(PathBuf::from(path));
     }
     None
 }
@@ -131,6 +130,17 @@ pub fn kill_stale_debug_firefox() {
             continue;
         }
         if let Some(pid) = line.split_whitespace().last() {
+            // kill только по проверке: PID должен быть firefox.exe — на порту 9222
+            // может слушать и чужой процесс (DevTools другого приложения, сервис)
+            let is_firefox = std::process::Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+                .creation_flags(0x08000000)
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("firefox"))
+                .unwrap_or(false);
+            if !is_firefox {
+                continue;
+            }
             let _ = std::process::Command::new("taskkill")
                 .args(["/F", "/PID", pid])
                 .creation_flags(0x08000000)
@@ -194,7 +204,7 @@ async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let exe = firefox_exe().ok_or(
-        "Firefox не найден. Установите Firefox (https://www.mozilla.org/firefox) — после этого я смогу управлять вкладками.",
+        tr!("Firefox не найден. Установите Firefox (https://www.mozilla.org/firefox) — после этого я смогу управлять вкладками.", "Firefox not found. Install Firefox (https://www.mozilla.org/firefox) — then I will be able to manage tabs."),
     )?;
     if firefox_running() {
         // мягкое закрытие: WM_CLOSE всем окнам Firefox
@@ -210,14 +220,14 @@ async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
         }
         if firefox_running() {
             return Err(
-                "Firefox открыт без режима управления, но не закрылся сам (возможно, ждёт подтверждения закрытия). Закройте его полностью — вкладки восстановятся — и попросите снова.".into(),
+                tr!("Firefox открыт без режима управления, но не закрылся сам (возможно, ждёт подтверждения закрытия). Закройте его полностью — вкладки восстановятся — и попросите снова.", "Firefox is open without remote control mode and did not close by itself (it may be waiting for a close confirmation). Close it fully — tabs will be restored — and ask me again.").into(),
             );
         }
         // даём Firefox время дописать профиль на диск
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     let profile = default_profile_dir().ok_or(
-        "Не нашла основной профиль Firefox (%APPDATA%\\Mozilla\\Firefox\\profiles.ini).",
+        tr!("Не нашла основной профиль Firefox (%APPDATA%\\Mozilla\\Firefox\\profiles.ini).", "Could not find the main Firefox profile (%APPDATA%\\Mozilla\\Firefox\\profiles.ini)."),
     )?;
     let child = std::process::Command::new(&exe)
         .args([
@@ -230,7 +240,7 @@ async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
         // поднятие окон (browsingContext.activate → "System access is required")
         .env("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS", "1")
         .spawn()
-        .map_err(|e| format!("не удалось запустить Firefox: {e}"))?;
+        .map_err(|e| trf!("не удалось запустить Firefox: {e}", "failed to launch Firefox: {e}"))?;
     let pid = child.id();
     set_launched_pid(Some(pid)).await;
     // ждём, пока поднимется отладочный порт
@@ -240,7 +250,7 @@ async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    Err("Firefox запустился, но отладочный порт не открылся. Закройте Firefox полностью и попробуйте снова.".into())
+    Err(tr!("Firefox запустился, но отладочный порт не открылся. Закройте Firefox полностью и попробуйте снова.", "Firefox started, but the debugging port did not open. Close Firefox completely and try again.").into())
 }
 
 // ── BiDi-клиент ─────────────────────────────────────────────────
@@ -255,12 +265,12 @@ impl Bidi {
         let url = format!("ws://127.0.0.1:{PORT}/session");
         let (ws, _) = connect_async(url)
             .await
-            .map_err(|e| format!("не подключиться к Firefox ({PORT}): {e}"))?;
+            .map_err(|e| trf!("не подключиться к Firefox ({PORT}): {e}", "could not connect to Firefox ({PORT}): {e}"))?;
         let mut client = Bidi { ws, next_id: 1 };
         client
             .call("session.new", json!({ "capabilities": {} }))
             .await
-            .map_err(|e| format!("Firefox отказал в сессии: {e}"))?;
+            .map_err(|e| trf!("Firefox отказал в сессии: {e}", "Firefox refused the session: {e}"))?;
         Ok(client)
     }
 
@@ -272,34 +282,35 @@ impl Bidi {
         self.ws
             .send(Message::text(msg.to_string()))
             .await
-            .map_err(|e| format!("связь с Firefox потеряна: {e}"))?;
+            .map_err(|e| trf!("связь с Firefox потеряна: {e}", "connection to Firefox lost: {e}"))?;
         loop {
             let incoming = tokio::time::timeout(CMD_TIMEOUT, self.ws.next())
                 .await
-                .map_err(|_| "Firefox не отвечает (таймаут)".to_string())?
-                .ok_or("соединение с Firefox закрылось")?
-                .map_err(|e| format!("ошибка связи: {e}"))?;
+                .map_err(|_| tr!("Firefox не отвечает (таймаут)", "Firefox is not responding (timeout)"))?
+                .ok_or(tr!("соединение с Firefox закрылось", "connection to Firefox closed"))?
+                .map_err(|e| trf!("ошибка связи: {e}", "connection error: {e}"))?;
             let text = match incoming {
                 Message::Text(t) => t,
                 Message::Ping(_) | Message::Pong(_) | Message::Binary(_) => continue,
-                Message::Close(_) => return Err("Firefox закрыл соединение".into()),
+                Message::Close(_) => return Err(tr!("Firefox закрыл соединение", "Firefox closed the connection").into()),
                 other => {
                     let _ = other; // Frame-варианты не приходят на этом уровне
                     continue;
                 }
             };
-            let v: Value = serde_json::from_str(&text).map_err(|e| format!("кривой ответ: {e}"))?;
+            let v: Value = serde_json::from_str(&text).map_err(|e| trf!("кривой ответ: {e}", "malformed response: {e}"))?;
             if v["id"].as_u64() != Some(id) {
                 continue; // событие или ответ другой команды
             }
             return match v["type"].as_str() {
                 Some("success") => Ok(v["result"].clone()),
-                Some("error") => Err(format!(
+                Some("error") => Err(trf!(
                     "Firefox: {} ({})",
-                    v["message"].as_str().unwrap_or("ошибка"),
+                    "Firefox: {} ({})",
+                    v["message"].as_str().unwrap_or("error"),
                     v["error"].as_str().unwrap_or("unknown")
                 )),
-                _ => Err("неизвестный формат ответа Firefox".into()),
+                _ => Err(tr!("неизвестный формат ответа Firefox", "unknown response format from Firefox").into()),
             };
         }
     }
@@ -328,10 +339,13 @@ where
     match f(client).await {
         Ok(v) => Ok(v),
         Err(e) => {
-            // связь могла умереть — сбрасываем коннект, следующий вызов переподключится
-            if ["связь", "соединен", "таймаут", "закрыл", "ошибка связи"]
+            // связь могла умереть — сбрасываем коннект, следующий вызов
+            // переподключится. Русские подстроки хрупки (переформулировка
+            // ошибки ломала реконнект) — добавляем и английские эквиваленты
+            let lower = e.to_lowercase();
+            if ["связь", "соединен", "таймаут", "закрыл", "ошибка связи", "timeout", "closed", "connection", "reset", "timed out"]
                 .iter()
-                .any(|k| e.contains(k))
+                .any(|k| lower.contains(k))
             {
                 *guard = None;
             }
@@ -382,8 +396,9 @@ async fn eval_string(client: &mut Bidi, ctx: &str, expression: &str) -> Result<S
         Some("undefined") | Some("null") => Ok(String::new()),
         _ => {
             if !res["exceptionDetails"].is_null() {
-                return Err(format!(
+                return Err(trf!(
                     "ошибка скрипта: {}",
+                    "script error: {}",
                     res["exceptionDetails"]["text"].as_str().unwrap_or("?")
                 ));
             }
@@ -477,7 +492,7 @@ pub async fn browser_status(_app: tauri::AppHandle) -> Value {
 async fn pick_ctx(client: &mut Bidi) -> Result<(String, String, String), String> {
     let tabs = list_tabs(client).await?;
     if tabs.is_empty() {
-        return Err("в Firefox нет открытых вкладок".into());
+        return Err(tr!("в Firefox нет открытых вкладок", "no open tabs in Firefox").into());
     }
     let remembered = LAST_ACTIVE.lock().await.clone();
     if let Some(id) = remembered {
@@ -597,7 +612,7 @@ pub async fn browser_close_tab(
             client
                 .call("browsingContext.close", json!({ "context": tabs[pos].0 }))
                 .await?;
-            Ok(format!("Вкладка «{}» закрыта", tabs[pos].1.clone().replace('\n', " ")))
+            Ok(trf!("Вкладка «{}» закрыта", "Tab “{}” closed", tabs[pos].1.clone().replace('\n', " ")))
         })
     })
     .await
@@ -619,9 +634,10 @@ pub async fn browser_switch_tab(
                 .await?;
             *LAST_ACTIVE.lock().await = Some(tabs[pos].0.clone());
             let title = tabs[pos].1.clone();
-            Ok(format!(
+            Ok(trf!(
                 "Переключилась на «{}»",
-                if title.is_empty() { "вкладка".to_string() } else { title }
+                "Switched to “{}”",
+                if title.is_empty() { tr!("вкладка", "tab") } else { title }
             ))
         })
     })
@@ -642,17 +658,18 @@ fn resolve_tab(
         if i >= 1 && i <= tabs.len() {
             return Ok(i - 1);
         }
-        return Err(format!("вкладки №{i} нет (всего вкладок: {})", tabs.len()));
+        let n = tabs.len();
+        return Err(trf!("вкладки №{i} нет (всего вкладок: {n})", "there is no tab #{i} ({n} tabs open)"));
     }
     let q = query.map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
-        format!("укажите номер вкладки или её название (сейчас открыто: {})", tabs.len())
+        trf!("укажите номер вкладки или её название (сейчас открыто: {})", "give me a tab number or its title (currently open: {})", tabs.len())
     })?;
     let ql = q.to_lowercase();
     tabs.iter()
         .position(|(_c, title, url)| {
             title.to_lowercase().contains(&ql) || url.to_lowercase().contains(&ql)
         })
-        .ok_or_else(|| format!("вкладка с «{q}» не найдена — скажите «какие вкладки», покажу список"))
+        .ok_or_else(|| trf!("вкладка с «{q}» не найдена — скажите «какие вкладки», покажу список", "no tab matching “{q}” — say “what tabs are open” and I will show the list"))
 }
 
 /// Прочитать текст активной (или указанной) вкладки: заголовок, URL, текст.
@@ -666,10 +683,11 @@ pub async fn browser_read_page(
         Box::pin(async move {
             let (ctx, _title, url) = if let Some(n) = index {
                 let tabs = list_tabs(client).await?;
-                let i = (n as usize).checked_sub(1).ok_or("номер вкладки ≥ 1")?;
+                let i = (n as usize).checked_sub(1).ok_or(tr!("номер вкладки ≥ 1", "tab number must be ≥ 1"))?;
+                let total = tabs.len();
                 tabs.get(i)
                     .cloned()
-                    .ok_or_else(|| format!("вкладки №{n} нет (всего: {})", tabs.len()))?
+                    .ok_or_else(|| trf!("вкладки №{n} нет (всего: {total})", "there is no tab #{n} (of {total})"))?
             } else {
                 pick_ctx(client).await?
             };
@@ -701,10 +719,10 @@ pub async fn browser_type(
             let (ctx, _t, _url) = pick_ctx(client).await?;
             let res = eval_string(client, &ctx, &type_expression(&text)).await?;
             let msg = match res.as_str() {
-                "ok" => "Ввела текст".to_string(),
-                "no-focus" => "На странице нет поля в фокусе — кликните в поле ввода, потом попросите снова.".to_string(),
-                "no-input" => "Фокус не на текстовом поле страницы.".to_string(),
-                _ => "Не смогла ввести текст в это поле.".to_string(),
+                "ok" => tr!("Ввела текст", "Text typed").to_string(),
+                "no-focus" => tr!("На странице нет поля в фокусе — кликните в поле ввода, потом попросите снова.", "No input field is in focus on the page — click into the field, then ask again.").to_string(),
+                "no-input" => tr!("Фокус не на текстовом поле страницы.", "The focus is not on a text field of the page.").to_string(),
+                _ => tr!("Не смогла ввести текст в это поле.", "Could not type text into this field.").to_string(),
             };
             if submit.unwrap_or(false) {
                 // настоящий Enter — с ним работают обработчики чатов
@@ -730,18 +748,18 @@ pub async fn browser_press_key(app: tauri::AppHandle, key: String) -> Result<Str
         return Err("NO_BIDI".into());
     }
     let (value, label): (String, String) = match key.as_str() {
-        "fullscreen" => ("f".into(), "Разворачиваю видео на весь экран".into()),
+        "fullscreen" => ("f".into(), tr!("Разворачиваю видео на весь экран", "Making the video fullscreen").into()),
         "esc" | "exit_fullscreen" => return browser_exit_fullscreen(app).await,
-        "space" | "pause" => ("\u{E00D}".into(), "Пауза/продолжить".into()),
-        "k" => ("k".into(), "Пауза/продолжить".into()),
-        "m" => ("m".into(), "Звук видео".into()),
-        "left" | "back" => ("\u{E012}".into(), "Назад".into()),
-        "right" | "forward" => ("\u{E014}".into(), "Вперёд".into()),
-        "up" => ("\u{E013}".into(), "Громче/вверх".into()),
-        "down" => ("\u{E015}".into(), "Тише/вниз".into()),
+        "space" | "pause" => ("\u{E00D}".into(), tr!("Пауза/продолжить", "Pause/resume").into()),
+        "k" => ("k".into(), tr!("Пауза/продолжить", "Pause/resume").into()),
+        "m" => ("m".into(), tr!("Звук видео", "Video sound").into()),
+        "left" | "back" => ("\u{E012}".into(), tr!("Назад", "Back").into()),
+        "right" | "forward" => ("\u{E014}".into(), tr!("Вперёд", "Forward").into()),
+        "up" => ("\u{E013}".into(), tr!("Громче/вверх", "Louder/up").into()),
+        "down" => ("\u{E015}".into(), tr!("Тише/вниз", "Quieter/down").into()),
         // одиночный печатный символ — как есть
-        other if other.chars().count() == 1 => (other.to_string(), format!("Клавиша «{other}»")),
-        _ => return Err(format!("неизвестная клавиша: {key}")),
+        other if other.chars().count() == 1 => (other.to_string(), trf!("Клавиша «{other}»", "Key “{other}”")),
+        _ => return Err(trf!("неизвестная клавиша: {key}", "unknown key: {key}")),
     };
     let want_video_tab = key == "fullscreen";
     with_bidi(&app, move |client| {
@@ -812,9 +830,11 @@ pub async fn browser_seek(
             for _ in 0..presses {
                 send_key(client, &ctx, value).await?;
             }
-            Ok(format!(
+            let dir = if fwd { tr!("вперёд", "forward") } else { tr!("назад", "back") };
+            Ok(trf!(
                 "Мотаю {} на {} секунд",
-                if fwd { "вперёд" } else { "назад" },
+                "Seeking {} by {} seconds",
+                dir,
                 presses * 5
             ))
         })
@@ -837,14 +857,14 @@ pub async fn browser_video_control(
             let want_play = play.unwrap_or(true);
             match video_state(client, &ctx).await.as_str() {
                 "none" => Err("NO_VIDEO".into()),
-                s if s == "playing" && want_play => Ok("Видео уже играет".into()),
-                s if s == "paused" && !want_play => Ok("Видео уже на паузе".into()),
+                s if s == "playing" && want_play => Ok(tr!("Видео уже играет", "The video is already playing").into()),
+                s if s == "paused" && !want_play => Ok(tr!("Видео уже на паузе", "The video is already paused").into()),
                 _ => {
                     send_key(client, &ctx, "k").await?;
                     Ok(if want_play {
-                        "Воспроизвожу".into()
+                        tr!("Воспроизвожу", "Playing").into()
                     } else {
-                        "Пауза".into()
+                        tr!("Пауза", "Paused").into()
                     })
                 }
             }
@@ -868,11 +888,11 @@ async fn browser_exit_fullscreen(app: tauri::AppHandle) -> Result<String, String
             )
             .await?;
             if res == "exited" {
-                return Ok("Вернула из полного экрана".to_string());
+                return Ok(tr!("Вернула из полного экрана", "Back from fullscreen").to_string());
             }
             // нет JS-fullscreen — может, плеер сам развернулся: жмём Esc
             send_key(client, &ctx, "\u{E00C}").await?;
-            Ok("Вернула из полного экрана".to_string())
+            Ok(tr!("Вернула из полного экрана", "Back from fullscreen").to_string())
         })
     })
     .await
@@ -882,11 +902,11 @@ async fn browser_exit_fullscreen(app: tauri::AppHandle) -> Result<String, String
 #[tauri::command]
 pub async fn browser_close_browser() -> Result<String, String> {
     let Some(pid) = launched_pid().await else {
-        return Err("Я не запускала Firefox сама — закрыть его не могу, чтобы не потерять ваши вкладки.".into());
+        return Err(tr!("Я не запускала Firefox сама — закрыть его не могу, чтобы не потерять ваши вкладки.", "I did not launch Firefox myself — I cannot close it without risking your tabs.").into());
     };
     if !pid_alive(pid) {
         set_launched_pid(None).await;
-        return Err("Firefox уже закрыт".into());
+        return Err(tr!("Firefox уже закрыт", "Firefox is already closed").into());
     }
     // мягко: WM_CLOSE, чтобы Firefox сохранил сессию; жестко — только если не помогло
     let soft = std::process::Command::new("taskkill")
@@ -896,7 +916,7 @@ pub async fn browser_close_browser() -> Result<String, String> {
     if soft.map(|o| o.status.success()).unwrap_or(false) {
         set_launched_pid(None).await;
         *BIDI.lock().await = None;
-        return Ok("Браузер закрыла".into());
+        return Ok(tr!("Браузер закрыла", "Browser closed").into());
     }
     let hard = std::process::Command::new("taskkill")
         .args(["/F", "/PID", &pid.to_string()])
@@ -906,10 +926,11 @@ pub async fn browser_close_browser() -> Result<String, String> {
     if hard.status.success() {
         set_launched_pid(None).await;
         *BIDI.lock().await = None;
-        Ok("Браузер закрыла".into())
+        Ok(tr!("Браузер закрыла", "Browser closed").into())
     } else {
-        Err(format!(
+        Err(trf!(
             "не удалось закрыть Firefox: {}",
+            "failed to close Firefox: {}",
             String::from_utf8_lossy(&hard.stderr).trim()
         ))
     }

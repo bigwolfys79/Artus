@@ -12,7 +12,7 @@ import { emit } from "@tauri-apps/api/event";
 import type { Intent } from "../brain";
 import { setState } from "../core";
 import { saveSettings } from "../settings";
-import { resetLangCache, applyStaticI18n } from "../i18n";
+import { L, resetLangCache, applyStaticI18n, syncBackendLang } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -51,8 +51,13 @@ function norm(s: string): string {
 
 const skill: Skill = {
   id: "multilang",
-  name: "Язык ответов",
-  desc: "«говори по-английски» / «говори по-русски» — язык ответов и озвучки",
+  get name() { return L("Язык ответов", "Answer language"); },
+  get desc() {
+    return L(
+      "«говори по-английски» / «говори по-русски» — язык ответов и озвучки",
+      "«speak English» / «speak Russian» — the language of answers and voice",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -81,7 +86,15 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "answerLang {lang}", desc: 'сменить язык ответов: lang — "English"|"German"|…, пусто — снова русский' },
+    {
+      sig: "answerLang {lang}",
+      get desc() {
+        return L(
+          'сменить язык ответов: lang — "English"|"German"|…, пусто — снова русский',
+          'change the answer language: lang — "English"|"German"|…, empty — Russian again',
+        );
+      },
+    },
   ],
   kinds: ["answerLang"],
 
@@ -95,25 +108,32 @@ const skill: Skill = {
     if (lang === "English" || lang === "en") ctx.settings.uiLang = "en";
     else if (lang === "" || lang === "Russian" || lang === "ru") ctx.settings.uiLang = "ru";
     resetLangCache();
+    syncBackendLang(); // пользовательские строки Rust-команд — на новом языке
     applyStaticI18n();
     setState("idle");
     void emit("ui-lang").catch(() => {});
     saveSettings(ctx.settings);
     ctx.logChat(
       "artus",
-      `Язык: ${old || "русский"} → ${lang || "русский"}, интерфейс: ${ctx.settings.uiLang}`,
+      L(
+        `Язык: ${old || "русский"} → ${lang || "русский"}, интерфейс: ${ctx.settings.uiLang}`,
+        `Language: ${old || "Russian"} → ${lang || "Russian"}, interface: ${ctx.settings.uiLang}`,
+      ),
       true,
       "multilang:lang",
     );
     if (!lang) {
-      ctx.reply("Снова говорю по-русски.", "ok", "Снова говорю по-русски");
+      ctx.reply(L("Снова говорю по-русски.", "Speaking Russian again."), "ok", L("Снова говорю по-русски", "Speaking Russian again"));
       return true;
     }
-    const chat = `Теперь отвечаю на ${lang}. Скажите «говори по-русски», чтобы вернуть.`;
+    const chat = L(
+      `Теперь отвечаю на ${lang}. Скажите «говори по-русски», чтобы вернуть.`,
+      `I will now answer in ${lang}. Say «speak Russian» to switch back.`,
+    );
     const spoken = CONFIRM[lang] ?? `I will answer in ${lang}.`;
     if (ctx.settings.uiLang === "en") {
       // интерфейс уже на английском — подтверждение тоже на английском
-      ctx.reply("I will now answer in English. Say «говори по-русски» to switch back.", "ok", spoken);
+      ctx.reply(L("Снова говорю по-русски.", `I will now answer in English. Say «speak Russian» to switch back.`), "ok", spoken);
       return true;
     }
     ctx.reply(chat, "ok", spoken);

@@ -7,6 +7,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { speak } from "../tts";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
@@ -49,15 +50,25 @@ function tick(): void {
   const ctx = ctxRef;
   if (!ctx) return;
 
-  // будильники: срабатывают в свою минуту
+  // будильники: срабатывают в свою минуту. Равенство хрупко: троттлинг
+  // таймеров свёрнутого WebView пропускал минуты — будильник молчал навсегда.
+  // Условие «пришло время И ещё не звонил сегодня» — надёжно при любом тике.
+  const today = now.toDateString();
   let alarms = loadAlarms();
   let changed = false;
   for (const a of alarms) {
-    if (!a.enabled || a.h * 60 + a.m !== minute) continue;
-    const msg = `⏰ Будильник ${hhmm(a.h, a.m)}: ${a.text || "подъём!"}`;
+    if (!a.enabled) continue;
+    if (a.h * 60 + a.m > minute) continue;
+    const firedKey = `artus.alarm.fired.${a.h}.${a.m}.${today}`;
+    if (sessionStorage.getItem(firedKey)) continue;
+    sessionStorage.setItem(firedKey, "1");
+    const msg = L(
+      `⏰ Будильник ${hhmm(a.h, a.m)}: ${a.text || "подъём!"}`,
+      `⏰ Alarm ${hhmm(a.h, a.m)}: ${a.text || "time to get up!"}`,
+    );
     ctx.addMsg("artus", msg, "ok");
     speak(msg, true);
-    void invoke("notify", { title: "АРТУС · будильник", body: a.text || "Подъём!" }).catch(() => {});
+    void invoke("notify", { title: L("АРТУС · будильник", "ARTUS · alarm"), body: a.text || L("Подъём!", "Time to get up!") }).catch(() => {});
     a.enabled = false; // одноразовый: прозвенел — выключился
     changed = true;
   }
@@ -72,7 +83,7 @@ function tick(): void {
     const msg = `⏰ ${r.text}`;
     ctx.addMsg("artus", msg, "ok");
     speak(msg, true);
-    void invoke("notify", { title: "АРТУС · напоминание", body: r.text }).catch(() => {});
+    void invoke("notify", { title: L("АРТУС · напоминание", "ARTUS · reminder"), body: r.text }).catch(() => {});
     while (r.nextAt <= nowMs) r.nextAt += r.everyMs;
     rchanged = true;
   }
@@ -86,10 +97,10 @@ function tick(): void {
     if (nowMs - rt.lastRun < 20 * 3600_000) continue;
     const intent = runCommandByName(rt.command);
     if (intent) {
-      ctx.addMsg("artus", `⏰ Рутина «${rt.command}» — запускаю.`, "ok");
+      ctx.addMsg("artus", L(`⏰ Рутина «${rt.command}» — запускаю.`, `⏰ Routine «${rt.command}» — running it.`), "ok");
       void ctx.runIntent(intent);
     } else {
-      ctx.addMsg("artus", `Рутина «${rt.command}»: команда не найдена — удалите её.`, "error");
+      ctx.addMsg("artus", L(`Рутина «${rt.command}»: команда не найдена — удалите её.`, `Routine «${rt.command}»: command not found — please delete it.`), "error");
     }
     rt.lastRun = nowMs;
     ch2 = true;
@@ -135,8 +146,13 @@ export function todaySchedule(): ScheduleSnapshot {
 
 const skill: Skill = {
   id: "alarms",
-  name: "Будильники и рутины",
-  desc: "«разбуди в 7:30», «напоминай каждый час», «каждый день в 9:00 — работа»",
+  get name() { return L("Будильники и рутины", "Alarms and routines"); },
+  get desc() {
+    return L(
+      "«разбуди в 7:30», «напоминай каждый час», «каждый день в 9:00 — работа»",
+      "«wake me at 7:30», «remind me every hour», «every day at 9:00 — work»",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е");
@@ -206,10 +222,26 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "alarm {at, text}", desc: "будильник на сегодня: at — «HH:MM», text — подпись (опционально)" },
-    { sig: "myAlarms {}", desc: "показать будильники" },
-    { sig: "delAlarm {at}", desc: "отменить будильник; at — «HH:MM»" },
-    { sig: "routine {time, command}", desc: "рутина: каждый день в time («HH:MM») выполнять сохранённую команду пользователя по имени command" },
+    {
+      sig: "alarm {at, text}",
+      get desc() {
+        return L(
+          "будильник на сегодня: at — «HH:MM», text — подпись (опционально)",
+          "alarm for today: at — «HH:MM», text — label (optional)",
+        );
+      },
+    },
+    { sig: "myAlarms {}", get desc() { return L("показать будильники", "show alarms"); } },
+    { sig: "delAlarm {at}", get desc() { return L("отменить будильник; at — «HH:MM»", "cancel an alarm; at — «HH:MM»"); } },
+    {
+      sig: "routine {time, command}",
+      get desc() {
+        return L(
+          "рутина: каждый день в time («HH:MM») выполнять сохранённую команду пользователя по имени command",
+          "routine: every day at time («HH:MM») run the user's saved command named command",
+        );
+      },
+    },
   ],
   kinds: ["alarm", "myAlarms", "delAlarm", "routine", "myRoutines", "delRoutine", "repeatReminder"],
 
@@ -222,7 +254,14 @@ const skill: Skill = {
         const list = loadAlarms();
         list.push({ h, m, text, enabled: true });
         saveAlarms(list);
-        ctx.reply(`Будильник на ${hhmm(h, m)} поставил${text ? `: ${text}` : ""}.`, "ok", `Будильник на ${hhmm(h, m)}`);
+        ctx.reply(
+          L(
+            `Будильник на ${hhmm(h, m)} поставил${text ? `: ${text}` : ""}.`,
+            `Alarm set for ${hhmm(h, m)}${text ? `: ${text}` : ""}.`,
+          ),
+          "ok",
+          L(`Будильник на ${hhmm(h, m)}`, `Alarm at ${hhmm(h, m)}`),
+        );
         return true;
       }
       case "myAlarms": {
@@ -230,11 +269,14 @@ const skill: Skill = {
         ctx.addMsg(
           "artus",
           list.length
-            ? `Будильники:\n${list.map((a) => `• ${hhmm(a.h, a.m)}${a.text ? ` — ${a.text}` : ""}`).join("\n")}`
-            : "Будильников нет. Скажите «разбуди в 7:30».",
+            ? L(
+                `Будильники:\n${list.map((a) => `• ${hhmm(a.h, a.m)}${a.text ? ` — ${a.text}` : ""}`).join("\n")}`,
+                `Alarms:\n${list.map((a) => `• ${hhmm(a.h, a.m)}${a.text ? ` — ${a.text}` : ""}`).join("\n")}`,
+              )
+            : L("Будильников нет. Скажите «разбуди в 7:30».", "No alarms. Say «wake me at 7:30»."),
           "ok",
         );
-        ctx.reply("", "ok", `Активных будильников: ${list.length}`);
+        ctx.reply("", "ok", L(`Активных будильников: ${list.length}`, `Active alarms: ${list.length}`));
         return true;
       }
       case "delAlarm": {
@@ -242,18 +284,22 @@ const skill: Skill = {
         const m = Number(intent.params.m);
         const list = loadAlarms().filter((a) => !(a.h === h && a.m === m && a.enabled));
         saveAlarms(list);
-        ctx.reply(`Будильник на ${hhmm(h, m)} отменил.`, "ok", "Будильник отменил");
+        ctx.reply(L(`Будильник на ${hhmm(h, m)} отменил.`, `Alarm at ${hhmm(h, m)} cancelled.`), "ok", L("Будильник отменил", "Alarm cancelled"));
         return true;
       }
       case "repeatReminder": {
         const every = Number(intent.params.every);
-        const text = String(intent.params.text ?? "Напоминание");
+        const text = String(intent.params.text ?? L("Напоминание", "Reminder"));
         if (every > 0) {
           const repeats = loadRepeats();
           repeats.push({ everyMs: every, text, nextAt: Date.now() + every });
           saveRepeats(repeats);
           const min = Math.round(every / 60000);
-          ctx.reply(`Буду напоминать «${text}» каждые ${min} мин.`, "ok", `Буду напоминать каждые ${min} минут`);
+          ctx.reply(
+            L(`Буду напоминать «${text}» каждые ${min} мин.`, `I will remind you about «${text}» every ${min} min.`),
+            "ok",
+            L(`Буду напоминать каждые ${min} минут`, `Reminding every ${min} minutes`),
+          );
           return true;
         }
         return false;
@@ -263,13 +309,23 @@ const skill: Skill = {
         const m = Number(intent.params.m);
         const command = String(intent.params.command ?? "").trim();
         if (!runCommandByName(command)) {
-          ctx.reply(`Команды «${command}» нет. Сначала создайте её: «запомни команду …».`, "error");
+          ctx.reply(
+            L(
+              `Команды «${command}» нет. Сначала создайте её: «запомни команду …».`,
+              `There is no command «${command}». Create it first: «remember the command …».`,
+            ),
+            "error",
+          );
           return true;
         }
         const routines = loadRoutines().filter((r) => r.command !== command);
         routines.push({ h, m, command, lastRun: 0 });
         saveRoutines(routines);
-        ctx.reply(`Рутина: каждый день в ${hhmm(h, m)} — «${command}».`, "ok", `Рутину на ${hhmm(h, m)} поставил`);
+        ctx.reply(
+          L(`Рутина: каждый день в ${hhmm(h, m)} — «${command}».`, `Routine: every day at ${hhmm(h, m)} — «${command}».`),
+          "ok",
+          L(`Рутину на ${hhmm(h, m)} поставил`, `Routine set for ${hhmm(h, m)}`),
+        );
         return true;
       }
       case "myRoutines": {
@@ -277,17 +333,20 @@ const skill: Skill = {
         ctx.addMsg(
           "artus",
           list.length
-            ? `Рутины:\n${list.map((r) => `• ${hhmm(r.h, r.m)} — «${r.command}»`).join("\n")}`
-            : "Рутин нет. Скажите «каждый день в 9:00 — работа».",
+            ? L(
+                `Рутины:\n${list.map((r) => `• ${hhmm(r.h, r.m)} — «${r.command}»`).join("\n")}`,
+                `Routines:\n${list.map((r) => `• ${hhmm(r.h, r.m)} — «${r.command}»`).join("\n")}`,
+              )
+            : L("Рутин нет. Скажите «каждый день в 9:00 — работа».", "No routines. Say «every day at 9:00 — work»."),
           "ok",
         );
-        ctx.reply("", "ok", `Рутин: ${list.length}`);
+        ctx.reply("", "ok", L(`Рутин: ${list.length}`, `Routines: ${list.length}`));
         return true;
       }
       case "delRoutine": {
         const command = String(intent.params.command ?? "");
         saveRoutines(loadRoutines().filter((r) => r.command !== command));
-        ctx.reply(`Рутину «${command}» удалил.`, "ok", "Рутину удалил");
+        ctx.reply(L(`Рутину «${command}» удалил.`, `Deleted the routine «${command}».`), "ok", L("Рутину удалил", "Routine deleted"));
         return true;
       }
       default:

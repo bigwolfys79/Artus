@@ -12,6 +12,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L, getLang } from "../i18n";
 import { loadSettings } from "../settings";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
@@ -65,6 +66,7 @@ function tabNumber(s: string): number | undefined {
 /** Пересказ текста локальной моделью (llm_decide, action=chat); export — для webanswer. */
 export async function summarize(text: string, phrase: string): Promise<string> {
   const settings = loadSettings();
+  const en = getLang() === "en";
   const dec = await withTimeout(
     invoke<{ action: string; text?: string }>("llm_decide", {
       engine: settings.llmEngine ?? "builtin",
@@ -77,19 +79,28 @@ export async function summarize(text: string, phrase: string): Promise<string> {
         },
         required: ["action"],
       }),
-      system: [
-        "Ты АРТУС. Пользователь просит пересказать текст веб-страницы.",
-        "Ниже текст страницы. Отвечай ТОЛЬКО JSON {\"action\":\"chat\",\"text\":\"<краткий пересказ по-русски, 3-5 предложений>\"}.",
-        "Если текст пустой или не о чём — честно скажи это в text.",
-        "",
-        "ТЕКСТ СТРАНИЦЫ:",
-        text,
-      ].join("\n"),
+      system: en
+        ? [
+            "You are ARTUS. The user asks you to summarize a web page's text.",
+            "Below is the page text. Respond ONLY with JSON {\"action\":\"chat\",\"text\":\"<brief summary in English, 3-5 sentences>\"}.",
+            "If the text is empty or says nothing — say so honestly in text.",
+            "",
+            "PAGE TEXT:",
+            text,
+          ].join("\n")
+        : [
+            "Ты АРТУС. Пользователь просит пересказать текст веб-страницы.",
+            "Ниже текст страницы. Отвечай ТОЛЬКО JSON {\"action\":\"chat\",\"text\":\"<краткий пересказ по-русски, 3-5 предложений>\"}.",
+            "Если текст пустой или не о чём — честно скажи это в text.",
+            "",
+            "ТЕКСТ СТРАНИЦЫ:",
+            text,
+          ].join("\n"),
       history: [],
       phrase,
     }),
     120_000,
-    "Модель не ответила за 2 минуты.",
+    L("Модель не ответила за 2 минуты.", "The model did not answer within 2 minutes."),
   );
   return dec.text ?? "";
 }
@@ -107,8 +118,13 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 
 const skill: Skill = {
   id: "browser",
-  name: "Браузер",
-  desc: "вкладки Firefox: «открой вкладку …», «закрой вкладку/браузер», «что на странице», «перескажи статью», «напиши в чат …»",
+  get name() { return L("Браузер", "Browser"); },
+  get desc() {
+    return L(
+      "вкладки Firefox: «открой вкладку …», «закрой вкладку/браузер», «что на странице», «перескажи статью», «напиши в чат …»",
+      "Firefox tabs: «open tab …», «close tab/browser», «what's on the page», «summarize the article», «type in the chat …»",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е").replace(/[!.?]+$/g, "").trim();
@@ -116,7 +132,7 @@ const skill: Skill = {
 
     // закрыть браузер / вкладку (номер до или после слова «вкладку»)
     let m = t.match(/^закрой\s+(браузер|firefox|фаерфокс|файрфокс)$/);
-    if (m) return { kind: "browserCloseBrowser", params: {}, reply: "Закрываю браузер" };
+    if (m) return { kind: "browserCloseBrowser", params: {}, reply: L("Закрываю браузер", "Closing the browser") };
     m = t.match(/^закрой\s+(?:вкладку|таб)\s*(.*)$/);
     if (m) {
       const n = tabNumber(m[1] ?? "");
@@ -136,7 +152,7 @@ const skill: Skill = {
     }
     // список вкладок
     if (/^(список|какие)\s+(вкладок|вкладки|табов)|сколько\s+вкладок|покажи\s+вкладки/.test(t)) {
-      return { kind: "browserTabs", params: {}, reply: "Смотрю вкладки" };
+      return { kind: "browserTabs", params: {}, reply: L("Смотрю вкладки", "Looking at the tabs") };
     }
     // переключиться на вкладку: по номеру («вкладку 2», «на вторую вкладку»)
     // или по названию/сайту («на вкладку youtube», «вкладку википедия»)
@@ -156,15 +172,15 @@ const skill: Skill = {
     }
     // открыть браузер / вкладку
     if (/^(открой|запусти|включи)\s*(браузер|firefox|фаерфокс|файрфокс)$/.test(t)) {
-      return { kind: "browserOpen", params: { url: "about:newtab" }, reply: "Открываю браузер" };
+      return { kind: "browserOpen", params: { url: "about:newtab" }, reply: L("Открываю браузер", "Opening the browser") };
     }
     m = t.match(/^(?:открой|создай)\s+(?:нов(?:ую|ая)\s+)?вкладку\s*(.*)$/);
     if (m) {
-      return { kind: "browserOpen", params: { url: targetUrl(m[1] ?? "") }, reply: "Открываю вкладку" };
+      return { kind: "browserOpen", params: { url: targetUrl(m[1] ?? "") }, reply: L("Открываю вкладку", "Opening the tab") };
     }
     if (browserWord && /^(открой|зайди)\s+(?:на\s+)?сайт\s+(.+)$/.test(t)) {
       m = t.match(/^(?:открой|зайди)\s+(?:на\s+)?сайт\s+(.+)$/);
-      return { kind: "browserOpen", params: { url: targetUrl(m![1]) }, reply: "Открываю сайт" };
+      return { kind: "browserOpen", params: { url: targetUrl(m![1]) }, reply: L("Открываю сайт", "Opening the site") };
     }
     // «открой ютуб», «зайди на хабр», «открой example.com» — управляемый Firefox
     // вместо системного openUrl (тот открывает браузер пользователя по умолчанию).
@@ -172,19 +188,19 @@ const skill: Skill = {
     m = t.match(/^(?:открой|зайди)\s+(?:на\s+)?(?:сайт\s+)?(.+)$/);
     if (m) {
       const url = siteUrl(m[1]);
-      if (url) return { kind: "browserOpen", params: { url }, reply: "Открываю в браузере" };
+      if (url) return { kind: "browserOpen", params: { url }, reply: L("Открываю в браузере", "Opening in the browser") };
     }
     // пересказ статьи
     if (/перескажи|о чем (эта )?статья|кратк\w* о (статье|странице|сайте)|что за статья/.test(t)) {
-      return { kind: "browserSummarize", params: { phrase: text }, reply: "Читаю страницу и пересказываю" };
+      return { kind: "browserSummarize", params: { phrase: text }, reply: L("Читаю страницу и пересказываю", "Reading the page and summarizing") };
     }
     // чтение страницы вслух
     if (/прочитай (страницу|статью|сайт) вслух|зачитай (страницу|статью)/.test(t)) {
-      return { kind: "browserReadAloud", params: {}, reply: "Читаю страницу вслух" };
+      return { kind: "browserReadAloud", params: {}, reply: L("Читаю страницу вслух", "Reading the page aloud") };
     }
     // что на странице / прочитай страницу
     if (/^(что|какая информация)\s*(на странице|в браузере|на сайте)|прочитай\s+(страницу|сайт)|что написано на странице/.test(t)) {
-      return { kind: "browserReadPage", params: {}, reply: "Читаю страницу" };
+      return { kind: "browserReadPage", params: {}, reply: L("Читаю страницу", "Reading the page") };
     }
     // полный экран видео: «разверни видео», «во весь экран», «на весь экран»,
     // просто «весь экран» — STT слышит по-разному: «сделаем весь экран»,
@@ -192,11 +208,11 @@ const skill: Skill = {
     // или в openApp → «VideoLAN Website»)
     if (/разверни (видео|ролик|фильм)|весь экран|полный экран/.test(t)
         && !/выйди|верни|убери|закрой|сверни/.test(t)) {
-      return { kind: "browserPressKey", params: { key: "fullscreen" }, reply: "Разворачиваю видео" };
+      return { kind: "browserPressKey", params: { key: "fullscreen" }, reply: L("Разворачиваю видео", "Making the video fullscreen") };
     }
     // «выйти из полноэкранного режима» — «полного» не ловит, добавлены варианты
     if (/выйди?[а-яё]* (из )?(полного|полноэкранн\w*)|верни (экран|как было|обратно)|убери (полный|весь) экран|сверни видео/.test(t)) {
-      return { kind: "browserPressKey", params: { key: "esc" }, reply: "Возвращаю окно" };
+      return { kind: "browserPressKey", params: { key: "esc" }, reply: L("Возвращаю окно", "Restoring the window") };
     }
     // воспроизведение/пауза: направленно — по состоянию <video> активной
     // вкладки (без браузера или без видео — медиа-клавиша сфокусированному окну)
@@ -215,7 +231,7 @@ const skill: Skill = {
     // (плеер сам переключает состояние, знать его не нужно)
     if (/звук/.test(t) && /(видео|ролик|фильм)/.test(t)
         && /(включи|выключи|убери|верни|сделай|поставь)/.test(t)) {
-      return { kind: "browserPressKey", params: { key: "m" }, reply: "Переключаю звук видео" };
+      return { kind: "browserPressKey", params: { key: "m" }, reply: L("Переключаю звук видео", "Toggling the video sound") };
     }
     if (/^(нажми|жми)\s+(на\s+)?пробел$/.test(t)) {
       return { kind: "browserPressKey", params: { key: "space" }, reply: "" };
@@ -226,22 +242,96 @@ const skill: Skill = {
       const rest = (m[2] ?? "").trim();
       if (!rest) return null;
       const submit = /^(чат|комментарий)/.test(m[1]);
-      return { kind: "browserType", params: { text: rest, submit }, reply: "Ввожу текст" };
+      return { kind: "browserType", params: { text: rest, submit }, reply: L("Ввожу текст", "Typing the text") };
     }
     // «что там по теме …» — не перехватываем, остаётся поиском
     return null;
   },
 
   tools: [
-    { sig: "browserOpen {url}", desc: "открыть URL в НОВОЙ вкладке Firefox и переключиться на неё. Ссылку передавай полной (https://…)" },
-    { sig: "browserTabs {}", desc: "список открытых вкладок Firefox (номер, заголовок, адрес) — вызови перед закрытием/переключением по номеру" },
-    { sig: "browserCloseTab {index?, query?}", desc: "закрыть вкладку: по номеру из browserTabs ИЛИ по подстроке названия/адреса (query=\"youtube\")", dangerous: true },
-    { sig: "browserSwitchTab {index?, query?}", desc: "переключиться на вкладку: по номеру ИЛИ по подстроке названия/адреса (query=\"youtube\")" },
-    { sig: "browserReadPage {index?}", desc: "текст страницы из Firefox (заголовок, адрес, текст). Вопросы о содержимом открытой страницы — сначала читай эту вкладку" },
-    { sig: "browserType {text, submit?}", desc: "ввести текст в поле в фокусе активной вкладки Firefox; submit=true — нажать Enter после ввода (отправить в чат/поиск). Поле должно быть в фокусе — сначала попроси пользователя кликнуть в него" },
-    { sig: "browserPressKey {key}", desc: "клавиша в активную вкладку Firefox: fullscreen — развернуть видео во весь экран, esc — выйти из полного экрана, k — пауза/продолжить видео, m — включить/выключить звук видео, left/right — перемотка. Используй для управления видео на YouTube и других плеерах" },
-    { sig: "browserVideo {play}", desc: "включить воспроизведение (play=true) или поставить на паузу (play=false) видео в АКТИВНОЙ вкладке Firefox — умнее клавиши: не меняет состояние, если оно уже нужное. Для «воспроизведи»/«пауза» используй этот инструмент" },
-    { sig: "browserCloseBrowser {}", desc: "закрыть Firefox целиком (только если АРТУС его запускал)", dangerous: true },
+    {
+      sig: "browserOpen {url}",
+      get desc() {
+        return L(
+          "открыть URL в НОВОЙ вкладке Firefox и переключиться на неё. Ссылку передавай полной (https://…)",
+          "open a URL in a NEW Firefox tab and switch to it. Pass the full link (https://…)",
+        );
+      },
+    },
+    {
+      sig: "browserTabs {}",
+      get desc() {
+        return L(
+          "список открытых вкладок Firefox (номер, заголовок, адрес) — вызови перед закрытием/переключением по номеру",
+          "list of open Firefox tabs (number, title, address) — call it before closing/switching by number",
+        );
+      },
+    },
+    {
+      sig: "browserCloseTab {index?, query?}",
+      get desc() {
+        return L(
+          "закрыть вкладку: по номеру из browserTabs ИЛИ по подстроке названия/адреса (query=\"youtube\")",
+          "close a tab: by number from browserTabs OR by a substring of the title/address (query=\"youtube\")",
+        );
+      },
+      dangerous: true,
+    },
+    {
+      sig: "browserSwitchTab {index?, query?}",
+      get desc() {
+        return L(
+          "переключиться на вкладку: по номеру ИЛИ по подстроке названия/адреса (query=\"youtube\")",
+          "switch to a tab: by number OR by a substring of the title/address (query=\"youtube\")",
+        );
+      },
+    },
+    {
+      sig: "browserReadPage {index?}",
+      get desc() {
+        return L(
+          "текст страницы из Firefox (заголовок, адрес, текст). Вопросы о содержимом открытой страницы — сначала читай эту вкладку",
+          "page text from Firefox (title, address, text). Questions about the open page's content — read this tab first",
+        );
+      },
+    },
+    {
+      sig: "browserType {text, submit?}",
+      get desc() {
+        return L(
+          "ввести текст в поле в фокусе активной вкладки Firefox; submit=true — нажать Enter после ввода (отправить в чат/поиск). Поле должно быть в фокусе — сначала попроси пользователя кликнуть в него",
+          "type text into the focused field of the active Firefox tab; submit=true — press Enter after typing (send to chat/search). The field must be focused — first ask the user to click into it",
+        );
+      },
+    },
+    {
+      sig: "browserPressKey {key}",
+      get desc() {
+        return L(
+          "клавиша в активную вкладку Firefox: fullscreen — развернуть видео во весь экран, esc — выйти из полного экрана, k — пауза/продолжить видео, m — включить/выключить звук видео, left/right — перемотка. Используй для управления видео на YouTube и других плеерах",
+          "a key into the active Firefox tab: fullscreen — make the video fullscreen, esc — exit fullscreen, k — pause/resume video, m — toggle video sound, left/right — seek. Use it to control video on YouTube and other players",
+        );
+      },
+    },
+    {
+      sig: "browserVideo {play}",
+      get desc() {
+        return L(
+          "включить воспроизведение (play=true) или поставить на паузу (play=false) видео в АКТИВНОЙ вкладке Firefox — умнее клавиши: не меняет состояние, если оно уже нужное. Для «воспроизведи»/«пауза» используй этот инструмент",
+          "play (play=true) or pause (play=false) the video in the ACTIVE Firefox tab — smarter than the key: does not change state if it is already right. For «play»/«pause» use this tool",
+        );
+      },
+    },
+    {
+      sig: "browserCloseBrowser {}",
+      get desc() {
+        return L(
+          "закрыть Firefox целиком (только если АРТУС его запускал)",
+          "close Firefox entirely (only if ARTUS launched it)",
+        );
+      },
+      dangerous: true,
+    },
   ],
   kinds: [
     "browserOpen", "browserTabs", "browserCloseTab", "browserSwitchTab",
@@ -257,21 +347,24 @@ const skill: Skill = {
           if (!url) return false;
           ctx.typing(true);
           const title = await invoke<string>("browser_open", { url });
-          ctx.reply(`Открыла вкладку: ${title}`, "ok", "Открыла вкладку");
+          ctx.reply(L(`Открыла вкладку: ${title}`, `Opened tab: ${title}`), "ok", L("Открыла вкладку", "Opened the tab"));
           return true;
         }
         case "browserTabs": {
           ctx.typing(true);
           const tabs = await invoke<{ index: number; title: string; url: string }[]>("browser_tabs");
           if (!tabs.length) {
-            ctx.reply("В Firefox нет открытых вкладок.", "");
+            ctx.reply(L("В Firefox нет открытых вкладок.", "No open tabs in Firefox."), "");
           } else {
             ctx.addMsg(
               "artus",
-              `Вкладки Firefox:\n${tabs.map((x) => `${x.index}. ${x.title || x.url}`).join("\n")}`,
+              L(
+                `Вкладки Firefox:\n${tabs.map((x) => `${x.index}. ${x.title || x.url}`).join("\n")}`,
+                `Firefox tabs:\n${tabs.map((x) => `${x.index}. ${x.title || x.url}`).join("\n")}`,
+              ),
               "ok",
             );
-            ctx.reply("", "ok", `Вкладок: ${tabs.length}`);
+            ctx.reply("", "ok", L(`Вкладок: ${tabs.length}`, `Tabs: ${tabs.length}`));
           }
           return true;
         }
@@ -279,14 +372,20 @@ const skill: Skill = {
           const index = Number(intent.params.index ?? intent.params.tabIndex ?? 1);
           ctx.typing(true);
           const msg = await invoke<string>("browser_close_tab", { index });
-          ctx.reply(msg, "ok", "Вкладку закрыла");
+          ctx.reply(msg, "ok", L("Вкладку закрыла", "Tab closed"));
           return true;
         }
         case "browserSwitchTab": {
           const index = Number(intent.params.index ?? intent.params.tabIndex ?? 0);
           const query = String(intent.params.query ?? "").trim();
           if ((!index || index < 1) && !query) {
-            ctx.reply("На какую вкладку переключиться? Скажите «какие вкладки» — покажу список.", "error");
+            ctx.reply(
+              L(
+                "На какую вкладку переключиться? Скажите «какие вкладки» — покажу список.",
+                "Which tab should I switch to? Tell me the tab number or name.",
+              ),
+              "error",
+            );
             return true;
           }
           ctx.typing(true);
@@ -301,9 +400,9 @@ const skill: Skill = {
             if (query && /не найдена/.test(String(e))) {
               const title = await invoke<string>("browser_open", { url: targetUrl(query) });
               ctx.reply(
-                `Такой вкладки не было — открыла новую: ${title}`,
+                L(`Такой вкладки не было — открыла новую: ${title}`, `There was no such tab — opened a new one: ${title}`),
                 "ok",
-                "Открыла новую вкладку",
+                L("Открыла новую вкладку", "Opened a new tab"),
               );
             } else {
               throw e;
@@ -319,9 +418,9 @@ const skill: Skill = {
           ctx.addMsg("artus", body, "ok");
           if (intent.kind === "browserReadAloud") {
             const spoken = page.text.slice(0, 350) + (page.text.length > 350 ? "…" : "");
-            ctx.reply("", "ok", spoken || "Страница пустая");
+            ctx.reply("", "ok", spoken || L("Страница пустая", "The page is empty"));
           } else {
-            ctx.reply("", "ok", `Прочитала «${page.title || page.url}»`);
+            ctx.reply("", "ok", L(`Прочитала «${page.title || page.url}»`, `Read «${page.title || page.url}»`));
           }
           return true;
         }
@@ -329,24 +428,24 @@ const skill: Skill = {
           ctx.typing(true);
           const page = await invoke<PageData>("browser_read_page", { limit: 6000 });
           if (!page.text.trim()) {
-            ctx.reply("На странице нет текста (картинки или пустая вкладка).", "");
+            ctx.reply(L("На странице нет текста (картинки или пустая вкладка).", "No text on the page (images or an empty tab)."), "");
             return true;
           }
-          const summary = await summarize(page.text, String(intent.params.phrase ?? "перескажи статью"));
-          ctx.addMsg("artus", `Пересказ «${page.title || page.url}»:\n\n${summary}`, "ok");
-          ctx.reply("", "ok", summary.length > 200 ? "Пересказ в чате" : summary);
+          const summary = await summarize(page.text, String(intent.params.phrase ?? L("перескажи статью", "summarize the article")));
+          ctx.addMsg("artus", L(`Пересказ «${page.title || page.url}»:\n\n${summary}`, `Summary of «${page.title || page.url}»:\n\n${summary}`), "ok");
+          ctx.reply("", "ok", summary.length > 200 ? L("Пересказ в чате", "Summary in the chat") : summary);
           return true;
         }
         case "browserType": {
           const text = String(intent.params.text ?? "").trim();
           if (!text) {
-            ctx.reply("Что именно ввести на странице?", "error");
+            ctx.reply(L("Что именно ввести на странице?", "What exactly should I type on the page?"), "error");
             return true;
           }
           ctx.typing(true);
           const submit = intent.params.submit === true;
           const msg = await invoke<string>("browser_type", { text, submit });
-          ctx.reply(msg, "ok", submit ? "Отправила" : "Ввела текст");
+          ctx.reply(msg, "ok", submit ? L("Отправила", "Sent") : L("Ввела текст", "Text entered"));
           return true;
         }
         case "browserVideo": {
@@ -394,10 +493,10 @@ const skill: Skill = {
             })
               .then((title) => {
                 // в журнал — какое окно реально получили в фокус
-                ctx.logChat("artus", `фокус: ${title}`, true, "focus");
+                ctx.logChat("artus", L(`фокус: ${title}`, `focus: ${title}`), true, "focus");
               })
               .catch((e) => {
-                ctx.logChat("artus", `фокус не удался: ${e}`, false, "focus-fail");
+                ctx.logChat("artus", L(`фокус не удался: ${e}`, `focus failed: ${e}`), false, "focus-fail");
               });
           }
           try {
@@ -435,7 +534,7 @@ const skill: Skill = {
                 doubleClick: true,
               });
               ctx.logChat("artus", msg, true, "key:dblclick");
-              ctx.reply("Переключаю полноэкранный режим", "ok", "Выполняю");
+              ctx.reply(L("Переключаю полноэкранный режим", "Toggling fullscreen"), "ok", L("Выполняю", "Doing it"));
               return true;
             }
             const PRINTABLE: Record<string, string> = { fullscreen: "f", m: "m", k: "k" };
@@ -448,7 +547,7 @@ const skill: Skill = {
               ctx.logChat("artus", click, true, "key:click");
               const msg = await invoke<string>("media_key", { action: ch, count: 1 });
               ctx.logChat("artus", msg, true, "key:fallback");
-              ctx.reply(`Нажала «${ch}»`, "ok");
+              ctx.reply(L(`Нажала «${ch}»`, `Pressed «${ch}»`), "ok");
               return true;
             }
             throw e;
@@ -458,7 +557,7 @@ const skill: Skill = {
         case "browserCloseBrowser": {
           ctx.typing(true);
           const msg = await invoke<string>("browser_close_browser");
-          ctx.reply(msg, "ok", "Закрыла браузер");
+          ctx.reply(msg, "ok", L("Закрыла браузер", "Browser closed"));
           return true;
         }
         default:
@@ -468,11 +567,20 @@ const skill: Skill = {
       const raw = String(e);
       let msg = raw;
       if (/Firefox не найден/.test(raw)) {
-        msg = "Firefox не установлен. Установите его с mozilla.org — после этого я смогу открывать вкладки и читать страницы.";
+        msg = L(
+          "Firefox не установлен. Установите его с mozilla.org — после этого я смогу открывать вкладки и читать страницы.",
+          "Firefox is not installed. Install it from mozilla.org — then I will be able to open tabs and read pages.",
+        );
       } else if (/отладочный порт/.test(raw)) {
-        msg = "Firefox не дал отладочный порт. Закройте Firefox полностью и попросите снова — я запущу его сама.";
+        msg = L(
+          "Firefox не дал отладочный порт. Закройте Firefox полностью и попросите снова — я запущу его сама.",
+          "Firefox did not expose the debug port. Close Firefox completely and ask again — I will start it myself.",
+        );
       } else if (/нет поля в фокусе|no-focus/.test(raw)) {
-        msg = "Кликните в поле ввода на странице (курсор должен мигать) — и повторите команду.";
+        msg = L(
+          "Кликните в поле ввода на странице (курсор должен мигать) — и повторите команду.",
+          "Click into the input field on the page (the cursor should blink) — and repeat the command.",
+        );
       }
       ctx.reply(msg, "error");
       return true;

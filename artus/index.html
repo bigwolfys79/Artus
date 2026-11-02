@@ -124,6 +124,12 @@
         <div id="settingsBody">
           <section>
             <h3>🎙 Речь и голос</h3>
+            <label>Язык интерфейса / Interface language
+              <select id="setUiLang">
+                <option value="ru">Русский</option>
+                <option value="en">English</option>
+              </select>
+            </label>
             <label>Распознавание речи (Whisper-совместимый API)
               <input id="setSttUrl" placeholder="https://api.openai.com" />
             </label>
@@ -159,12 +165,11 @@
                 <option value="2">Очень быстро (2×)</option>
               </select>
             </label>
-            <label>Громкость речи
-              <select id="setSpeechVolume">
-                <option value="0.4">Тихо (40%)</option>
-                <option value="0.7">Средне (70%)</option>
-                <option value="1">Полная (100%)</option>
-              </select>
+            <label>Громкость речи <span id="setSpeechVolumeVal">70%</span>
+              <input id="setSpeechVolume" type="range" min="0" max="100" step="1" value="70" />
+            </label>
+            <label>Громкость шёпота <span id="setWhisperVolumeVal">20%</span>
+              <input id="setWhisperVolume" type="range" min="0" max="100" step="1" value="20" />
             </label>
             <label class="check">
               <input id="setWake" type="checkbox" /> Голосовая активация «Артус, …»

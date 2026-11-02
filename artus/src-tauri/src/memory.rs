@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use crate::util::data_dir;
+use crate::trf;
 
 fn path(app: &tauri::AppHandle) -> std::path::PathBuf {
     data_dir(app).join("memory.jsonl")
@@ -17,8 +18,8 @@ pub fn memory_append(app: tauri::AppHandle, entry: Value) -> Result<(), String> 
         .create(true)
         .append(true)
         .open(path(&app))
-        .map_err(|e| format!("не открыть память: {e}"))?;
-    writeln!(f, "{entry}").map_err(|e| format!("не записать в память: {e}"))
+        .map_err(|e| trf!("не открыть память: {e}", "failed to open the memory: {e}"))?;
+    writeln!(f, "{entry}").map_err(|e| trf!("не записать в память: {e}", "failed to write to memory: {e}"))
 }
 
 #[tauri::command]
@@ -35,6 +36,6 @@ pub fn memory_clear(app: tauri::AppHandle) -> Result<(), String> {
     match std::fs::remove_file(path(&app)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("не очистить память: {e}")),
+        Err(e) => Err(trf!("не очистить память: {e}", "failed to clear the memory: {e}")),
     }
 }

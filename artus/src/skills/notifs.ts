@@ -45,9 +45,12 @@ const seen = loadSeen();
 
 function addSeen(id: number): void {
   seen.add(id);
-  // cap 200: старые вытесняются
+  // cap 200: старые вытесняются (и из Set в памяти — он жил весь сеанс)
   const arr = [...seen];
-  if (arr.length > 200) arr.splice(0, arr.length - 200);
+  if (arr.length > 200) {
+    const drop = arr.splice(0, arr.length - 200);
+    for (const d of drop) seen.delete(d);
+  }
   localStorage.setItem(SEEN_KEY, JSON.stringify(arr));
 }
 
@@ -65,7 +68,7 @@ async function poll(): Promise<void> {
   } catch (e) {
     if (!deniedLogged) {
       deniedLogged = true;
-      ctx.logChat("artus", `Уведомления: нет доступа (${e})`, false, "notifs:denied");
+      ctx.logChat("artus", L(`Уведомления: нет доступа (${e})`, `Notifications: no access (${e})`), false, "notifs:denied");
     }
     return;
   }
@@ -73,9 +76,14 @@ async function poll(): Promise<void> {
     if (seen.has(it.id)) continue;
     addSeen(it.id);
     const detail = `${it.app}: ${it.title}${it.body && it.body !== it.title ? ` — ${it.body}` : ""}`;
-    if (!ctx.settings.notifsSpeak) continue; // «не беспокоить»: только журнал
-    ctx.logChat("artus", `Зачитано уведомление: ${detail}`.slice(0, 250), true, "notifs:auto");
-    const spoken = `Уведомление от ${it.app}. ${it.title || ""}. ${it.body || ""}`.replace(/\s+/g, " ").trim();
+    // журнал — ДО проверки «не беспокоить»: режим обещает «в журнал пишу»,
+    // а log после continue означал, что DND-уведомления в журнал не попадали
+    ctx.logChat("artus", L(`Уведомление: ${detail}`, `Notification: ${detail}`).slice(0, 250), true, "notifs:auto");
+    if (!ctx.settings.notifsSpeak) continue; // «не беспокоить»: без озвучки
+    const spoken = L(
+      `Уведомление от ${it.app}. ${it.title || ""}. ${it.body || ""}`,
+      `Notification from ${it.app}. ${it.title || ""}. ${it.body || ""}`,
+    ).replace(/\s+/g, " ").trim();
     void speak(spoken.slice(0, 300), true);
   }
 }
@@ -88,8 +96,13 @@ function startPolling(): void {
 
 const skill: Skill = {
   id: "notifs",
-  name: "Уведомления Windows",
-  desc: "«прочитай уведомления», «читай уведомления», «не беспокоить»",
+  get name() { return L("Уведомления Windows", "Windows notifications"); },
+  get desc() {
+    return L(
+      "«прочитай уведомления», «читай уведомления», «не беспокоить»",
+      "«read my notifications», «announce notifications», «do not disturb»",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -117,8 +130,19 @@ const skill: Skill = {
   },
 
   tools: [
-    { sig: "notifsRead {}", desc: "показать текущие уведомления Windows" },
-    { sig: "notifsMode {on}", desc: 'включить/выключить озвучку новых уведомлений: on — true|false ("не беспокоить")' },
+    {
+      sig: "notifsRead {}",
+      get desc() { return L("показать текущие уведомления Windows", "show current Windows notifications"); },
+    },
+    {
+      sig: "notifsMode {on}",
+      get desc() {
+        return L(
+          'включить/выключить озвучку новых уведомлений: on — true|false ("не беспокоить")',
+          'toggle announcing of new notifications: on — true|false ("do not disturb")',
+        );
+      },
+    },
   ],
   kinds: ["notifsRead", "notifsMode"],
 
@@ -131,14 +155,17 @@ const skill: Skill = {
           items = await invoke<NotifItem[]>("notifications_list");
         } catch (e) {
           ctx.typing(false);
-          ctx.logChat("artus", `Уведомления: нет доступа (${e})`, false, "notifs:denied");
+          ctx.logChat("artus", L(`Уведомления: нет доступа (${e})`, `Notifications: no access (${e})`), false, "notifs:denied");
           ctx.reply(String(e), "error");
           return true;
         }
         ctx.typing(false);
         ctx.logChat(
           "artus",
-          `Уведомления: прочитано ${items.length}${items.length ? `, приложения: ${[...new Set(items.map((i) => i.app))].slice(0, 5).join(", ")}` : ""}`,
+          L(
+            `Уведомления: прочитано ${items.length}${items.length ? `, приложения: ${[...new Set(items.map((i) => i.app))].slice(0, 5).join(", ")}` : ""}`,
+            `Notifications: read ${items.length}${items.length ? `, apps: ${[...new Set(items.map((i) => i.app))].slice(0, 5).join(", ")}` : ""}`,
+          ),
           true,
           "notifs:read",
         );
@@ -161,7 +188,14 @@ const skill: Skill = {
         const on = Boolean(intent.params.on);
         ctx.settings.notifsSpeak = on;
         saveSettings(ctx.settings);
-        ctx.logChat("artus", on ? "Озвучка уведомлений включена" : "Режим «не беспокоить»: новые уведомления не озвучиваются", true, "notifs:mode");
+        ctx.logChat(
+          "artus",
+          on
+            ? L("Озвучка уведомлений включена", "Notification announcing enabled")
+            : L("Режим «не беспокоить»: новые уведомления не озвучиваются", "Do-not-disturb: new notifications are not announced"),
+          true,
+          "notifs:mode",
+        );
         if (on) startPolling();
         ctx.reply(
           on
@@ -185,7 +219,7 @@ const skill: Skill = {
     void invoke<NotifItem[]>("notifications_list")
       .then((items) => {
         for (const it of items) addSeen(it.id);
-        ctx.logChat("artus", `Уведомления: при старте помечено ${items.length} как прочитанные`, true, "notifs:read");
+        ctx.logChat("artus", L(`Уведомления: при старте помечено ${items.length} как прочитанные`, `Notifications: marked ${items.length} as read at startup`), true, "notifs:read");
       })
       .catch(() => {});
     if (ctx.settings.notifsSpeak) startPolling();

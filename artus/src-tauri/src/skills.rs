@@ -21,6 +21,7 @@
 use serde_json::{json, Value};
 
 use crate::util::data_dir;
+use crate::trf;
 
 fn skills_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
     let dir = data_dir(app).join("skills");
@@ -66,7 +67,7 @@ pub fn skills_list(app: tauri::AppHandle) -> Vec<Value> {
         let raw = match std::fs::read_to_string(&p) {
             Ok(r) => r,
             Err(e) => {
-                out.push(json!({ "file": file_name(&p), "error": format!("не прочитать: {e}") }));
+                out.push(json!({ "file": file_name(&p), "error": trf!("не прочитать: {e}", "failed to read: {e}") }));
                 continue;
             }
         };
@@ -94,7 +95,7 @@ pub fn skills_list(app: tauri::AppHandle) -> Vec<Value> {
                 }));
             }
             Err(e) => {
-                out.push(json!({ "file": file_name(&p), "error": format!("не разобрать TOML: {e}") }));
+                out.push(json!({ "file": file_name(&p), "error": trf!("не разобрать TOML: {e}", "failed to parse TOML: {e}") }));
             }
         }
     }
@@ -132,7 +133,7 @@ action = "volume"
 args = { action = "up" }
 "#,
     )
-    .map_err(|e| format!("не записать пример: {e}"))?;
+    .map_err(|e| trf!("не записать пример: {e}", "failed to write the sample: {e}"))?;
     Ok(file.to_string_lossy().into_owned())
 }
 

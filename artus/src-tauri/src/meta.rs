@@ -3,6 +3,20 @@ use tauri::AppHandle;
 use tauri::Manager;
 
 use crate::util::data_dir;
+use crate::{tr, trf};
+
+/// Отладочная диагностика — в отдельный файл, НЕ в пользовательские заметки
+/// (notes.md читается командой «прочитай заметки» и показывается пользователю).
+fn debug_log(app: &AppHandle, msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data_dir(app).join("debug.log"))
+    {
+        let _ = writeln!(f, "[{}] {}", now_string(), msg);
+    }
+}
 
 /// Открыть настройки отдельным окном (или поднять уже открытое).
 /// ВАЖНО: async — синхронная команда выполняется в главном потоке, и
@@ -10,17 +24,8 @@ use crate::util::data_dir;
 /// а главное зависает. Из async-команды создание уходит в рабочий поток.
 #[tauri::command]
 pub async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
-    // диагностика белого окна: пишем URL обоих окон
-    let log = |msg: &str| {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(data_dir(&app).join("notes.md"))
-        {
-            let _ = writeln!(f, "\n\n[open_settings] {msg}");
-        }
-    };
+    // диагностика белого окна: пишем URL обоих окон (в debug.log, не в заметки)
+    let log = |msg: &str| debug_log(&app, msg);
     if let Some(w) = app.get_webview_window("settings") {
         log(&format!("settings exists, url={:?}", w.url()));
         let _ = w.show();
@@ -36,7 +41,7 @@ pub async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
         .unwrap_or_else(|| "http://tauri.localhost/".parse().expect("static url"));
     let url = base
         .join("index.html")
-        .map_err(|e| format!("не собрать адрес настроек: {e}"))?;
+        .map_err(|e| trf!("не собрать адрес настроек: {e}", "failed to build the settings URL: {e}"))?;
     // позиция: рядом с окном АРТУСА (справа; не влезает в монитор — слева)
     let mut pos: Option<(f64, f64)> = None;
     if let Some(m) = app.get_webview_window("main") {
@@ -71,7 +76,7 @@ pub async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
     // («группа или ресурс не в нужном состоянии») и белое окно.
     .additional_browser_args("--autoplay-policy=no-user-gesture-required")
     .build()
-    .map_err(|e| format!("не создать окно настроек: {e}"))?;
+    .map_err(|e| trf!("не создать окно настроек: {e}", "failed to create the settings window: {e}"))?;
     log(&format!("settings created, url={:?}", w.url()));
     if let Some(m) = app.get_webview_window("main") {
         log(&format!("main url={:?}", m.url()));
@@ -83,16 +88,7 @@ pub async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
 /// настроек/главного окна, иначе WebView2 0x8007139F и белое окно.
 #[tauri::command]
 pub async fn open_help(app: AppHandle) -> Result<(), String> {
-    let log = |msg: &str| {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(data_dir(&app).join("notes.md"))
-        {
-            let _ = writeln!(f, "\n\n[open_help] {msg}");
-        }
-    };
+    let log = |msg: &str| debug_log(&app, msg);
     if let Some(w) = app.get_webview_window("help") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -105,7 +101,7 @@ pub async fn open_help(app: AppHandle) -> Result<(), String> {
         .unwrap_or_else(|| "http://tauri.localhost/".parse().expect("static url"));
     let url = base
         .join("index.html")
-        .map_err(|e| format!("не собрать адрес справки: {e}"))?;
+        .map_err(|e| trf!("не собрать адрес справки: {e}", "failed to build the help URL: {e}"))?;
     // позиция: слева от главного окна (настройки открываются справа)
     let mut pos: Option<(f64, f64)> = None;
     if let Some(m) = app.get_webview_window("main") {
@@ -136,7 +132,7 @@ pub async fn open_help(app: AppHandle) -> Result<(), String> {
         .resizable(true)
         .additional_browser_args("--autoplay-policy=no-user-gesture-required")
         .build()
-        .map_err(|e| format!("не создать окно справки: {e}"))?;
+        .map_err(|e| trf!("не создать окно справки: {e}", "failed to create the help window: {e}"))?;
     log(&format!("help created, url={url:?}"));
     Ok(())
 }
@@ -185,6 +181,26 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {    let z = z + 719468;
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// Ротация журнала: не даём JSONL расти годами (get_log читал весь файл в память).
+const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const LOG_KEEP_LINES: usize = 1000;
+
+fn rotate_log_if_needed(path: &std::path::Path) {
+    use std::io::{BufRead, BufReader};
+    let Ok(meta) = std::fs::metadata(path) else { return };
+    if meta.len() <= LOG_MAX_BYTES {
+        return;
+    }
+    let Ok(f) = std::fs::File::open(path) else { return };
+    let lines: Vec<String> = BufReader::new(f)
+        .lines()
+        .filter_map(|l| l.ok())
+        .collect();
+    let skip = lines.len().saturating_sub(LOG_KEEP_LINES);
+    let tail: Vec<String> = lines.into_iter().skip(skip).collect();
+    let _ = std::fs::write(path, tail.join("\n") + "\n");
+}
+
 #[tauri::command]
 pub fn log_command(
     app: AppHandle,
@@ -193,6 +209,8 @@ pub fn log_command(
     kind: Option<String>,
     detail: Option<String>,
 ) -> Result<(), String> {
+    let path = data_dir(&app).join("artus.log.jsonl");
+    rotate_log_if_needed(&path);
     let line = format!(
         "{{\"ts\":\"{}\",\"kind\":{},\"text\":{},\"ok\":{},\"detail\":{}}}\n",
         now_string(),
@@ -206,7 +224,7 @@ pub fn log_command(
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(data_dir(&app).join("artus.log.jsonl"))
+        .open(&path)
         .map_err(|e| e.to_string())?;
     f.write_all(line.as_bytes()).map_err(|e| e.to_string())
 }
@@ -214,7 +232,7 @@ pub fn log_command(
 #[tauri::command]
 pub fn clear_log(app: AppHandle) -> Result<String, String> {
     std::fs::write(data_dir(&app).join("artus.log.jsonl"), "").map_err(|e| e.to_string())?;
-    Ok("Журнал очищен".into())
+    Ok(tr!("Журнал очищен", "Log cleared"))
 }
 
 #[tauri::command]
@@ -256,7 +274,7 @@ pub fn append_note(app: AppHandle, text: &str) -> Result<String, String> {
         .open(data_dir(&app).join("notes.md"))
         .map_err(|e| e.to_string())?;
     writeln!(f, "- [{}] {}", now_string(), text).map_err(|e| e.to_string())?;
-    Ok("Заметка сохранена".into())
+    Ok(tr!("Заметка сохранена", "Note saved"))
 }
 
 #[tauri::command]

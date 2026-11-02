@@ -17,6 +17,8 @@ export interface Settings {
   llmModel: string;
   speechRate: number;
   speechVolume: number;
+  /** Громкость шёпота («говори шёпотом») — настраивается ползунком в ⚙. */
+  whisperVolume: number;
   speechVolumeMigrated: boolean;
   micDevice: string;
   sttModel: string;
@@ -88,6 +90,7 @@ function defaults(): Settings {
     llmModel: "qwen2.5-1.5b-instruct",
     speechRate: 1,
     speechVolume: 0.7,
+    whisperVolume: 0.2,
     speechVolumeMigrated: false,
     micDevice: "",
     sttModel: "small",
@@ -105,5 +108,8 @@ function defaults(): Settings {
 }
 
 export function saveSettings(s: Settings): void {
-  localStorage.setItem(KEY, JSON.stringify(s));
+  // sttKey/haToken в localStorage больше не пишутся: они хранятся в Rust-хранилище
+  // с DPAPI-шифрованием (src/secrets.ts) — localStorage доступен любому скрипту окна
+  const { sttKey: _sttKey, haToken: _haToken, ...persisted } = s;
+  localStorage.setItem(KEY, JSON.stringify(persisted));
 }

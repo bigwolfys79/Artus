@@ -1,4 +1,6 @@
 import { loadSettings } from "./settings";
+import { getSecret } from "./secrets";
+import { L } from "./i18n";
 
 /**
  * Голосовой ввод через Whisper-совместимый API (OpenAI / локальный сервер).
@@ -25,7 +27,8 @@ export class SpeechInput {
 
   /** Остановить запись и распознать. Возвращает текст или null. */
   async stop(): Promise<string | null> {
-    const { sttUrl, sttKey } = loadSettings();
+    const { sttUrl } = loadSettings();
+    const sttKey = getSecret("sttKey"); // ключ — из DPAPI-хранилища, не из localStorage
     const rec = this.recorder;
     if (!rec) return null;
 
@@ -60,7 +63,8 @@ export class SpeechInput {
         signal: ctrl.signal,
       });
     } catch (e) {
-      if (ctrl.signal.aborted) throw new Error("распознавание не ответило за 15 секунд");
+      if (ctrl.signal.aborted)
+        throw new Error(L("распознавание не ответило за 15 секунд", "recognition did not respond within 15 seconds"));
       throw e;
     } finally {
       clearTimeout(timer);

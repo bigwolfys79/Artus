@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::util::open_in_shell;
+use crate::trf;
 
 #[derive(Serialize)]
 pub struct FoundFile {
@@ -8,7 +9,7 @@ pub struct FoundFile {
     pub size_kb: u64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn find_files(name: &str, dir: String, max_depth: Option<u32>) -> Result<Vec<FoundFile>, String> {
     let root = if dir.trim().is_empty() {
         dirs_home()?
@@ -64,33 +65,33 @@ fn walk(dir: &std::path::Path, needle: &str, max_depth: u32, depth: u32, out: &m
 #[tauri::command]
 pub fn open_path(path: &str) -> Result<String, String> {
     open_in_shell(path)?;
-    Ok(format!("Открываю {path}"))
+    Ok(trf!("Открываю {path}", "Opening {path}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_dir(path: &str) -> Result<String, String> {
     std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
-    Ok(format!("Папка {path} создана"))
+    Ok(trf!("Папка {path} создана", "Folder {path} created"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_path(path: &str, confirmed: bool) -> Result<String, String> {
     if !confirmed {
         return Err("ТРЕБУЕТСЯ_ПОДТВЕРЖДЕНИЕ".into());
     }
     let p = std::path::Path::new(path);
     if !p.exists() {
-        return Err(format!("{path} не существует"));
+        return Err(trf!("{path} не существует", "{path} does not exist"));
     }
     if p.is_dir() {
         std::fs::remove_dir_all(p).map_err(|e| e.to_string())?;
     } else {
         std::fs::remove_file(p).map_err(|e| e.to_string())?;
     }
-    Ok(format!("Удалено: {path}"))
+    Ok(trf!("Удалено: {path}", "Deleted: {path}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_dir(path: &str) -> Result<Vec<FoundFile>, String> {
     let dir = if path.trim().is_empty() {
         dirs_home()?
@@ -99,7 +100,7 @@ pub fn list_dir(path: &str) -> Result<Vec<FoundFile>, String> {
     };
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir)
-        .map_err(|e| format!("не удалось открыть {dir}: {e}"))?
+        .map_err(|e| trf!("не удалось открыть {dir}: {e}", "failed to open {dir}: {e}"))?
         .flatten()
     {
         let meta = entry.metadata().ok();

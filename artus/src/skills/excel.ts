@@ -12,6 +12,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { L } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -132,26 +133,40 @@ function rowValues(s: string): string[] {
 function humanizeExcelError(raw: string): string {
   const r = String(raw);
   if (/совпадает с именем другой|уже открыт в другом экземпляре/i.test(r)) {
-    return "Файл уже открыт в другом экземпляре Excel (возможно, остался скрытый процесс от прошлой команды). Закройте Excel полностью (Ctrl+Shift+Esc → Excel → Снять задачу, если окон не видно) и повторите.";
+    return L(
+      "Файл уже открыт в другом экземпляре Excel (возможно, остался скрытый процесс от прошлой команды). Закройте Excel полностью (Ctrl+Shift+Esc → Excel → Снять задачу, если окон не видно) и повторите.",
+      "The file is already open in another Excel instance (possibly a hidden process left over from a previous command). Close Excel completely (Ctrl+Shift+Esc → Excel → End task, if no windows are visible) and try again.",
+    );
   }
   if (/несуществующий файл|не удалось (открыть|найти)|could not be found/i.test(r)) {
-    return "Такого файла не нашла. Укажите имя с расширением («отчёт.xlsx») — ищу на Рабочем столе и в Документах.";
+    return L(
+      "Такого файла не нашла. Укажите имя с расширением («отчёт.xlsx») — ищу на Рабочем столе и в Документах.",
+      "I couldn't find that file. Give the name with the extension («report.xlsx») — I look on the Desktop and in Documents.",
+    );
   }
   if (/не запущен/i.test(r)) {
-    return "Excel не запущен. Откройте книгу в Excel — и я буду писать прямо в неё.";
+    return L(
+      "Excel не запущен. Откройте книгу в Excel — и я буду писать прямо в неё.",
+      "Excel is not running. Open a workbook in Excel — and I will write straight into it.",
+    );
   }
   // первая содержательная строка исключения, без At line:/CategoryInfo/стека
   const line = r
     .split(/\r?\n/)
     .map((s) => s.trim())
     .find((s) => s && !/^(At |in |На строке|\+|CategoryInfo|FullyQualifiedError|но одной|может быть вызвана|•|-\s)/i.test(s));
-  return `Excel: ${(line ?? r).slice(0, 160)}`;
+  return L(`Excel: ${(line ?? r).slice(0, 160)}`, `Excel: ${(line ?? r).slice(0, 160)}`);
 }
 
 const skill: Skill = {
   id: "excel",
-  name: "Excel",
-  desc: "«запиши в эксель … формулу равно а1+и3» / «прочитай ячейку» / «сохрани»",
+  get name() { return L("Excel", "Excel"); },
+  get desc() {
+    return L(
+      "«запиши в эксель … формулу равно а1+и3» / «прочитай ячейку» / «сохрани»",
+      "«write to excel … formula equals a1+i3» / «read the cell» / «save»",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е").replace(/[!.?]+$/g, "").trim();
@@ -160,7 +175,7 @@ const skill: Skill = {
     // создать книгу: «создай эксель отчёт», «создай книгу …»
     let m = t.match(/^созда(?:й|ть)\s+(?:нов(?:ую|ый)\s+)?(excel|эксел[а-яё]*|книг[а-яё]*|таблицу)\s*(.*)$/);
     if (m) {
-      return { kind: "excelCreate", params: { name: m[2]?.trim() ?? "" }, reply: "Создаю книгу Excel" };
+      return { kind: "excelCreate", params: { name: m[2]?.trim() ?? "" }, reply: L("Создаю книгу Excel", "Creating the Excel workbook") };
     }
     // выгрузка в CSV: «сохрани лист в csv», «экспортируй таблицу в csv»
     m = t.match(/(?:сохрани|экспортируй|выгрузи)\s+(?:лист\s+|таблицу\s+|книгу\s+)?(?:в\s+)?csv\s*(.*)$/i);
@@ -168,17 +183,17 @@ const skill: Skill = {
       return {
         kind: "excelExportCsv",
         params: { file: findFile(t) ?? "", sheet: findSheet(t), name: m[1]?.trim() ?? "" },
-        reply: "Выгружаю в CSV",
+        reply: L("Выгружаю в CSV", "Exporting to CSV"),
       };
     }
     // добавить/переименовать лист
     m = t.match(/^(?:до)?бавь\s+лист\s+(.+)$/i);
     if (m) {
-      return { kind: "excelAddSheet", params: { file: findFile(t) ?? "", name: m[1].trim() }, reply: "Добавляю лист" };
+      return { kind: "excelAddSheet", params: { file: findFile(t) ?? "", name: m[1].trim() }, reply: L("Добавляю лист", "Adding the sheet") };
     }
     m = t.match(/^переименуй\s+лист\s+(.+?)\s+(?:в|на)\s+(.+)$/i);
     if (m) {
-      return { kind: "excelRenameSheet", params: { file: findFile(t) ?? "", old: m[1].trim(), new: m[2].trim() }, reply: "Переименовываю лист" };
+      return { kind: "excelRenameSheet", params: { file: findFile(t) ?? "", old: m[1].trim(), new: m[2].trim() }, reply: L("Переименовываю лист", "Renaming the sheet") };
     }
     // дозапись строки: «дозапиши строку 5, 10, 15», «добавь строку …»
     m = t.match(/^(?:до)?запиши\s+строку\s+(.+)$/i) || t.match(/^(?:доба)?вь\s+строку\s+(.+)$/i);
@@ -188,7 +203,7 @@ const skill: Skill = {
         return {
           kind: "excelAppendRow",
           params: { file: findFile(t) ?? "", sheet: findSheet(t), values: vals.join("\t") },
-          reply: "Дописываю строку",
+          reply: L("Дописываю строку", "Appending the row"),
         };
       }
     }
@@ -200,7 +215,7 @@ const skill: Skill = {
         return {
           kind: "excelReadRange",
           params: { file: findFile(t) ?? "", sheet: findSheet(t), range },
-          reply: "Читаю диапазон",
+          reply: L("Читаю диапазон", "Reading the range"),
         };
       }
     }
@@ -211,13 +226,13 @@ const skill: Skill = {
       return {
         kind: "excelWriteRange",
         params: { file: findFile(t) ?? "", sheet: findSheet(t), range, values: m[2].trim() },
-        reply: "Записываю диапазон",
+        reply: L("Записываю диапазон", "Writing the range"),
       };
     }
 
     // список листов
     if (/какие листы|список листов|какие книги открыты/.test(t)) {
-      return { kind: "excelSheets", params: { file: findFile(t) ?? "" }, reply: "Смотрю листы" };
+      return { kind: "excelSheets", params: { file: findFile(t) ?? "" }, reply: L("Смотрю листы", "Looking at the sheets") };
     }
     // сохранить
     if (/сохрани(ть)? (excel|эксел|книгу|файл)/.test(t)) {
@@ -274,27 +289,69 @@ const skill: Skill = {
   tools: [
     {
       sig: "excelWrite {file?, sheet, cell, value?, formula?}",
-      desc: "записать в Excel: sheet — имя листа («Лист1»), cell — адрес («B2»), formula — формула В АНГЛИЙСКОЙ НОТАЦИИ (=A1+B3, =SUM(A1:A5)), или value — текст/число. file — путь к книге (не указан — активная книга открытого Excel). Кириллицу в ссылках переводи сам (а1→A1)",
+      get desc() {
+        return L(
+          "записать в Excel: sheet — имя листа («Лист1»), cell — адрес («B2»), formula — формула В АНГЛИЙСКОЙ НОТАЦИИ (=A1+B3, =SUM(A1:A5)), или value — текст/число. file — путь к книге (не указан — активная книга открытого Excel). Кириллицу в ссылках переводи сам (а1→A1)",
+          "write to Excel: sheet — sheet name («Sheet1»), cell — address («B2»), formula — formula in ENGLISH NOTATION (=A1+B3, =SUM(A1:A5)), or value — text/number. file — workbook path (omitted — the active workbook of open Excel)",
+        );
+      },
     },
-    { sig: "excelRead {file?, sheet, cell}", desc: "прочитать ячейку Excel" },
+    {
+      sig: "excelRead {file?, sheet, cell}",
+      get desc() { return L("прочитать ячейку Excel", "read an Excel cell"); },
+    },
     {
       sig: "excelReadRange {file?, sheet, range}",
-      desc: "прочитать диапазон Excel (range — «A1:C5»); вернёт таблицу: строки через перевод строки, колонки через табуляцию. «покажи таблицу», «что в диапазоне»",
+      get desc() {
+        return L(
+          "прочитать диапазон Excel (range — «A1:C5»); вернёт таблицу: строки через перевод строки, колонки через табуляцию. «покажи таблицу», «что в диапазоне»",
+          "read an Excel range (range — «A1:C5»); returns a table: rows separated by newline, columns by tab. «show the table», «what's in the range»",
+        );
+      },
     },
     {
       sig: "excelWriteRange {file?, sheet, range, values}",
-      desc: "записать таблицу в диапазон от левого верхнего угла range; values — строки через \\n, колонки через табуляцию (или запятую в голосовых фразах — используй \\t)",
+      get desc() {
+        return L(
+          "записать таблицу в диапазон от левого верхнего угла range; values — строки через \\n, колонки через табуляцию (или запятую в голосовых фразах — используй \\t)",
+          "write a table starting at the top-left corner of range; values — rows via \\n, columns via tab (or comma in voice phrases — use \\t)",
+        );
+      },
     },
-    { sig: "excelCreate {name?}", desc: "создать новую книгу Excel (.xlsx на Рабочем столе) и открыть её" },
-    { sig: "excelAddSheet {file?, name}", desc: "добавить лист в книгу Excel" },
-    { sig: "excelRenameSheet {file?, old, new}", desc: "переименовать лист Excel" },
+    {
+      sig: "excelCreate {name?}",
+      get desc() { return L("создать новую книгу Excel (.xlsx на Рабочем столе) и открыть её", "create a new Excel workbook (.xlsx on the Desktop) and open it"); },
+    },
+    {
+      sig: "excelAddSheet {file?, name}",
+      get desc() { return L("добавить лист в книгу Excel", "add a sheet to an Excel workbook"); },
+    },
+    {
+      sig: "excelRenameSheet {file?, old, new}",
+      get desc() { return L("переименовать лист Excel", "rename an Excel sheet"); },
+    },
     {
       sig: "excelAppendRow {file?, sheet, values[]}",
-      desc: "дописать строку в конец данных на листе (values — массив ячеек по порядку, считай колонки по заголовкам из excelReadRange)",
+      get desc() {
+        return L(
+          "дописать строку в конец данных на листе (values — массив ячеек по порядку, считай колонки по заголовкам из excelReadRange)",
+          "append a row at the end of the data on a sheet (values — array of cells in order, count the columns from the headers of excelReadRange)",
+        );
+      },
     },
-    { sig: "excelExportCsv {file?, sheet, name?}", desc: "выгрузить лист в CSV-файл на Рабочий стол (UTF-8, разделитель «;»)" },
-    { sig: "excelSheets {file?}", desc: "список листов книги Excel" },
-    { sig: "excelSave {file?}", desc: "сохранить книгу Excel", dangerous: false },
+    {
+      sig: "excelExportCsv {file?, sheet, name?}",
+      get desc() { return L("выгрузить лист в CSV-файл на Рабочий стол (UTF-8, разделитель «;»)", "export a sheet to a CSV file on the Desktop (UTF-8, «;» separator)"); },
+    },
+    {
+      sig: "excelSheets {file?}",
+      get desc() { return L("список листов книги Excel", "list of sheets in an Excel workbook"); },
+    },
+    {
+      sig: "excelSave {file?}",
+      get desc() { return L("сохранить книгу Excel", "save the Excel workbook"); },
+      dangerous: false,
+    },
   ],
   kinds: [
     "excelWrite", "excelRead", "excelSheets", "excelSave",
@@ -313,12 +370,12 @@ const skill: Skill = {
           const formula = String(p.formula ?? "") || null;
           const value = String(p.value ?? "") || null;
           if (!cell) {
-            ctx.reply("Не разобрал адрес ячейки — скажите, например, «в ячейку B2».", "error");
+            ctx.reply(L("Не разобрал адрес ячейки — скажите, например, «в ячейку B2».", "I couldn't parse the cell address — say, for example, «into cell B2»."), "error");
             return true;
           }
           ctx.typing(true);
           const msg = await invoke<string>("excel_write", { file, sheet, cell, value, formula });
-          ctx.reply(msg, "ok", "Записала в Excel");
+          ctx.reply(msg, "ok", L("Записала в Excel", "Written to Excel"));
           return true;
         }
         case "excelRead": {
@@ -336,8 +393,8 @@ const skill: Skill = {
           const sheets = await invoke<string[]>("excel_sheets", {
             file: String(intent.params.file ?? "") || null,
           });
-          ctx.addMsg("artus", `Листы:\n${sheets.map((s, i) => `${i + 1}. ${s}`).join("\n")}`, "ok");
-          ctx.reply("", "ok", `Листов: ${sheets.length}`);
+          ctx.addMsg("artus", L(`Листы:\n${sheets.map((s, i) => `${i + 1}. ${s}`).join("\n")}`, `Sheets:\n${sheets.map((s, i) => `${i + 1}. ${s}`).join("\n")}`), "ok");
+          ctx.reply("", "ok", L(`Листов: ${sheets.length}`, `Sheets: ${sheets.length}`));
           return true;
         }
         case "excelSave": {
@@ -345,7 +402,7 @@ const skill: Skill = {
           const msg = await invoke<string>("excel_save", {
             file: String(intent.params.file ?? "") || null,
           });
-          ctx.reply(msg, "ok", "Сохранила книгу");
+          ctx.reply(msg, "ok", L("Сохранила книгу", "Workbook saved"));
           return true;
         }
         case "excelReadRange": {
@@ -356,7 +413,7 @@ const skill: Skill = {
             range: String(intent.params.range ?? ""),
           });
           ctx.addMsg("artus", `${intent.params.range}:\n${msg}`, "ok");
-          ctx.reply("", "ok", "Диапазон в чате");
+          ctx.reply("", "ok", L("Диапазон в чате", "The range is in the chat"));
           return true;
         }
         case "excelWriteRange": {
@@ -367,7 +424,7 @@ const skill: Skill = {
             range: String(intent.params.range ?? ""),
             values: String(intent.params.values ?? ""),
           });
-          ctx.reply(msg, "ok", "Записала диапазон");
+          ctx.reply(msg, "ok", L("Записала диапазон", "Range written"));
           return true;
         }
         case "excelCreate": {
@@ -375,13 +432,13 @@ const skill: Skill = {
           const msg = await invoke<string>("excel_create", {
             name: String(intent.params.name ?? "") || null,
           });
-          ctx.reply(msg, "ok", "Книгу создала");
+          ctx.reply(msg, "ok", L("Книгу создала", "Workbook created"));
           return true;
         }
         case "excelAddSheet": {
           const name = String(intent.params.name ?? "").trim();
           if (!name) {
-            ctx.reply("Как назвать новый лист?", "error");
+            ctx.reply(L("Как назвать новый лист?", "What should the new sheet be called?"), "error");
             return true;
           }
           ctx.typing(true);
@@ -389,14 +446,14 @@ const skill: Skill = {
             file: String(intent.params.file ?? "") || null,
             name,
           });
-          ctx.reply(msg, "ok", "Лист добавила");
+          ctx.reply(msg, "ok", L("Лист добавила", "Sheet added"));
           return true;
         }
         case "excelRenameSheet": {
           const oldN = String(intent.params.old ?? "").trim();
           const newN = String(intent.params.new ?? "").trim();
           if (!oldN || !newN) {
-            ctx.reply("Скажите так: «переименуй лист Лист1 в Отчёт».", "error");
+            ctx.reply(L("Скажите так: «переименуй лист Лист1 в Отчёт».", "Say it like this: «rename sheet Sheet1 to Report»."), "error");
             return true;
           }
           ctx.typing(true);
@@ -405,7 +462,7 @@ const skill: Skill = {
             old: oldN,
             new: newN,
           });
-          ctx.reply(msg, "ok", "Лист переименовала");
+          ctx.reply(msg, "ok", L("Лист переименовала", "Sheet renamed"));
           return true;
         }
         case "excelAppendRow": {
@@ -417,7 +474,7 @@ const skill: Skill = {
                 .map((v) => v.trim())
                 .filter(Boolean);
           if (!values.length) {
-            ctx.reply("Не расслышала значения строки — что дописать?", "error");
+            ctx.reply(L("Не расслышала значения строки — что дописать?", "I didn't catch the row values — what should I append?"), "error");
             return true;
           }
           ctx.typing(true);
@@ -426,7 +483,7 @@ const skill: Skill = {
             sheet: String(intent.params.sheet ?? "Лист1"),
             values,
           });
-          ctx.reply(msg, "ok", "Строку дописала");
+          ctx.reply(msg, "ok", L("Строку дописала", "Row appended"));
           return true;
         }
         case "excelExportCsv": {
@@ -436,7 +493,7 @@ const skill: Skill = {
             sheet: String(intent.params.sheet ?? "Лист1"),
             name: String(intent.params.name ?? "") || null,
           });
-          ctx.reply(msg, "ok", "CSV на Рабочем столе");
+          ctx.reply(msg, "ok", L("CSV на Рабочем столе", "The CSV is on the Desktop"));
           return true;
         }
         default:

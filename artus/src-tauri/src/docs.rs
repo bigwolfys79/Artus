@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::util::data_dir;
+use crate::{tr, trf};
 
 fn library_dir(app: &tauri::AppHandle) -> PathBuf {
     let dir = data_dir(app).join("library");
@@ -98,7 +99,10 @@ fn epub_text(path: &std::path::Path) -> Result<String, String> {
         }
     }
     if out.trim().is_empty() {
-        return Err("epub: текстовых глав не найдено (DRM или только картинки?)".into());
+        return Err(trf!(
+            "epub: текстовых глав не найдено (DRM или только картинки?)",
+            "epub: no text chapters found (DRM or images only?)"
+        ).into());
     }
     Ok(out)
 }
@@ -132,7 +136,10 @@ fn docx_text(path: &std::path::Path) -> Result<String, String> {
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("docx: {e}"))?;
     let mut xml = String::new();
     zip.by_name("word/document.xml")
-        .map_err(|_| "docx: не найден word/document.xml — возможно, файл не является документом Word".to_string())?
+        .map_err(|_| tr!(
+            "docx: не найден word/document.xml — возможно, файл не является документом Word",
+            "docx: word/document.xml not found — the file may not be a Word document"
+        ))?
         .read_to_string(&mut xml)
         .map_err(|e| format!("docx: {e}"))?;
     // сначала помечаем концы абзацев и явные переводы строк
@@ -144,11 +151,24 @@ fn docx_text(path: &std::path::Path) -> Result<String, String> {
 }
 
 /// Переиндексировать библиотеку. Возвращает статистику.
+/// Индекс пишется во временный файл и атомарно переименовывается по завершении:
+/// старые чанки не остаются в индексе, сбой посреди цикла не портит файл.
 #[tauri::command]
-pub fn docs_reindex(app: tauri::AppHandle) -> Result<Value, String> {
-    let dir = library_dir(&app);
+pub async fn docs_reindex(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || docs_reindex_blocking(&app))
+        .await
+        .map_err(|e| format!("reindex: {e}"))?
+}
+
+fn docs_reindex_blocking(app: &tauri::AppHandle) -> Result<Value, String> {
+    use std::io::Write;
+    let dir = library_dir(app);
+    let tmp_path = data_dir(app).join("docs_index.json.part");
     let mut docs: Vec<Value> = Vec::new();
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("не открыть библиотеку: {e}"))?;
+    let entries = std::fs::read_dir(&dir).map_err(|e| trf!("не открыть библиотеку: {e}", "failed to open the library: {e}"))?;
+    let mut writer = std::io::BufWriter::new(
+        std::fs::File::create(&tmp_path).map_err(|e| trf!("не открыть индекс: {e}", "failed to create the index: {e}"))?,
+    );
     for entry in entries.flatten() {
         let p = entry.path();
         if !p.is_file() {
@@ -178,21 +198,22 @@ pub fn docs_reindex(app: tauri::AppHandle) -> Result<Value, String> {
             start = end - OVERLAP.min(end - start);
         }
         docs.push(json!({ "file": name, "chunks": chunks.len() }));
+        use std::io::Write;
         for (i, ch) in chunks.iter().enumerate() {
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(index_path(&app))
-                .map_err(|e| format!("не открыть индекс: {e}"))?;
-            use std::io::Write;
             writeln!(
-                f,
+                writer,
                 "{}",
                 json!({ "file": name, "chunk": i, "text": ch })
             )
-            .map_err(|e| format!("не записать индекс: {e}"))?;
+            .map_err(|e| trf!("не записать индекс: {e}", "failed to write the index: {e}"))?;
         }
     }
+    writer
+        .flush()
+        .map_err(|e| trf!("не записать индекс: {e}", "failed to write the index: {e}"))?;
+    drop(writer);
+    // атомарная замена старого индекса на новый
+    std::fs::rename(&tmp_path, index_path(app)).map_err(|e| trf!("не заменить индекс: {e}", "failed to replace the index: {e}"))?;
     let chunks: usize = docs.iter().filter_map(|d| d["chunks"].as_u64()).map(|c| c as usize).sum();
     Ok(json!({ "files": docs, "chunks": chunks }))
 }
@@ -203,7 +224,7 @@ pub fn docs_index_clear(app: tauri::AppHandle) -> Result<(), String> {
     match std::fs::remove_file(index_path(&app)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("не очистить индекс: {e}")),
+        Err(e) => Err(trf!("не очистить индекс: {e}", "failed to clear the index: {e}")),
     }
 }
 
@@ -218,7 +239,9 @@ pub fn docs_status(app: tauri::AppHandle) -> Value {
     json!({ "files": files, "chunks": chunks, "dir": dir.to_string_lossy() })
 }
 
-fn read_chunks(app: &tauri::AppHandle) -> Vec<(String, String)> {
+type Chunk = (String, usize, String); // (файл, номер чанка в файле, текст)
+
+fn read_chunks(app: &tauri::AppHandle) -> Vec<Chunk> {
     let file = match std::fs::File::open(index_path(app)) {
         Ok(f) => f,
         Err(_) => return Vec::new(),
@@ -231,6 +254,7 @@ fn read_chunks(app: &tauri::AppHandle) -> Vec<(String, String)> {
         .map(|v| {
             (
                 v["file"].as_str().unwrap_or("").to_string(),
+                v["chunk"].as_u64().unwrap_or(0) as usize,
                 v["text"].as_str().unwrap_or("").to_string(),
             )
         })
@@ -252,7 +276,7 @@ pub fn docs_search(app: tauri::AppHandle, query: String, top: Option<u32>) -> Ve
     // df по «стеммированным» словам
     let mut df: HashMap<String, usize> = HashMap::new();
     let mut doc_words: Vec<HashSet<String>> = Vec::with_capacity(chunks.len());
-    for (_, text) in &chunks {
+    for (_, _, text) in &chunks {
         let mut set = HashSet::new();
         for w in tokenize(text) {
             set.insert(stem(&w));
@@ -265,9 +289,9 @@ pub fn docs_search(app: tauri::AppHandle, query: String, top: Option<u32>) -> Ve
     let n = chunks.len() as f64;
     let k1 = 1.5;
     let b = 0.75;
-    let avgdl = chunks.iter().map(|(_, t)| t.len()).sum::<usize>() as f64 / n;
+    let avgdl = chunks.iter().map(|(_, _, t)| t.len()).sum::<usize>() as f64 / n;
     let mut scored: Vec<(f64, usize)> = Vec::new();
-    for (i, (_, text)) in chunks.iter().enumerate() {
+    for (i, (_, _, text)) in chunks.iter().enumerate() {
         let dl = text.len() as f64;
         let mut score = 0.0;
         for q in &qwords {
@@ -290,10 +314,10 @@ pub fn docs_search(app: tauri::AppHandle, query: String, top: Option<u32>) -> Ve
         .into_iter()
         .take(top)
         .map(|(score, i)| {
-            let (file, text) = &chunks[i];
+            let (file, chunk_no, text) = &chunks[i];
             let excerpt: String = text.chars().take(400).collect();
             // chunk = номер фрагмента в файле (этап 26: честная ссылка на цитату)
-            json!({ "file": file, "chunk": i, "score": (score * 100.0).round() / 100.0, "text": excerpt })
+            json!({ "file": file, "chunk": chunk_no, "score": (score * 100.0).round() / 100.0, "text": excerpt })
         })
         .collect()
 }

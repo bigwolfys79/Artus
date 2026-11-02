@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { speak } from "./tts";
+import { L } from "./i18n";
 
 interface Reminder {
   at: number; // epoch ms
@@ -46,7 +47,7 @@ export function addReminder(atMs: number, text: string): string {
   save(list);
   ensureRunning();
   const when = new Date(atMs).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-  return `Принято: напомню «${text}» в ${when}`;
+  return L(`Принято: напомню «${text}» в ${when}`, `Got it: I'll remind you about «${text}» at ${when}`);
 }
 
 export function pendingCount(): number {
@@ -73,10 +74,10 @@ function tick(): void {
     if (!r.fired && r.at <= now) {
       r.fired = true;
       changed = true;
-      const msg = `Напоминание: ${r.text}`;
+      const msg = L(`Напоминание: ${r.text}`, `Reminder: ${r.text}`);
       onFire?.(msg);
       speak(msg, true);
-      invoke("notify", { title: "АРТУС · напоминание", body: r.text }).catch(() => {});
+      invoke("notify", { title: L("АРТУС · напоминание", "ARTUS · reminder"), body: r.text }).catch(() => {});
     }
   }
   // чистим отработанное: fired=true копился в localStorage вечно

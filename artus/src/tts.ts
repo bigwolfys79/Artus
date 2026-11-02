@@ -1,8 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { loadSettings } from "./settings";
 import { setState } from "./core";
 import { artusVoice } from "./gender";
 import { dayToOrdinalNeuter, yearToRuGen } from "./ru-speech";
+import { L } from "./i18n";
+
+// Вспомогательные окна (настройки/справка) не озвучивают: раньше проверка
+// шла по location.hash, которого у этих окон нет — они озвучивали реплики
+// параллельно с главным окном (двойной голос).
+const IS_AUX_WINDOW = ["settings", "help"].includes(getCurrentWindow().label);
 
 let voice: SpeechSynthesisVoice | null = null;
 let currentAudio: HTMLAudioElement | null = null;
@@ -48,12 +55,13 @@ let piperEnOk: boolean | null = null;
 
 /** Piper-синтез латиницы: true — данные получены, false — нет голоса/ошибка. */
 async function synthPiperEn(part: string, rate: number): Promise<string | null> {
+  // (piperEnOk кэшируется до перезапуска; сбрасывается resetPiperEnCache)
   if (piperEnOk === false) return null;
   try {
     const dataUrl = await withTimeout(
       invoke<string>("piper_speak", { text: part, voice: PIPER_EN_VOICE, rate }),
       20_000,
-      "Piper (en) не ответил за 20 секунд",
+      L("Piper (en) не ответил за 20 секунд", "Piper (en) did not respond within 20 seconds"),
     );
     piperEnOk = true;
     return dataUrl;
@@ -66,12 +74,20 @@ async function synthPiperEn(part: string, rate: number): Promise<string | null> 
   }
 }
 
+/** Голос Piper докачался в текущем сеансе — снимаем кэш «голоса нет»,
+ *  чтобы латиница сразу пошла через Piper без перезапуска приложения. */
+export function resetPiperEnCache(): void {
+  if (piperEnOk === false) piperEnOk = null;
+}
+
 speechSynthesis.onvoiceschanged = () => {
   voice = pickVoice();
 };
 
-/** Последний рубеж — системный голос Windows (SAPI); lang — для не-русских ответов. */
-function speakLocal(text: string, rate: number, volume: number, langCode = "ru-RU"): Promise<void> {
+/** Последний рубеж — системный голос Windows (SAPI); lang — для не-русских ответов.
+ *  `my` — токен озвучки: устаревший onend не должен сбрасывать статус «idle»
+ *  посреди уже идущей новой озвучки. */
+function speakLocal(text: string, rate: number, volume: number, langCode = "ru-RU", my = Number.NaN): Promise<void> {
   return new Promise((resolve) => {
     if (!speechSynthesis.getVoices().length) {
       ttsLog("Системная озвучка: список голосов пуст — Windows/WebView2 не отдал голоса", false, "tts:system");
@@ -86,12 +102,12 @@ function speakLocal(text: string, rate: number, volume: number, langCode = "ru-R
     u.volume = Math.min(1, Math.max(0, volume));
     u.onstart = () => setState("speaking");
     u.onend = () => {
-      setState("idle");
+      if (my === speakToken) setState("idle");
       resolve();
     };
     u.onerror = (e) => {
       ttsLog(`Системная озвучка: ошибка синтеза (${(e as SpeechSynthesisErrorEvent).error ?? "unknown"}), голос: ${u.voice?.name ?? "по умолчанию"}, lang=${u.lang}`, false, "tts:system");
-      setState("idle");
+      if (my === speakToken) setState("idle");
       resolve();
     };
     ttsLog(`Системная озвучка: старт, голос: ${u.voice?.name ?? "по умолчанию"}, lang=${u.lang}`, true, "tts:system");
@@ -102,7 +118,7 @@ function speakLocal(text: string, rate: number, volume: number, langCode = "ru-R
 /** resolve зависящего воспроизведения — дергается из stopSpeaking(). */
 let currentPlayResolve: (() => void) | null = null;
 
-async function playDataUrl(dataUrl: string, volume: number): Promise<void> {
+async function playDataUrl(dataUrl: string, volume: number, my: number): Promise<void> {
   // WAV (Silero/Piper) — системный вывод через WASAPI (audio.rs): аудиоэлемент
   // WebView2 отдавал тишину при валидном WAV (приёмка 01.11.2026).
   // MP3 (Edge) — через аудиоэлемент, как раньше.
@@ -113,14 +129,15 @@ async function playDataUrl(dataUrl: string, volume: number): Promise<void> {
       await invoke("play_wav_data", { dataUrl, volume });
     } finally {
       ttsLog("Озвучка: воспроизведение закончилось", true, "tts:play");
-      setState("idle");
+      // завершение УСТАРЕВшей озвучки не сбрасывает статус новой
+      if (my === speakToken) setState("idle");
     }
     return;
   }
-  return playDataUrlElement(dataUrl, volume);
+  return playDataUrlElement(dataUrl, volume, my);
 }
 
-function playDataUrlElement(dataUrl: string, volume: number): Promise<void> {
+function playDataUrlElement(dataUrl: string, volume: number, my: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const audio = new Audio(dataUrl);
     audio.volume = Math.min(1, Math.max(0, volume));
@@ -138,7 +155,7 @@ function playDataUrlElement(dataUrl: string, volume: number): Promise<void> {
         currentPlayResolve = null;
       }
       ttsLog("Озвучка: воспроизведение закончилось", true, "tts:play");
-      setState("idle");
+      if (my === speakToken) setState("idle");
       resolve();
     };
     audio.onerror = () => {
@@ -147,8 +164,8 @@ function playDataUrlElement(dataUrl: string, volume: number): Promise<void> {
         currentPlayResolve = null;
       }
       ttsLog("Озвучка: audio.onerror при воспроизведении синтеза", false, "tts:play");
-      setState("idle");
-      reject(new Error("воспроизведение не удалось"));
+      if (my === speakToken) setState("idle");
+      reject(new Error(L("воспроизведение не удалось", "playback failed")));
     };
     audio.play().catch(reject);
   });
@@ -255,7 +272,7 @@ async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Pro
       return await withTimeout(
         invoke<string>("silero_speak", { text, speaker: s.sileroVoice }),
         20_000,
-        "Silero не ответил за 20 секунд",
+        L("Silero не ответил за 20 секунд", "Silero did not respond within 20 seconds"),
       );
     } catch {
       // Silero не установлен или завис — пробуем Piper
@@ -266,7 +283,7 @@ async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Pro
       return await withTimeout(
         invoke<string>("piper_speak", { text, voice: s.piperVoice, rate: s.speechRate }),
         20_000,
-        "Piper не ответил за 20 секунд",
+        L("Piper не ответил за 20 секунд", "Piper did not respond within 20 seconds"),
       );
     } catch {
       // Piper недоступен — пробуем Edge
@@ -277,7 +294,7 @@ async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Pro
       return await withTimeout(
         invoke<string>("tts_speak", { text, rate: s.speechRate }),
         15_000,
-        "Сетевой синтез не ответил за 15 секунд",
+        L("Сетевой синтез не ответил за 15 секунд", "Network synthesis did not respond within 15 seconds"),
       );
     } catch {
       // нет сети/сервиса — говорим системно
@@ -301,9 +318,15 @@ const MONTHS_SPACE_RE = new RegExp(`(\\d{1,2})\\s+(${MONTHS_ALT})(?![а-яё])`,
  */
 function speechNormalize(t: string): string {
   return t
-    // время 21:00 → «21 час 00 минут» — ДО правила счёта, иначе портится
-    .replace(/(\d{1,2}):(\d{2})\b/g, (_m, h: string, mm: string) =>
-      `${h} час ${mm} минут`)
+    // время 21:00 → «21 час 00 минут». Контекст счёта («выиграл 2:10»)
+    // не превращаем в «2 час 10 минут» — там оставляем «2 10,»
+    .replace(/(\d{1,2}):(\d{2})\b/g, (_m: string, h: string, mm: string, off: number, str: string) => {
+      const before = str.slice(Math.max(0, off - 40), off).toLowerCase();
+      if (/сч[её]т|матч|выиграл|победил|проиграл|счёту|счету/.test(before)) {
+        return `${h} ${mm},`;
+      }
+      return `${h} час ${mm} минут`;
+    })
     // счёт: 0:2 → «0 2,» — TTS: «ноль два» + естественная пауза-запятая
     .replace(/(\d)\s*[:;]\s*(\d)/g, "$1 $2,")
     // «2026 года» → «две тысячи двадцать шестого года»
@@ -336,9 +359,9 @@ function monthGen(m: number): string {
  * Цепочка по настройке ttsMode; каждый уровень при сбое передаёт следующему.
  */
 export async function speak(text: string, force = false): Promise<void> {
-  // окно настроек не озвучивает: голос должен быть только у главного окна,
-  // иначе «Настройки сохранены» прозвучит дважды
-  if (location.hash === "#settings") return;
+  // окно настроек/справки не озвучивает: голос должен быть только у главного
+  // окна, иначе реплики звучат параллельно из двух окон
+  if (IS_AUX_WINDOW) return;
   const s = loadSettings();
   if (!force && (s.ttsMode === "off" || !s.tts)) return;
   stopSpeaking();
@@ -372,13 +395,13 @@ export async function speak(text: string, force = false): Promise<void> {
       if (my !== speakToken) return;
       if (dataUrl) {
         ttsLog(`Озвучка: синтез ${dataUrl.length > 100_000 ? "large" : "ok"} (${dataUrl.length} b64), громкость ${vol.toFixed(2)}`, true, "tts:synth");
-        await playDataUrl(dataUrl, vol);
+        await playDataUrl(dataUrl, vol, my);
       } else {
         // системный голос: код языка — по содержимому части и answerLang
         const code = latin
           ? (nonRu && LANG_CODES[s.answerLang]) || "en"
           : "ru-RU";
-        await speakLocal(part, s.speechRate, vol, code);
+        await speakLocal(part, s.speechRate, vol, code, my);
       }
     }
   } finally {

@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::util::{open_in_shell, ps, CreationFlags};
+use crate::{tr, trf};
 
 #[derive(Serialize)]
 pub struct ProcessInfo {
@@ -44,10 +45,10 @@ pub fn open_app_known(name: &str) -> Result<String, String> {
     for (ru, exe) in known {
         if name.eq_ignore_ascii_case(ru) {
             open_in_shell(exe)?;
-            return Ok(format!("Открываю {ru}"));
+            return Ok(trf!("Открываю {ru}", "Opening {ru}"));
         }
     }
-    Err(format!("неизвестная системная программа «{name}»"))
+    Err(trf!("неизвестная системная программа «{name}»", "unknown system program “{name}”"))
 }
 
 #[tauri::command(async)]
@@ -56,15 +57,15 @@ pub fn open_app(name: &str) -> Result<String, String> {
         return Ok(msg);
     }
     open_in_shell(name)
-        .map_err(|_| format!("не удалось найти приложение «{name}»"))?;
-    Ok(format!("Открываю {name}"))
+        .map_err(|_| trf!("не удалось найти приложение «{name}»", "could not find the app “{name}”"))?;
+    Ok(trf!("Открываю {name}", "Opening {name}"))
 }
 
 #[tauri::command(async)]
 pub fn web_search(query: &str) -> Result<String, String> {
     let encoded = utf8_percent(query);
     open_in_shell(&format!("https://duckduckgo.com/?q={encoded}"))?;
-    Ok(format!("Ищу: {query}"))
+    Ok(trf!("Ищу: {query}", "Searching: {query}"))
 }
 
 pub fn utf8_percent(s: &str) -> String {
@@ -87,15 +88,15 @@ pub fn volume(action: &str) -> Result<String, String> {
         "up" => 175,
         "down" => 174,
         "mute" => 173,
-        _ => return Err("неизвестное действие громкости".into()),
+        _ => return Err(tr!("неизвестное действие громкости", "unknown volume action")),
     };
     ps(&format!(
         "(New-Object -ComObject WScript.Shell).SendKeys([char]{key})"
     ))?;
     Ok(match action {
-        "up" => "Громче".into(),
-        "down" => "Тише".into(),
-        _ => "Переключил звук".into(),
+        "up" => tr!("Громче", "Louder"),
+        "down" => tr!("Тише", "Quieter"),
+        _ => tr!("Переключил звук", "Sound toggled"),
     })
 }
 
@@ -104,24 +105,24 @@ pub fn volume(action: &str) -> Result<String, String> {
 /// Клавиши получит то окно, что сейчас в фокусе — сам АРТУС ничего не ищет.
 #[tauri::command(async)]
 pub fn media_key(action: &str, count: u32) -> Result<String, String> {
-    let (key, label) = match action {
-        "pause" | "resume" => (" ".to_string(), if action == "pause" { "Пауза" } else { "Продолжаю" }),
-        "forward" => ("{RIGHT}".to_string(), "Мотаю вперёд"),
-        "back" => ("{LEFT}".to_string(), "Мотаю назад"),
+    let (key, label): (String, String) = match action {
+        "pause" | "resume" => (" ".to_string(), if action == "pause" { tr!("Пауза", "Paused") } else { tr!("Продолжаю", "Resuming") }),
+        "forward" => ("{RIGHT}".to_string(), tr!("Мотаю вперёд", "Skipping forward")),
+        "back" => ("{LEFT}".to_string(), tr!("Мотаю назад", "Skipping back")),
         // Esc для «выйди из полного экрана» без BiDi (fallback браузера)
-        "esc" => ("{ESC}".to_string(), "Вышла из полного экрана"),
+        "esc" => ("{ESC}".to_string(), tr!("Вышла из полного экрана", "Exited full screen")),
         // F11 — полноэкранный режим САМОГО браузера: обрабатывается оболочкой,
         // а не страницей — расширения и фокус внутри страницы не перехватят.
         // Страничная «f» (хоткей YouTube) ненадёжна: обрабатчики страниц
         // могут перематывать видео вместо фулскрина.
-        "f11" => ("{F11}".to_string(), "Полноэкранный режим браузера"),
+        "f11" => ("{F11}".to_string(), tr!("Полноэкранный режим браузера", "Browser full-screen mode")),
         // хоткеи плеера настоящими виртуальными клавишами (SendKeys):
         // unicode-ввод (VK_PACKET) браузеры понимают хуже — «f» могла не
         // дойти до обработчика YouTube
-        "f" | "fullscreen" => ("f".to_string(), "Разворачиваю видео на весь экран"),
-        "m" => ("m".to_string(), "Звук видео"),
-        "k" => ("k".to_string(), "Пауза/продолжить"),
-        _ => return Err("неизвестное медиа-действие".into()),
+        "f" | "fullscreen" => ("f".to_string(), tr!("Разворачиваю видео на весь экран", "Making the video full screen")),
+        "m" => ("m".to_string(), tr!("Звук видео", "Video sound")),
+        "k" => ("k".to_string(), tr!("Пауза/продолжить", "Play/pause")),
+        _ => return Err(tr!("неизвестное медиа-действие", "unknown media action")),
     };
     // 240 стрелок × 5 с = 20 минут максимум: «промотай на 20 минут» — валидный запрос
     let count = count.clamp(1, 240);
@@ -141,8 +142,11 @@ pub fn media_key(action: &str, count: u32) -> Result<String, String> {
         "(New-Object -ComObject WScript.Shell).SendKeys('{seq}')"
     ))?;
     Ok(match action {
-        "forward" | "back" => format!("{label} на {} секунд", count * 5),
-        _ => label.to_string(),
+        "forward" | "back" => {
+            let secs = count * 5;
+            trf!("{label} на {secs} секунд", "{label} for {secs} seconds")
+        }
+        _ => label,
     })
 }
 
@@ -211,7 +215,7 @@ pub fn volume_get() -> Result<u32, String> {
     let out = ps(&format!("{VOL_CS}[Vol]::Get()"))?;
     out.parse::<f64>()
         .map(|v| v.round() as u32)
-        .map_err(|_| format!("не удалось прочитать громкость: {out:?}"))
+        .map_err(|_| trf!("не удалось прочитать громкость: {out:?}", "failed to read the volume: {out:?}"))
 }
 
 /// Установить громкость точно (0–100).
@@ -219,7 +223,7 @@ pub fn volume_get() -> Result<u32, String> {
 pub fn volume_set(level: u32) -> Result<String, String> {
     let level = level.clamp(0, 100);
     ps(&format!("{VOL_CS}[Vol]::Set({level})"))?;
-    Ok(format!("Громкость: {level}%"))
+    Ok(trf!("Громкость: {level}%", "Volume: {level}%"))
 }
 
 /// Изменить громкость относительно текущей (−100..100).
@@ -228,7 +232,7 @@ pub fn volume_delta(delta: i32) -> Result<String, String> {
     let cur = volume_get()? as i32;
     let target = (cur + delta).clamp(0, 100);
     volume_set(target as u32)?;
-    Ok(format!("Громкость {cur}% → {target}%"))
+    Ok(trf!("Громкость {cur}% → {target}%", "Volume {cur}% → {target}%"))
 }
 
 #[tauri::command(async)]
@@ -237,7 +241,7 @@ pub fn brightness(level: u32) -> Result<String, String> {
     ps(&format!(
         "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{level})"
     ))?;
-    Ok(format!("Яркость: {level}%"))
+    Ok(trf!("Яркость: {level}%", "Brightness: {level}%"))
 }
 
 /// Снимок основного экрана в PNG (этапы 1/15): возвращает путь к файлу.
@@ -298,7 +302,7 @@ pub(crate) fn ocr_file_words(path: &str) -> Result<serde_json::Value, String> {
         return Ok(serde_json::json!([]));
     }
     let v: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора OCR: {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| trf!("ошибка разбора OCR: {e}", "OCR parse error: {e}"))?;
     Ok(match v {
         serde_json::Value::Array(a) => serde_json::Value::Array(a),
         obj => serde_json::json!([obj]), // одно слово → объект, не массив
@@ -351,12 +355,13 @@ mod tests {
 }
 
 fn chrono_like_now() -> String {
-    // Простой таймштамп без внешних крейтов: секунды с эпохи.
-    let secs = std::time::SystemTime::now()
+    // Простой таймштамп без внешних крейтов: миллисекунды с эпохи —
+    // два скриншота в одну секунду молча перезаписывали друг друга.
+    let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis())
         .unwrap_or(0);
-    secs.to_string()
+    ms.to_string()
 }
 
 #[tauri::command(async)]
@@ -417,7 +422,7 @@ pub fn kill_process(target: &str) -> Result<String, String> {
             .output()
             .map_err(|e| e.to_string())?;
         return if out.status.success() {
-            Ok(format!("Процесс {pid} завершён"))
+            Ok(trf!("Процесс {pid} завершён", "Process {pid} terminated"))
         } else {
             Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
         };
@@ -433,11 +438,12 @@ pub fn kill_process(target: &str) -> Result<String, String> {
         .output()
         .map_err(|e| e.to_string())?;
     if out.status.success() {
-        Ok(format!("Процесс {name} завершён"))
+        Ok(trf!("Процесс {name} завершён", "Process {name} terminated"))
     } else {
-        Err(format!(
-            "не удалось завершить {name}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(trf!(
+            "не удалось завершить {name}: {stderr}",
+            "failed to terminate {name}: {stderr}"
         ))
     }
 }
@@ -454,18 +460,53 @@ pub fn power_action(action: &str, confirmed: bool, delay_secs: Option<u64>) -> R
     let delayed = delay_secs.is_some();
     match action {
         "sleep" => {
-            std::process::Command::new("rundll32")
-                .args(["powrprof.dll,SetSuspendState", "0,1,0"])
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            Ok("Уходлю в спящий режим".into())
+            // rundll32 powrprof.dll,SetSuspendState при включённой гибернации
+            // уводит в гибернацию, а не в сон: вызываем API напрямую с
+            // Hibernate=false через PowerShell P/Invoke.
+            let script = "Add-Type -Namespace Win32 -Name ArtusPower -MemberDefinition '[DllImport(\"powrprof.dll\")] public static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);'; [Win32.ArtusPower]::SetSuspendState($false, $false, $false) | Out-Null";
+            let spawn_sleep = || {
+                std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                    .creation_flags(0x08000000)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            };
+            if delayed && delay > 0 {
+                // отложенный сон: ждём в фоновом потоке, не блокируя ответ
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(delay));
+                    let _ = std::process::Command::new("powershell")
+                        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                        .creation_flags(0x08000000)
+                        .spawn();
+                });
+                Ok(trf!("Уйду в спящий режим через {delay} с", "Going to sleep in {delay} s"))
+            } else {
+                spawn_sleep()?;
+                Ok(tr!("Уходлю в спящий режим", "Going to sleep"))
+            }
         }
         "lock" => {
-            std::process::Command::new("rundll32")
-                .args(["user32.dll,LockWorkStation"])
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            Ok("Экран заблокирован".into())
+            let lock_now = || {
+                std::process::Command::new("rundll32")
+                    .args(["user32.dll,LockWorkStation"])
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            };
+            if delayed && delay > 0 {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(delay));
+                    let _ = std::process::Command::new("rundll32")
+                        .args(["user32.dll,LockWorkStation"])
+                        .spawn();
+                });
+                Ok(trf!("Экран заблокируется через {delay} с", "The screen will lock in {delay} s"))
+            } else {
+                lock_now()?;
+                Ok(tr!("Экран заблокирован", "Screen locked"))
+            }
         }
         "shutdown" => {
             std::process::Command::new("shutdown")
@@ -474,9 +515,9 @@ pub fn power_action(action: &str, confirmed: bool, delay_secs: Option<u64>) -> R
                 .spawn()
                 .map_err(|e| e.to_string())?;
             Ok(if delayed {
-                format!("Выключение запланировано через {} с", delay)
+                trf!("Выключение запланировано через {delay} с", "Shutdown scheduled in {delay} s")
             } else {
-                "Компьютер выключится через 10 секунд".into()
+                tr!("Компьютер выключится через 10 секунд", "The computer will shut down in 10 seconds")
             })
         }
         "restart" => {
@@ -486,9 +527,9 @@ pub fn power_action(action: &str, confirmed: bool, delay_secs: Option<u64>) -> R
                 .spawn()
                 .map_err(|e| e.to_string())?;
             Ok(if delayed {
-                format!("Перезагрузка запланирована через {} с", delay)
+                trf!("Перезагрузка запланирована через {delay} с", "Restart scheduled in {delay} s")
             } else {
-                "Перезагрузка через 10 секунд".into()
+                tr!("Перезагрузка через 10 секунд", "Restarting in 10 seconds")
             })
         }
         "abort" => {
@@ -497,9 +538,9 @@ pub fn power_action(action: &str, confirmed: bool, delay_secs: Option<u64>) -> R
                 .creation_flags(0x08000000)
                 .output()
                 .map_err(|e| e.to_string())?;
-            Ok("Выключение отменено".into())
+            Ok(tr!("Выключение отменено", "Shutdown cancelled"))
         }
-        _ => Err("неизвестное действие питания".into()),
+        _ => Err(tr!("неизвестное действие питания", "unknown power action")),
     }
 }
 
@@ -514,7 +555,7 @@ batt=$batt.EstimatedChargeRemaining; battStatus=$batt.BatteryStatus; \
 user=$env:USERNAME; computer=$env:COMPUTERNAME} | ConvertTo-Json -Compress";
     let raw = ps(script)?;
     let v: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора: {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| trf!("ошибка разбора: {e}", "parse error: {e}"))?;
     let f = |k: &str| v.get(k).and_then(|x| x.as_f64());
     Ok(SystemInfo {
         cpu_load: f("cpu"),
@@ -548,7 +589,7 @@ ConvertTo-Json -Compress";
     let raw = ps(script)?;
     // один диск → JSON-объект, не массив — нормализуем
     let v: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("ошибка разбора: {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| trf!("ошибка разбора: {e}", "parse error: {e}"))?;
     let arr = match v {
         serde_json::Value::Array(a) => a,
         obj => vec![obj],
@@ -572,7 +613,7 @@ ConvertTo-Json -Compress";
         }
     }
     if out.is_empty() {
-        return Err("диски не найдены".into());
+        return Err(tr!("диски не найдены", "no drives found"));
     }
     Ok(out)
 }
@@ -592,7 +633,7 @@ Select-Object -First 1 -ExpandProperty CurrentTemperature; if ($null -eq $t) { '
     if raw.is_empty() {
         return Ok(None);
     }
-    let tenths_kelvin: f64 = raw.parse().map_err(|e| format!("показание датчика: {e}"))?;
+    let tenths_kelvin: f64 = raw.parse().map_err(|e| trf!("показание датчика: {e}", "sensor reading: {e}"))?;
     let c = tenths_kelvin / 10.0 - 273.15;
     // правдоподобность: датчики иногда отдают мусор (0.1 K или 300 °C)
     if (10.0..=110.0).contains(&c) {

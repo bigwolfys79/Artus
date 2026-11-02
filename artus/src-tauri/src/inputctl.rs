@@ -8,9 +8,24 @@ use enigo::{Enigo, Keyboard, Mouse, Settings};
 use std::sync::Mutex;
 
 use crate::util::ps;
+use crate::{tr, trf};
 
 fn enigo() -> Result<Enigo, String> {
-    Enigo::new(&Settings::default()).map_err(|e| format!("не удалось инициализировать ввод: {e}"))
+    Enigo::new(&Settings::default()).map_err(|e| trf!("не удалось инициализировать ввод: {e}", "failed to initialize input: {e}"))
+}
+
+/// Экранировать метасимволы regex (заголовок окна подставляется в -match):
+/// заголовок с `[`/`(`/`?` без экранирования даёт ошибку regex или
+/// ложные срабатывания.
+fn regex_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if "\\.^$|?*+()[]{}".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Вывести окно на передний план (по заголовку «YouTube» или процессу «firefox»)
@@ -25,12 +40,13 @@ fn window_rect(
     process: Option<String>,
     title: Option<String>,
 ) -> Result<(String, i32, i32, i32, i32), String> {
-    // значения подставляются в PS-строку в одинарных кавычках — экранируем '
+    // значения подставляются в PS-строку в одинарных кавычках — экранируем ';
+    // заголовок идёт в regex (-match) — экранируем и метасимволы
     let esc = |s: &str| s.replace('\'', "''");
     let process = process.as_deref().map(esc).unwrap_or_default();
-    let title = title.as_deref().map(esc).unwrap_or_default();
+    let title = title.as_deref().map(|t| regex_escape(&esc(t))).unwrap_or_default();
     if process.is_empty() && title.is_empty() {
-        return Err("укажите процесс или заголовок окна".into());
+        return Err(tr!("укажите процесс или заголовок окна", "specify a process or window title").into());
     }
     let script = r#"$ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
@@ -167,7 +183,7 @@ if ($res -ne 'denied') {
             let mut nums = rect.split(';');
             let parse = |s: Option<&str>| -> Result<i32, String> {
                 s.and_then(|v| v.parse().ok())
-                    .ok_or_else(|| format!("не удалось прочитать прямоугольник окна ({rect:?})"))
+                    .ok_or_else(|| trf!("не удалось прочитать прямоугольник окна ({rect:?})", "failed to read the window rectangle ({rect:?})"))
             };
             let left = parse(nums.next())?;
             let top = parse(nums.next())?;
@@ -175,14 +191,16 @@ if ($res -ne 'denied') {
             let bottom = parse(nums.next())?;
             Ok((format!("[{method}] {win_title}"), left, top, right, bottom))
         }
-        Some("not-found") => Err(format!(
-            "окно не найдено (процесс «{process}», заголовок «{title}»)"
+        Some("not-found") => Err(trf!(
+            "окно не найдено (процесс «{process}», заголовок «{title}»)",
+            "window not found (process “{process}”, title “{title}”)"
         )),
-        Some("denied") => Err(format!(
+        Some("denied") => Err(trf!(
             "Windows не дала вывести окно на передний план (фокус держал: {})",
+            "Windows would not bring the window to the foreground (focus was held by: {})",
             parts.next().unwrap_or("?")
         )),
-        other => Err(format!("фокус не переключился: {}", other.unwrap_or(""))),
+        other => Err(trf!("фокус не переключился: {}", "focus did not switch: {}", other.unwrap_or(""))),
     }
 }
 
@@ -196,7 +214,7 @@ pub async fn focus_window(
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || window_rect(process, title).map(|(t, ..)| t))
         .await
-        .map_err(|e| format!("задача отменена: {e}"))?
+        .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Вывести окно с видео на передний план и кликнуть по его центру.
@@ -217,12 +235,12 @@ pub async fn video_click_focus(
         // верхнюю часть страницы — центр окна попадает в комментарии ниже
         let cy = top + (bottom - top) * 2 / 5;
         use enigo::{Button, Coordinate::Abs, Direction::Click};
-        let _guard = MOUSE_LOCK.lock().map_err(|_| "клик уже выполняется")?;
+        let _guard = MOUSE_LOCK.lock().map_err(|_| tr!("клик уже выполняется", "a click is already in progress"))?;
         let mut en = enigo()?;
         en.move_mouse(cx, cy, Abs)
-            .map_err(|e| format!("не удалось переместить мышь: {e}"))?;
+            .map_err(|e| trf!("не удалось переместить мышь: {e}", "failed to move the mouse: {e}"))?;
         en.button(Button::Left, Click)
-            .map_err(|e| format!("не удалось кликнуть: {e}"))?;
+            .map_err(|e| trf!("не удалось кликнуть: {e}", "failed to click: {e}"))?;
         if double_click.unwrap_or(false) {
             // самый первый клик по кросс-доменному iframe уходит на его
             // фокусировку — двойной клик не срабатывает. Кликом выше iframe
@@ -230,32 +248,33 @@ pub async fn video_click_focus(
             // клик-фокусировка не слиплся с последующей парой
             std::thread::sleep(std::time::Duration::from_millis(600));
             en.button(Button::Left, Click)
-                .map_err(|e| format!("не удалось кликнуть: {e}"))?;
+                .map_err(|e| trf!("не удалось кликнуть: {e}", "failed to click: {e}"))?;
             en.button(Button::Left, Click)
-                .map_err(|e| format!("не удалось кликнуть: {e}"))?;
+                .map_err(|e| trf!("не удалось кликнуть: {e}", "failed to click: {e}"))?;
             // клик-фокусировка переключал паузу — компенсирующий клик
             // возвращает состояние воспроизведения
             std::thread::sleep(std::time::Duration::from_millis(600));
             en.button(Button::Left, Click)
-                .map_err(|e| format!("не удалось кликнуть: {e}"))?;
+                .map_err(|e| trf!("не удалось кликнуть: {e}", "failed to click: {e}"))?;
         }
-        Ok(format!(
+        Ok(trf!(
             "{win_title}; клик{} по ({cx}, {cy})",
+            "{win_title}; click{} at ({cx}, {cy})",
             if double_click.unwrap_or(false) { "×2" } else { "" }
         ))
     })
     .await
-    .map_err(|e| format!("задача отменена: {e}"))?
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Напечатать текст в то окно, которое сейчас в фокусе.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn type_text(text: String) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
     let mut en = enigo()?;
-    en.text(&text).map_err(|e| format!("не удалось напечатать: {e}"))
+    en.text(&text).map_err(|e| trf!("не удалось напечатать: {e}", "failed to type: {e}"))
 }
 
 /// Клавиатурная комбинация: зажать модификаторы, нажать клавишу, отпустить.
@@ -279,7 +298,7 @@ fn combo(
 /// буфер → Ctrl+C → прочитать → восстановить буфер. Возвращает JSON
 /// {"text": ..., "restored": bool}: restored=false — старое содержимое было
 /// не текстом (картинка) или записать его не удалось; честно логируется на фронте.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_selected(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     let old = app.clipboard().read_text().ok();
@@ -307,7 +326,7 @@ pub fn read_selected(app: tauri::AppHandle) -> Result<serde_json::Value, String>
 /// Действия над окнами:
 /// minimizeAll (Win+D), minimize (Win+↓), maximize (Win+↑), close (Alt+F4),
 /// next (Alt+Tab), desktopShow/desktopHide — то же Win+D.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn window_action(action: String) -> Result<String, String> {
     use enigo::Key;
     let mut en = enigo()?;
@@ -320,36 +339,36 @@ pub fn window_action(action: String) -> Result<String, String> {
         "maximize" => combo(&mut en, &[meta], Key::UpArrow),
         "close" => combo(&mut en, &[alt], Key::F4),
         "next" => combo(&mut en, &[alt], Key::Tab),
-        _ => return Err(format!("неизвестное действие с окном: {action}")),
+        _ => return Err(trf!("неизвестное действие с окном: {action}", "unknown window action: {action}")),
     };
-    res.map_err(|e| format!("не удалось выполнить действие с окном: {e}"))?;
+    res.map_err(|e| trf!("не удалось выполнить действие с окном: {e}", "failed to perform the window action: {e}"))?;
     Ok(String::new())
 }
 
 static MOUSE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Клик мышью по координатам экрана (сначала перемещаем).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mouse_click(x: i32, y: i32, button: Option<String>) -> Result<String, String> {
     use enigo::{Button, Direction::Click};
-    let _guard = MOUSE_LOCK.lock().map_err(|_| "клик уже выполняется")?;
+    let _guard = MOUSE_LOCK.lock().map_err(|_| tr!("клик уже выполняется", "a click is already in progress"))?;
     let mut en = enigo()?;
     en.move_mouse(x.max(0), y.max(0), enigo::Coordinate::Abs)
-        .map_err(|e| format!("не удалось переместить мышь: {e}"))?;
+        .map_err(|e| trf!("не удалось переместить мышь: {e}", "failed to move the mouse: {e}"))?;
     let btn = match button.as_deref() {
         Some("right") => Button::Right,
         Some("middle") => Button::Middle,
         _ => Button::Left,
     };
-    en.button(btn, Click).map_err(|e| format!("не удалось кликнуть: {e}"))?;
+    en.button(btn, Click).map_err(|e| trf!("не удалось кликнуть: {e}", "failed to click: {e}"))?;
     Ok(String::new())
 }
 
 /// Прокрутка: положительное значение — вверх, отрицательное — вниз.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mouse_scroll(amount: i32) -> Result<String, String> {
     let mut en = enigo()?;
     en.scroll(amount, enigo::Axis::Vertical)
-        .map_err(|e| format!("не удалось прокрутить: {e}"))?;
+        .map_err(|e| trf!("не удалось прокрутить: {e}", "failed to scroll: {e}"))?;
     Ok(String::new())
 }
