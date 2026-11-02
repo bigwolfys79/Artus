@@ -280,3 +280,82 @@ pub async fn phone_mirror(app: tauri::AppHandle, serial: Option<String>) -> Resu
     // То же, что скриншот, но по запросу «покажи экран» — псевдоним для ясности.
     phone_screenshot(app, serial).await
 }
+
+// ── Телефон по Wi-Fi (adb over TCP, Android 11+ «Беспроводная отладка») ──────
+
+/// Адрес `ip[:port]` — только цифры, точки, двоеточия; порт 1–65535.
+/// Строка уходит аргументом в adb без shell, валидация отсекает инъекцию.
+fn valid_addr(addr: &str) -> bool {
+    let Some((ip, port)) = addr.rsplit_once(':') else { return false };
+    if ip.is_empty() || ip.chars().any(|c| !c.is_ascii_digit() && c != '.') {
+        return false;
+    }
+    matches!(port.parse::<u16>(), Ok(p) if p > 0)
+}
+
+/// Сопряжение по Wi-Fi: телефон → Для разработчиков → Беспроводная отладка →
+/// «Сопряжение устройства с кодом» — на экране IP:ПОРТ и 6-значный код.
+/// Разовое действие: после сопряжения используется только «Подключить».
+#[tauri::command(async)]
+pub fn phone_wifi_pair(addr: &str, code: &str) -> Result<String, String> {
+    if !valid_addr(addr) {
+        return Err(tr!(
+            "неверный адрес — формат IP:ПОРТ, например 192.168.1.5:37123",
+            "invalid address — use IP:PORT format, e.g. 192.168.1.5:37123"
+        ));
+    }
+    if !code.chars().all(|c| c.is_ascii_digit()) || code.len() != 6 {
+        return Err(tr!(
+            "код сопряжения — 6 цифр с экрана телефона",
+            "pairing code is 6 digits shown on the phone"
+        ));
+    }
+    adb(&["pair", addr, code], None).map(|_| {
+        tr!(
+            "Сопрягла. Теперь «Подключить» с портом отладки (он на экране телефона ниже кода)",
+            "Paired. Now press Connect with the debug port (shown on the phone below the code)"
+        )
+    })
+}
+
+/// Подключение по Wi-Fi к УЖЕ сопряжённому телефону: addr = IP:ПОРТ отладки
+/// (порт на экране «Беспроводная отладка», меняется при каждом включении).
+#[tauri::command(async)]
+pub fn phone_wifi_connect(addr: &str) -> Result<String, String> {
+    if !valid_addr(addr) {
+        return Err(tr!(
+            "неверный адрес — формат IP:ПОРТ",
+            "invalid address — use IP:PORT format"
+        ));
+    }
+    let out = adb(&["connect", addr], None)?;
+    let lower = out.to_lowercase();
+    if lower.contains("connected") || lower.contains("подключен") {
+        Ok(tr!("Телефон подключён по Wi-Fi", "Phone connected over Wi-Fi"))
+    } else {
+        Err(out)
+    }
+}
+
+/// Отключить Wi-Fi-устройство adb.
+#[tauri::command(async)]
+pub fn phone_wifi_disconnect(addr: &str) -> Result<String, String> {
+    if !valid_addr(addr) {
+        return Err(tr!("неверный адрес — формат IP:ПОРТ", "invalid address — use IP:PORT format"));
+    }
+    adb(&["disconnect", addr], None).map(|_| tr!("Отключила", "Disconnected"))
+}
+
+/// Список adb-устройств с состоянием (USB + Wi-Fi) — для статуса в ⚙.
+#[tauri::command(async)]
+pub fn phone_wifi_devices() -> Vec<String> {
+    adb(&["devices"], None)
+        .map(|out| {
+            out.lines()
+                .skip(1)
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| l.trim().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}

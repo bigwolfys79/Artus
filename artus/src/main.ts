@@ -1367,6 +1367,7 @@ function fillSettingsForm(): void {
     $<HTMLInputElement>("setScan").checked = allowed === true;
   });
   renderSkillSettings();
+  void refreshWifiDevices();
   void renderFacts();
   renderCommands();
   void renderRemote();
@@ -1601,12 +1602,19 @@ function renderCommands(): void {
   }
 }
 
-/** Пульт с телефона: статус и ссылка. */
+/** Пульт с телефона: статус и ссылки (все адреса хоста — LAN и VPN-адаптеры). */
 async function renderRemote(): Promise<void> {
   try {
-    const st = await invoke<{ running: boolean; url_with_token: string }>("remote_status");
+    const st = await invoke<{ running: boolean; url_with_token: string; urls: { ip: string; url_with_token: string }[] }>("remote_status");
     $("remoteStatus").textContent = st.running ? L("Пульт работает.", "Remote is running.") : L("Пульт выключен.", "Remote is off.");
-    $("remoteUrl").textContent = st.running && st.url_with_token ? L(`Ссылка для телефона: ${st.url_with_token}`, `Phone link: ${st.url_with_token}`) : "";
+    if (st.running && st.urls?.length > 1) {
+      // телефон в другой сети (мобильный интернет) — подключается по VPN-адресу
+      // адаптера Tailscale/ZeroTier (100.x.y.z); показываем все варианты
+      const lines = st.urls.map((u) => `${u.url_with_token} (${u.ip})`);
+      $("remoteUrl").textContent = L(`Ссылки для телефона:\n${lines.join("\n")}`, `Phone links:\n${lines.join("\n")}`);
+    } else {
+      $("remoteUrl").textContent = st.running && st.url_with_token ? L(`Ссылка для телефона: ${st.url_with_token}`, `Phone link: ${st.url_with_token}`) : "";
+    }
   } catch {
     $("remoteStatus").textContent = L("Пульт выключен.", "Remote is off.");
   }
@@ -1690,6 +1698,49 @@ $<HTMLInputElement>("setScan").addEventListener("change", (e) => {
       );
     })
     .catch((err) => reply(String(err), "error"));
+});
+
+// ── Телефон по Wi-Fi (adb over TCP): сопряжение и подключение ──
+async function refreshWifiDevices(): Promise<void> {
+  try {
+    const devs = await invoke<string[]>("phone_wifi_devices");
+    $("wifiStatus").textContent = devs.length
+      ? L(`adb-устройства:\n${devs.join("\n")}`, `adb devices:\n${devs.join("\n")}`)
+      : L("adb-устройств нет — подключите кабелем или по Wi-Fi.", "No adb devices — connect by cable or Wi-Fi.");
+  } catch {
+    $("wifiStatus").textContent = "";
+  }
+}
+$("setWifiPair").addEventListener("click", () => {
+  void (async () => {
+    try {
+      const msg = await invoke<string>("phone_wifi_pair", {
+        addr: $<HTMLInputElement>("setWifiPairAddr").value.trim(),
+        code: $<HTMLInputElement>("setWifiCode").value.trim(),
+      });
+      reply(msg, "ok");
+      $("wifiStatus").textContent = msg;
+    } catch (e) {
+      reply(String(e), "error");
+      $("wifiStatus").textContent = String(e);
+    }
+    await refreshWifiDevices();
+  })();
+});
+$("setWifiConnectBtn").addEventListener("click", () => {
+  void (async () => {
+    try {
+      const msg = await invoke<string>("phone_wifi_connect", {
+        addr: $<HTMLInputElement>("setWifiAddr").value.trim(),
+      });
+      reply(msg, "ok");
+      $("wifiStatus").textContent = msg;
+    } catch (e) {
+      reply(String(e), "error");
+      $("wifiStatus").textContent = String(e);
+    }
+    await refreshWifiDevices();
+  })();
 });
 /** Ползунок «0–100» → доля 0..1. 0% валиден (Math.trunc от «0» не подменяется
  *  дефолтом через ||), дефолт — только для NaN/пустого значения. */

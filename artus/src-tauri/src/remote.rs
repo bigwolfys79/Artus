@@ -20,6 +20,7 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::{tr, trf};
+use crate::util::CreationFlags;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static HTTP_PORT: AtomicU16 = AtomicU16::new(0);
@@ -135,7 +136,51 @@ fn remote_status_inner() -> Value {
         "running": running,
         "url": if running { format!("http://{ip}:{}", HTTP_PORT.load(Ordering::Relaxed)) } else { String::new() },
         "url_with_token": if running { format!("http://{ip}:{}/?token={token}", HTTP_PORT.load(Ordering::Relaxed)) } else { String::new() },
+        // все адреса хоста (LAN + виртуальные адаптеры Tailscale/ZeroTier 100.x):
+        // телефон в ДРУГОЙ сети подключится по VPN-адресу
+        "urls": if running { host_urls().iter().map(|ip| json!({
+            "ip": ip,
+            "url": format!("http://{ip}:{}", HTTP_PORT.load(Ordering::Relaxed)),
+            "url_with_token": format!("http://{ip}:{}/?token={token}", HTTP_PORT.load(Ordering::Relaxed)),
+        })).collect::<Vec<_>>() } else { Vec::<Value>::new() },
     })
+}
+
+/// Все приватные IPv4 хоста из `ipconfig`: LAN (192.168/10/172.16–31) и
+/// VPN-адаптеры (Tailscale/ZeroTier — 100.64–127.255, CGNAT-диапазон).
+fn host_urls() -> Vec<String> {
+    let Ok(out) = std::process::Command::new("ipconfig")
+        .creation_flags(0x08000000)
+        .output()
+    else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut seen = std::collections::HashSet::new();
+    let mut out_ips = Vec::new();
+    for line in text.lines() {
+        let Some(idx) = line.find("IPv4") else { continue };
+        let Some((_, after)) = line[idx..].split_once(':') else { continue };
+        let ip = after
+            .trim()
+            .trim_end_matches("(Preferred)")
+            .trim();
+        let Some(parsed) = ip.parse::<std::net::Ipv4Addr>().ok() else { continue };
+        let o = parsed.octets();
+        let private = matches!(o, [192, 168, ..] | [10, ..])
+            || (o[0] == 172 && (16..=31).contains(&o[1]))
+            || (o[0] == 100 && (64..=127).contains(&o[1]));
+        if !private || !seen.insert(parsed) {
+            continue;
+        }
+        // основной адрес маршрута — первым
+        if ip == local_ip() {
+            out_ips.insert(0, ip.to_string());
+        } else {
+            out_ips.push(ip.to_string());
+        }
+    }
+    out_ips
 }
 
 async fn ws_accept(listener: TcpListener, app: tauri::AppHandle) {

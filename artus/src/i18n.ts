@@ -121,6 +121,13 @@ const STATIC_EN: Record<string, string> = {
   "Создаются голосом в умном режиме: «запомни команду „работа“: открой почту и погоду».":
     "Created by voice in smart mode: «remember the command „work“: open mail and weather».",
   "Громкость шёпота": "Whisper volume",
+  "Телефон по Wi-Fi — сопряжение (адрес и код с экрана «Сопряжение устройства с кодом»)":
+    "Phone over Wi-Fi — pairing (address and code from the «Pair device with code» screen)",
+  "Код сопряжения (6 цифр)": "Pairing code (6 digits)",
+  "Сопрячь": "Pair",
+  "Подключить": "Connect",
+  "Телефон по Wi-Fi — подключение (адрес с экрана «Беспроводная отладка»)":
+    "Phone over Wi-Fi — connect (address from the «Wireless debugging» screen)",
   "Язык интерфейса / Interface language": "Interface language",
   "📱 Пульт с телефона": "📱 Phone remote",
   "📞 Пульт с телефона": "📞 Phone remote",

@@ -98,6 +98,10 @@ pub fn run() {
             phone::phone_tap,
             phone::phone_list_packages,
             phone::phone_install,
+            phone::phone_wifi_pair,
+            phone::phone_wifi_connect,
+            phone::phone_wifi_disconnect,
+            phone::phone_wifi_devices,
             // Файлы
             files::find_files,
             files::open_path,

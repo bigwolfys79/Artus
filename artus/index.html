@@ -285,6 +285,20 @@
             <label>Серийный номер телефона (adb devices), пусто = первый
               <input id="setSerial" placeholder="напр. R58N123ABC" />
             </label>
+            <label>Телефон по Wi-Fi — сопряжение (адрес и код с экрана «Сопряжение устройства с кодом»)
+              <input id="setWifiPairAddr" placeholder="напр. 192.168.1.5:37123" />
+            </label>
+            <label>Код сопряжения (6 цифр)
+              <input id="setWifiCode" inputmode="numeric" maxlength="6" placeholder="123456" />
+            </label>
+            <div id="setWifiBtns">
+              <button id="setWifiPair">Сопрячь</button>
+              <button id="setWifiConnectBtn">Подключить</button>
+            </div>
+            <label>Телефон по Wi-Fi — подключение (адрес с экрана «Беспроводная отладка»)
+              <input id="setWifiAddr" placeholder="напр. 192.168.1.5:40177" />
+            </label>
+            <p class="hint" id="wifiStatus"></p>
             <label>Город по умолчанию (для погоды)
               <input id="setCity" placeholder="напр. Москва" />
             </label>
