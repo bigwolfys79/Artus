@@ -1,0 +1,251 @@
+/**
+ * State-тесты: ветки, зависящие от состояния (localStorage, очередь, бэкенд).
+ * Три направления:
+ *   1. userCommands/chains — подложенные команды в localStorage;
+ *   2. musiclib/ytplay — очередь/lastPlay через тестовые сеттеры;
+ *   3. exec-тесты с моком invoke — поведение и ошибочные пути (chains,
+ *      musicNext, sysDisk).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// tts.ts при загрузке модуля спрашивает метку окна у Tauri — в тестах главное окно
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ label: "main" }),
+}));
+
+// invoke перехватывается целиком: Rust не вызывается, тест сам отвечает за бэкенд
+const invokeMock = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...a: unknown[]) => invokeMock(...a),
+}));
+
+import type { SkillContext } from "./types";
+import type { Settings } from "../settings";
+import type { Intent } from "../brain";
+import { skill as userCommands, stepToIntent } from "./userCommands";
+import { skill as chains } from "./chains";
+import { skill as musiclib, setQueueForTest } from "./musiclib";
+import { skill as ytplay, setLastPlayForTest } from "./ytplay";
+import { skill as sysmon } from "./sysmon";
+
+const KEY = "artus.userCommands";
+
+/** Команда пользователя в формате стораджа. */
+function cmd(name: string, phrases: string[], actions: { action: string; args?: Record<string, unknown> }[], startup = false) {
+  return { name, phrases, steps: actions.map((a) => ({ action: a.action, args: a.args ?? {} })), startup, created: 1 };
+}
+
+/** Тестовый двойник SkillContext: собирает всё, что скилл сказал/спросил. */
+function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillContext & {
+  replies: string[];
+  msgs: string[];
+  runCalls: Intent[];
+  askCount: number;
+  logs: string[];
+} {
+  const s = {
+    replies: [] as string[],
+    msgs: [] as string[],
+    runCalls: [] as Intent[],
+    askCount: 0,
+    logs: [] as string[],
+  };
+  return {
+    replies: s.replies,
+    msgs: s.msgs,
+    runCalls: s.runCalls,
+    askCount: s.askCount,
+    logs: s.logs,
+    reply(text: string) { s.replies.push(text); },
+    addMsg(_role: "user" | "artus", text: string) { s.msgs.push(text); return document.createElement("div"); },
+    typing() {},
+    async askConfirm() { s.askCount++; return opts.confirm ?? true; },
+    async runIntent(intent: Intent) {
+      s.runCalls.push(intent);
+      if (opts.failRun) throw new Error("бэкенд недоступен");
+    },
+    logChat(_kind: "user" | "artus", text: string) { s.logs.push(text); },
+    settings: {} as Settings,
+  };
+}
+
+function match(sk: typeof userCommands, text: string): Intent | null {
+  return sk.match?.(text) ?? null;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  invokeMock.mockReset();
+  setQueueForTest([]);
+  setLastPlayForTest(null);
+});
+
+// ── 1. userCommands: localStorage ────────────────────────────────────────────
+
+describe("userCommands — триггеры из localStorage", () => {
+  beforeEach(() => {
+    localStorage.setItem(KEY, JSON.stringify([
+      cmd("кофе", ["кофе"], [{ action: "openApp", args: { name: "firefox" } }]),
+      cmd("работа", ["начать работу"], [{ action: "openApp", args: { name: "notepad" } }, { action: "weather", args: {} }]),
+    ]));
+  });
+
+  it("точный триггер срабатывает и разворачивается в chain", () => {
+    const i = match(userCommands, "кофе");
+    expect(i?.kind).toBe("chain");
+    expect(i?.params.label).toBe("кофе");
+    expect(i?.steps).toHaveLength(1);
+  });
+
+  it("опечатка в триггере ловится нечётко («начать роботу»)", () => {
+    expect(match(userCommands, "начать роботу")?.kind).toBe("chain");
+  });
+
+  it("многословный триггер ловится подстрокой («пора начать работу сегодня»)", () => {
+    expect(match(userCommands, "пора начать работу сегодня")?.params.label).toBe("работа");
+  });
+
+  it("нет такой команды → null (системные скиллы продолжают работать)", () => {
+    expect(match(userCommands, "выполни команду чая")).toBeNull();
+  });
+
+  it("«выполни команду X» по имени → chain с шагами", () => {
+    const i = match(userCommands, "выполни команду работа");
+    expect(i?.kind).toBe("chain");
+    expect(i?.steps).toHaveLength(2);
+  });
+
+  it("удаление команды: deleteCommand убирает триггер", () => {
+    // через match → delCommand, затем exec был бы в реальности; здесь — прямой API
+    const i = match(userCommands, "удали команду кофе");
+    expect(i?.kind).toBe("delCommand");
+    // эмулируем exec удаления тем же API, что использует exec
+    const list = JSON.parse(localStorage.getItem(KEY) ?? "[]") as { name: string }[];
+    localStorage.setItem(KEY, JSON.stringify(list.filter((c) => c.name !== "кофе")));
+    expect(match(userCommands, "кофе")).toBeNull();
+    expect(match(userCommands, "начать работу")).not.toBeNull();
+  });
+
+  it("шаг с неизвестным действием отфильтровывается из цепочки", () => {
+    const i = stepToIntent({ action: "нет-такого-навыка", args: {} }, "тест");
+    expect(i).toBeNull();
+    const ok = stepToIntent({ action: "openApp", args: { name: "calc" } }, "тест");
+    expect(ok?.kind).toBe("openApp");
+  });
+});
+
+describe("userCommands — exec: сохранение и список", () => {
+  it("saveCommand без деталей → честная ошибка, стор не тронут", async () => {
+    const ctx = makeCtx();
+    await userCommands.exec?.({ kind: "saveCommand", params: { name: "пустая" }, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("Не хватает деталей");
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("saveCommand валидная → пишет в стор, «мои команды» её видит", async () => {
+    const ctx = makeCtx();
+    // params приходят из LLM как JSON: массивы кастуем так же, как реальный вызов
+    await userCommands.exec?.({
+      kind: "saveCommand",
+      params: {
+        name: "работа",
+        phrases: ["начать работу"],
+        actions: [{ action: "openApp", args: { name: "notepad" } }],
+      },
+      reply: "",
+    } as unknown as Intent, ctx);
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    expect(saved).toHaveLength(1);
+    expect(match(userCommands, "начать работу")).not.toBeNull();
+  });
+});
+
+// ── 2. musiclib / ytplay: очередь и lastPlay ────────────────────────────────
+
+describe("musiclib — очередь (setQueueForTest)", () => {
+  const tracks = [
+    { title: "песня один", artist: "А", file: "C:/m/1.mp3" },
+    { title: "песня два", artist: "Б", file: "C:/m/2.mp3" },
+  ];
+
+  it("пустая очередь: «следующий трек» не матчится (уже проверено в match)", () => {
+    expect(match(musiclib, "следующий трек")).toBeNull();
+  });
+
+  it("с очередью «следующий трек» → musicNext, invoke открывает следующий файл", async () => {
+    setQueueForTest(tracks, 0);
+    expect(match(musiclib, "следующий трек")?.kind).toBe("musicNext");
+    const ctx = makeCtx();
+    await musiclib.exec?.({ kind: "musicNext", params: {}, reply: "" }, ctx);
+    expect(invokeMock).toHaveBeenCalledWith("open_path", { path: "C:/m/2.mp3" });
+    expect(ctx.replies[0]).toContain("песня два");
+  });
+
+  it("конец очереди: честное «это был последний», open_path НЕ вызывается", async () => {
+    setQueueForTest(tracks, 1);
+    const ctx = makeCtx();
+    await musiclib.exec?.({ kind: "musicNext", params: {}, reply: "" }, ctx);
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(ctx.replies[0]).toContain("последний");
+  });
+
+  it("open_path упал → ошибка пользователю, путь файла — в журнал", async () => {
+    setQueueForTest(tracks, 0);
+    invokeMock.mockRejectedValueOnce("отказано в доступе");
+    const ctx = makeCtx();
+    await musiclib.exec?.({ kind: "musicNext", params: {}, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("Не смог открыть");
+    expect(ctx.logs[0]).toContain("2.mp3"); // путь — в журнал, не вслух
+  });
+});
+
+describe("ytplay — lastPlay (setLastPlayForTest)", () => {
+  it("без контекста «дальше» → null", () => {
+    expect(match(ytplay, "дальше")).toBeNull();
+  });
+});
+
+// ── 3. chains / sysmon: exec-тесты (мок invoke + двойник ctx) ────────────────
+
+describe("chains — exec: шаги, подтверждения, остановка", () => {
+  const step = (kind: string): Intent => ({ kind: kind as Intent["kind"], params: {}, reply: "" });
+
+  it("пустая цепочка → false (не наш случай)", async () => {
+    const ctx = makeCtx();
+    expect(await chains.exec?.({ kind: "chain", params: {}, reply: "" }, ctx)).toBe(false);
+  });
+
+  it("шаги исполняются по порядку через runIntent", async () => {
+    const ctx = makeCtx();
+    await chains.exec?.({ kind: "chain", params: { label: "работа" }, steps: [step("openApp"), step("weather")], reply: "" }, ctx);
+    expect(ctx.runCalls.map((s) => s.kind)).toEqual(["openApp", "weather"]);
+    expect(ctx.replies[0]).toContain("работа");
+    expect(ctx.msgs.some((msg) => msg.includes("Шаг 2 из 2"))).toBe(true);
+  });
+
+  it("ошибка шага останавливает цепочку с честным сообщением", async () => {
+    const ctx = makeCtx({ failRun: true });
+    await chains.exec?.({ kind: "chain", params: {}, steps: [step("openApp"), step("weather")], reply: "" }, ctx);
+    expect(ctx.runCalls).toHaveLength(1); // второй не запускался
+    expect(ctx.replies.some((r) => r.includes("Остановился на шаге 1"))).toBe(true);
+  });
+});
+
+describe("sysmon — exec: диски через мок бэкенда", () => {
+  it("sys_disk вернул данные → ответ с дисками и процентом", async () => {
+    invokeMock.mockResolvedValueOnce([{ drive: "C:", total_gb: 100, free_gb: 25 }]);
+    const ctx = makeCtx();
+    await sysmon.exec?.({ kind: "sysDisk", params: {}, reply: "" }, ctx);
+    expect(invokeMock).toHaveBeenCalledWith("sys_disk");
+    expect(ctx.replies[0]).toContain("C:");
+    expect(ctx.replies[0]).toContain("25");
+    expect(ctx.replies[0]).toContain("75%"); // (1-25/100)*100
+  });
+
+  it("sys_disk упал → «Не смог узнать состояние дисков»", async () => {
+    invokeMock.mockRejectedValueOnce("WMI недоступен");
+    const ctx = makeCtx();
+    await sysmon.exec?.({ kind: "sysDisk", params: {}, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("Не смог узнать");
+  });
+});

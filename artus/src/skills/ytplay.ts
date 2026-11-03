@@ -16,6 +16,11 @@ import type { Skill, SkillContext } from "./types";
 let lastPlay: { query: string; site: string; fallback: string } | null = null;
 let skipIndex = 0;
 
+/** Подмена контекста — только для state-тестов (vitest): ветки «дальше». */
+export function setLastPlayForTest(v: typeof lastPlay): void {
+  lastPlay = v;
+}
+
 const NEXT_RE =
   /^(следующий|следующее|дальше|другой|другое|следующий трек|следующее видео|следующий ролик|пропусти|пропустить|не это|следующая|ещё|еще)$/;
 

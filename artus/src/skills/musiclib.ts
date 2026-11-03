@@ -34,6 +34,12 @@ function norm(s: string): string {
 let queue: Track[] = [];
 let queueIdx = -1;
 
+/** Подмена очереди — только для state-тестов (vitest): ветки musicNext. */
+export function setQueueForTest(tracks: Track[], idx = -1): void {
+  queue = tracks;
+  queueIdx = idx;
+}
+
 /** Сайт-фразы не перехватываем: «включи музыку НА ЮТУБЕ» — YouTube. */
 const SITE_WORDS = /ютуб|youtube|твич|twitch|вк\s?видео|вквидео|в интернете|в сети|в браузере/;
 

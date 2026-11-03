@@ -15,7 +15,8 @@ function stepsOf(intent: Intent): Intent[] {
   return Array.isArray(intent.steps) ? intent.steps : [];
 }
 
-const skill: Skill = {
+// экспорт — для тестов (vitest, без Tauri)
+export const skill: Skill = {
   id: "chains",
   get name() { return L("Цепочки действий", "Action chains"); },
   get desc() {
