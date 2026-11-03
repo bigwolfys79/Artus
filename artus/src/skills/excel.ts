@@ -158,7 +158,8 @@ function humanizeExcelError(raw: string): string {
   return L(`Excel: ${(line ?? r).slice(0, 160)}`, `Excel: ${(line ?? r).slice(0, 160)}`);
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "excel",
   get name() { return L("Excel", "Excel"); },
   get desc() {

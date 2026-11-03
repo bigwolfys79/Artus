@@ -109,7 +109,8 @@ function matchTracks(tracks: Track[], query: string): Track[] {
   return scored.sort((a, b) => b.s - a.s).map((x) => x.t);
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "musiclib",
   get name() { return L("Локальная музыка и радио", "Local music and radio"); },
   get desc() {
@@ -136,7 +137,7 @@ const skill: Skill = {
     if (m && m[1].trim()) {
       return { kind: "musicPlay", params: { query: m[1].trim() }, reply: "" };
     }
-    if (/^(какая музыка|что в музыкальн[а-яё]+ библиотек[а-яё]+|что есть из музыки|сколько песен|сколько музыки|сколько треков)/.test(t)) {
+    if (/^(какая музыка|что в музыкальн[а-яё]+ библиотек[а-яё]+|что есть из музыки|сколько песен|сколько музыки|сколько треков|статус музыки)/.test(t)) {
       return { kind: "musicStatus", params: {}, reply: "" };
     }
     if (/^(обнови|пересканируй)\s+(музыкальную\s+)?(библиотеку|коллекцию)/.test(t)) {

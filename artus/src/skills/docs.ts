@@ -13,7 +13,8 @@ import type { Skill, SkillContext } from "./types";
 interface DocHit { file: string; chunk: number; score: number; text: string }
 interface DocsStatus { files: number; chunks: number; dir: string }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "docs",
   get name() { return L("Библиотека документов", "Document library"); },
   get desc() {

@@ -59,7 +59,8 @@ async function start(ctx: SkillContext): Promise<void> {
   }
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "remotemic",
   get name() { return L("Пульт с телефона", "Phone remote"); },
   get desc() {

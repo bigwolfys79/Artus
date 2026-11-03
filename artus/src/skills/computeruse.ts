@@ -21,7 +21,8 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, "е").trim();
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "computeruse",
   get name() { return L("Клик по надписи (computer-use)", "Click by label (computer-use)"); },
   get desc() {

@@ -24,7 +24,8 @@ const ACTIONS: Record<string, string> = {
   "следующее окно": "next",
 };
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "winmouse",
   get name() { return L("Окна и мышь", "Windows and mouse"); },
   get desc() {

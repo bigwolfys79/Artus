@@ -1,0 +1,384 @@
+/**
+ * Тесты скиллов: hass (умный дом), alarms (будильники/рутины), musiclib (музыка),
+ * screen (экран/буфер). Характеризационные — фиксируют текущие маршруты фраз
+ * → kind в обеих локалях (ru | en). Новые матчера скиллов добавляются сюда.
+ */
+import { describe, expect, it, vi } from "vitest";
+
+// tts.ts при загрузке модуля спрашивает метку окна у Tauri — в тестах главное окно
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ label: "main" }),
+}));
+
+import { skill as hass } from "./hass";
+import { skill as alarms } from "./alarms";
+import { skill as musiclib } from "./musiclib";
+import { skill as screen } from "./screen";
+import { skill as docs } from "./docs";
+import { skill as facts } from "./facts";
+import { skill as sysmon } from "./sysmon";
+import { skill as browser } from "./browser";
+import { skill as winmouse } from "./winmouse";
+import { skill as multilang } from "./multilang";
+import { skill as dictation } from "./dictation";
+import { skill as computeruse } from "./computeruse";
+import { skill as notifs } from "./notifs";
+import { skill as word } from "./word";
+import { skill as voicepolite } from "./voicepolite";
+import { skill as userCommands } from "./userCommands";
+import { skill as briefing } from "./briefing";
+import { skill as companion } from "./companion";
+import { skill as remotemic } from "./remotemic";
+import { skill as translator } from "./translator";
+import { skill as ytplay } from "./ytplay";
+import { skill as excel } from "./excel";
+
+/** match() скилла → { kind, params } (без reply-строк — они тестируются приёмкой вслух). */
+function m(sk: typeof hass, text: string): { kind: string; params: Record<string, unknown> } | null {
+  const i = sk.match?.(text);
+  return i ? { kind: i.kind, params: i.params as Record<string, unknown> } : null;
+}
+
+describe("hass — умный дом", () => {
+  it("ru: включи свет → hassToggle on", () => {
+    expect(m(hass, "включи свет")).toEqual({ kind: "hassToggle", params: { name: "", on: true } });
+  });
+  it("ru: выключи люстру → hassToggle off", () => {
+    expect(m(hass, "выключи люстру")).toEqual({ kind: "hassToggle", params: { name: "", on: false } });
+  });
+  it("ru: включи свет на кухне → имя комнаты", () => {
+    expect(m(hass, "включи свет на кухне")?.params.name).toBe("на кухне");
+  });
+  it("ru: включи сцену вечер → hassScene", () => {
+    expect(m(hass, "включи сцену вечер")).toEqual({ kind: "hassScene", params: { name: "вечер" } });
+  });
+  it("ru: какая температура дома → hassSensor", () => {
+    expect(m(hass, "какая температура дома")?.kind).toBe("hassSensor");
+  });
+  it("ru: поставь 22 градуса → hassClimate", () => {
+    expect(m(hass, "поставь 22 градуса")).toEqual({ kind: "hassClimate", params: { temp: 22 } });
+  });
+  it("ru: список устройств → hassList", () => {
+    expect(m(hass, "список устройств")?.kind).toBe("hassList");
+  });
+  it("en: turn on the kitchen light → hassToggle on", () => {
+    expect(m(hass, "turn on the kitchen light")?.kind).toBe("hassToggle");
+  });
+  it("en: turn off the lamp → hassToggle off", () => {
+    expect(m(hass, "turn off the lamp")?.params.on).toBe(false);
+  });
+  it("en: set the temperature to 20 degrees → hassClimate", () => {
+    expect(m(hass, "set the temperature to 20 degrees")?.kind).toBe("hassClimate");
+  });
+});
+
+describe("alarms — будильники и рутины", () => {
+  it("ru: разбуди меня в 7:30 → alarm", () => {
+    expect(m(alarms, "разбуди меня в 7:30")).toEqual({ kind: "alarm", params: { h: 7, m: 30, text: "" } });
+  });
+  it("ru: будильник на 6:45 → alarm", () => {
+    expect(m(alarms, "будильник на 6:45")?.params).toMatchObject({ h: 6, m: 45 });
+  });
+  it("ru: мои будильники → myAlarms", () => {
+    expect(m(alarms, "мои будильники")?.kind).toBe("myAlarms");
+  });
+  it("ru: отмени будильник в 7:30 → delAlarm", () => {
+    expect(m(alarms, "отмени будильник в 7:30")).toEqual({ kind: "delAlarm", params: { h: 7, m: 30 } });
+  });
+  it("ru: напоминай пить воду каждый час → repeatReminder", () => {
+    expect(m(alarms, "напоминай пить воду каждый час")?.kind).toBe("repeatReminder");
+  });
+  it("en: wake me at 7:30 → alarm", () => {
+    expect(m(alarms, "wake me at 7:30")?.kind).toBe("alarm");
+  });
+  it("en: cancel the alarm at 7:30 → delAlarm", () => {
+    expect(m(alarms, "cancel the alarm at 7:30")?.kind).toBe("delAlarm");
+  });
+});
+
+describe("musiclib — локальная музыка и радио", () => {
+  it("ru: включи песню … → musicPlay", () => {
+    expect(m(musiclib, "включи песню shape of you")).toEqual({
+      kind: "musicPlay",
+      params: { query: "shape of you" },
+    });
+  });
+  it("ru: статус музыки → musicStatus", () => {
+    expect(m(musiclib, "статус музыки")?.kind).toBe("musicStatus");
+  });
+  it("следующий трек при пустой очереди → null (характеризационный: очередь живёт в модуле)", () => {
+    expect(m(musiclib, "следующий трек")).toBeNull();
+  });
+});
+
+describe("screen — контекст экрана", () => {
+  it("ru: что на экране → screenText", () => {
+    expect(m(screen, "что на экране")?.kind).toBe("screenText");
+  });
+  it("ru: прочитай экран → screenText", () => {
+    expect(m(screen, "прочитай экран")?.kind).toBe("screenText");
+  });
+  it("ru: прочитай выделенное → readSelected", () => {
+    expect(m(screen, "прочитай выделенное")?.kind).toBe("readSelected");
+  });
+  it("ru: что выделено → readSelected", () => {
+    expect(m(screen, "что выделено")?.kind).toBe("readSelected");
+  });
+});
+
+describe("docs — библиотека документов", () => {
+  it("ru: что в документах сказано про котиков → searchDocs", () => {
+    expect(m(docs, "что в документах сказано про котиков")).toEqual({
+      kind: "searchDocs",
+      params: { query: "котиков" },
+    });
+  });
+  it("ru: статус библиотеки → docsStatus", () => {
+    expect(m(docs, "статус библиотеки")?.kind).toBe("docsStatus");
+  });
+  it("ru: переиндексируй документы → reindexDocs", () => {
+    expect(m(docs, "переиндексируй документы")?.kind).toBe("reindexDocs");
+  });
+  it("en: search my documents for cats → searchDocs", () => {
+    expect(m(docs, "search my documents for cats")?.kind).toBe("searchDocs");
+  });
+});
+
+describe("facts — постоянная память", () => {
+  it("ru: запомни что у меня встреча в пятницу → remember", () => {
+    expect(m(facts, "запомни что у меня встреча в пятницу")).toEqual({
+      kind: "remember",
+      params: { text: "у меня встреча в пятницу" },
+    });
+  });
+  it("ru: что ты помнишь → recall all", () => {
+    expect(m(facts, "что ты помнишь")).toEqual({ kind: "recall", params: { query: "", all: true } });
+  });
+  it("ru: вспомни про день рождения → recall по запросу", () => {
+    expect(m(facts, "вспомни про день рождения")?.params.query).toBe("про день рождения");
+  });
+  it("ru: очисти память → forgetFacts", () => {
+    expect(m(facts, "очисти память")?.kind).toBe("forgetFacts");
+  });
+  it("en: remember that I have a meeting → remember", () => {
+    expect(m(facts, "remember that I have a meeting")?.kind).toBe("remember");
+  });
+});
+
+describe("sysmon — контроль системы", () => {
+  it("ru: выключи компьютер через полчаса → delayedPower 30", () => {
+    expect(m(sysmon, "выключи компьютер через полчаса")?.params).toMatchObject({
+      action: "shutdown",
+      minutes: 30,
+    });
+  });
+  it("ru: сколько места на дисках → sysDisk", () => {
+    expect(m(sysmon, "сколько места на дисках")?.kind).toBe("sysDisk");
+  });
+  it("ru: какая температура процессора → sysTemp", () => {
+    expect(m(sysmon, "какая температура процессора")?.kind).toBe("sysTemp");
+  });
+  it("ru: как там компьютер → sysStatus", () => {
+    expect(m(sysmon, "как там компьютер")?.kind).toBe("sysStatus");
+  });
+  it("en: disk space → sysDisk", () => {
+    expect(m(sysmon, "disk space")?.kind).toBe("sysDisk");
+  });
+});
+
+describe("browser — firefox/вкладки", () => {
+  it("ru: закрой браузер → browserCloseBrowser", () => {
+    expect(m(browser, "закрой браузер")?.kind).toBe("browserCloseBrowser");
+  });
+  it("ru: сколько вкладок → browserTabs", () => {
+    expect(m(browser, "сколько вкладок")?.kind).toBe("browserTabs");
+  });
+  it("ru: открой браузер → browserOpen newtab", () => {
+    expect(m(browser, "открой браузер")).toEqual({
+      kind: "browserOpen",
+      params: { url: "about:newtab" },
+    });
+  });
+  it("ru: перескажи статью → browserSummarize", () => {
+    expect(m(browser, "перескажи статью")?.kind).toBe("browserSummarize");
+  });
+  it("ru: прочитай страницу вслух → browserReadAloud", () => {
+    expect(m(browser, "прочитай страницу вслух")?.kind).toBe("browserReadAloud");
+  });
+  it("ru: разверни видео → fullscreen", () => {
+    expect(m(browser, "разверни видео")?.params).toEqual({ key: "fullscreen" });
+  });
+  it("ru: сверни видео → esc", () => {
+    expect(m(browser, "сверни видео")?.params).toEqual({ key: "esc" });
+  });
+});
+
+describe("winmouse — окна и мышь", () => {
+  it("ru: закрой окно → winAction close", () => {
+    expect(m(winmouse, "закрой окно")?.params).toMatchObject({ action: "close" });
+  });
+  it("ru: кликни в 100, 200 → mouseClick", () => {
+    expect(m(winmouse, "кликни в 100, 200")).toEqual({
+      kind: "mouseClick",
+      params: { x: 100, y: 200 },
+    });
+  });
+  it("ru: прокрути вниз на 5 → mouseScroll", () => {
+    expect(m(winmouse, "прокрути вниз на 5")?.kind).toBe("mouseScroll");
+  });
+});
+
+describe("multilang — язык ответов", () => {
+  it("ru: говори как обычно → answerLang пустой", () => {
+    expect(m(multilang, "говори как обычно")).toEqual({ kind: "answerLang", params: { lang: "" } });
+  });
+  it("en: switch to english → answerLang", () => {
+    expect(m(multilang, "switch to english")?.kind).toBe("answerLang");
+  });
+});
+
+describe("dictation — диктовка", () => {
+  it("ru: диктуй → dictationStart", () => {
+    expect(m(dictation, "диктуй")?.kind).toBe("dictationStart");
+  });
+  it("ru: хватит диктовать → dictationStop", () => {
+    expect(m(dictation, "хватит диктовать")?.kind).toBe("dictationStop");
+  });
+});
+
+describe("computeruse — клик по надписи", () => {
+  it("ru: нажми на кнопку пуск → clickByText", () => {
+    expect(m(computeruse, "нажми на кнопку пуск")?.kind).toBe("clickByText");
+  });
+  it("en: click on the Start button → clickByText", () => {
+    expect(m(computeruse, "click on the Start button")?.kind).toBe("clickByText");
+  });
+});
+
+describe("notifs — уведомления Windows", () => {
+  it("ru: какие у меня уведомления → notifsRead", () => {
+    expect(m(notifs, "какие у меня уведомления")?.kind).toBe("notifsRead");
+  });
+  it("ru: не беспокой → notifsMode off", () => {
+    expect(m(notifs, "не беспокой")?.params).toEqual({ on: false });
+  });
+  it("en: do not disturb → notifsMode off", () => {
+    expect(m(notifs, "do not disturb")?.params).toEqual({ on: false });
+  });
+});
+
+describe("word — документы Word", () => {
+  it("ru: создай новый документ отчёт → wordCreate", () => {
+    expect(m(word, "создай новый документ отчёт")?.kind).toBe("wordCreate");
+  });
+  it("ru: что написано в документе → wordRead", () => {
+    expect(m(word, "что написано в документе")?.kind).toBe("wordRead");
+  });
+  it("ru: сколько слов в документе → wordStats", () => {
+    expect(m(word, "сколько слов в документе")?.kind).toBe("wordStats");
+  });
+});
+
+describe("voicepolite — вежливый голос", () => {
+  it("ru: шепотом → whisper", () => {
+    expect(m(voicepolite, "шепотом")?.params).toEqual({ mode: "whisper" });
+  });
+  it("ru: говори громче → louder", () => {
+    expect(m(voicepolite, "говори громче")?.params).toEqual({ mode: "louder" });
+  });
+  it("ru: обычная громкость → normal", () => {
+    expect(m(voicepolite, "обычная громкость")?.params).toEqual({ mode: "normal" });
+  });
+  it("en: speak up → louder", () => {
+    expect(m(voicepolite, "speak up")?.params).toEqual({ mode: "louder" });
+  });
+});
+
+describe("userCommands — свои команды", () => {
+  it("ru: мои команды → myCommands", () => {
+    expect(m(userCommands, "мои команды")?.kind).toBe("myCommands");
+  });
+  it("ru: удали команду кофе → delCommand", () => {
+    expect(m(userCommands, "удали команду кофе")?.kind).toBe("delCommand");
+  });
+});
+
+describe("briefing — проактивная сводка", () => {
+  it("ru: что на сегодня → briefing", () => {
+    expect(m(briefing, "что на сегодня")?.kind).toBe("briefing");
+  });
+  it("ru: дай сводку → briefing", () => {
+    expect(m(briefing, "дай сводку")?.kind).toBe("briefing");
+  });
+  it("ru: мои будильники НЕ сводка (перехват alarms)", () => {
+    expect(m(briefing, "мой день")?.kind).toBe("briefing");
+  });
+  it("en: what's on today → briefing", () => {
+    expect(m(briefing, "what's on today")?.kind).toBe("briefing");
+  });
+});
+
+describe("companion — найди телефон", () => {
+  it("ru: найди телефон → phoneFind", () => {
+    expect(m(companion, "найди телефон")?.kind).toBe("phoneFind");
+  });
+  it("ru: где мой телефон → phoneFind", () => {
+    expect(m(companion, "где мой телефон")?.kind).toBe("phoneFind");
+  });
+  it("en: find my phone → phoneFind", () => {
+    expect(m(companion, "find my phone")?.kind).toBe("phoneFind");
+  });
+});
+
+describe("remotemic — пульт с телефона", () => {
+  it("ru: включи пульт → start", () => {
+    expect(m(remotemic, "включи пульт")).toEqual({ kind: "remoteMic", params: { action: "start" } });
+  });
+  it("ru: выключи пульт → stop", () => {
+    expect(m(remotemic, "выключи пульт")).toEqual({ kind: "remoteMic", params: { action: "stop" } });
+  });
+  it("ru: статус пульта → status", () => {
+    expect(m(remotemic, "статус пульта")).toEqual({ kind: "remoteMic", params: { action: "status" } });
+  });
+});
+
+describe("translator — переводчик", () => {
+  it("ru: переведи привет на английский → translateText", () => {
+    const i = m(translator, "переведи привет на английский");
+    expect(i?.kind).toBe("translateText");
+    expect(i?.params.text).toBe("привет");
+  });
+  it("ru: переведи как дела (без языка) → translateText с пустым lang", () => {
+    expect(m(translator, "переведи как дела")?.params.lang).toBe("");
+  });
+  it("перевод выделенного/буфера НЕ наш случай (screen.ts)", () => {
+    expect(m(translator, "переведи выделенное")).toBeNull();
+  });
+  it("en: translate hello to english → translateText", () => {
+    expect(m(translator, "translate hello to english")?.kind).toBe("translateText");
+  });
+});
+
+describe("ytplay — следующий трек (состояние очереди)", () => {
+  it("«дальше» без запущенного ролика → null (характеризационный: lastPlay живёт в модуле)", () => {
+    expect(m(ytplay, "дальше")).toBeNull();
+  });
+});
+
+describe("excel — книги и листы", () => {
+  it("ru: создай эксель отчёт → excelCreate (ё нормализуется в е)", () => {
+    expect(m(excel, "создай эксель отчёт")).toEqual({
+      kind: "excelCreate",
+      params: { name: "отчет" },
+    });
+  });
+  it("ru: какие листы в экселе → excelSheets", () => {
+    expect(m(excel, "какие листы в экселе")?.kind).toBe("excelSheets");
+  });
+  it("ru: сохрани excel → excelSave", () => {
+    expect(m(excel, "сохрани excel")?.kind).toBe("excelSave");
+  });
+  it("фразы без excel-слов не наш случай", () => {
+    expect(m(excel, "создай папку отчёты")).toBeNull();
+  });
+});

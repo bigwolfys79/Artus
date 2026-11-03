@@ -94,7 +94,8 @@ async function getSelected(ctx: SkillContext): Promise<SelectedResult | null> {
   return r;
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "screen",
   get name() { return L("Контекст экрана", "Screen context"); },
   get desc() {

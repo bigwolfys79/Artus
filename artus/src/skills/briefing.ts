@@ -39,7 +39,8 @@ function cap(s: string): string {
 
 const DAY_MS = 86_400_000;
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "briefing",
   get name() { return L("Проактивная сводка", "Daily briefing"); },
   get desc() {

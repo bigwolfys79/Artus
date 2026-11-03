@@ -47,7 +47,8 @@ function humanizeWordError(raw: string): string {
   return L(`Word: ${(line ?? r).slice(0, 160)}`, `Word: ${(line ?? r).slice(0, 160)}`);
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "word",
   get name() { return L("Word", "Word"); },
   get desc() {

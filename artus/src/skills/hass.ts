@@ -80,7 +80,8 @@ async function callService(
   }
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "hass",
   get name() { return L("Умный дом (Home Assistant)", "Smart home (Home Assistant)"); },
   get desc() {

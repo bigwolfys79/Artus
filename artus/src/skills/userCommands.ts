@@ -93,7 +93,8 @@ function findByName(name: string): UserCommand | null {
   return load().find((c) => norm(c.name) === n) ?? null;
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "userCommands",
   get name() { return L("Свои команды", "My commands"); },
   get desc() {

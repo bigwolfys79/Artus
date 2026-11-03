@@ -29,7 +29,8 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, "е").trim();
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "voicepolite",
   get name() { return L("Вежливый голос (шёпот)", "Polite voice (whisper)"); },
   get desc() {

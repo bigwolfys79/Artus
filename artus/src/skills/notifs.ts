@@ -94,7 +94,8 @@ function startPolling(): void {
   void poll();
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "notifs",
   get name() { return L("Уведомления Windows", "Windows notifications"); },
   get desc() {
@@ -120,10 +121,12 @@ const skill: Skill = {
     if (/^(announce|read out) (new )?notifications$/.test(t)) {
       return { kind: "notifsMode", params: { on: true }, reply: "" };
     }
-    if (/^(stop (reading|announcing) notifications|do ?n'?t disturb|don'?t disturb|stop notifying me)$/.test(t)) {
+    // «do not disturb» тоже валидная форма — было только «don't» (нашёл тест)
+    if (/^(stop (reading|announcing) notifications|(?:do ?n(?:o|')?t|don'?t) disturb|stop notifying me)$/.test(t)) {
       return { kind: "notifsMode", params: { on: false }, reply: "" };
     }
-    if (/^(не читай уведомления|не озвучивай уведомления|выключи уведомления|не беспокои[а-яё]*|хватит уведомлений)$/.test(t)) {
+    // фикс основы: «не беспокой» (было «беспокои» — ловилось только «не беспокоить»)
+    if (/^(не читай уведомления|не озвучивай уведомления|выключи уведомления|не беспоко[ий][а-яё]*|хватит уведомлений)$/.test(t)) {
       return { kind: "notifsMode", params: { on: false }, reply: "" };
     }
     return null;

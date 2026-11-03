@@ -52,7 +52,8 @@ async function play(
   }
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "ytplay",
   get name() { return L("YouTube/Twitch — включить", "YouTube/Twitch — play"); },
   get desc() {

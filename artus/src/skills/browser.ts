@@ -116,7 +116,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   });
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "browser",
   get name() { return L("Браузер", "Browser"); },
   get desc() {
@@ -205,9 +206,10 @@ const skill: Skill = {
     // полный экран видео: «разверни видео», «во весь экран», «на весь экран»,
     // просто «весь экран» — STT слышит по-разному: «сделаем весь экран»,
     // «открой видео весь экран» (раньше такое уходило в LLM → Win+↑ → снап,
-    // или в openApp → «VideoLAN Website»)
+    // или в openApp → «VideoLAN Website»). Lookbehind у guard: «разверни»
+    // содержит «верни» — без него «разверни видео» не срабатывал никогда (нашёл тест)
     if (/разверни (видео|ролик|фильм)|весь экран|полный экран/.test(t)
-        && !/выйди|верни|убери|закрой|сверни/.test(t)) {
+        && !/(?<![а-яё])(?:выйди|верни|убери|закрой|сверни)/.test(t)) {
       return { kind: "browserPressKey", params: { key: "fullscreen" }, reply: L("Разворачиваю видео", "Making the video fullscreen") };
     }
     // «выйти из полноэкранного режима» — «полного» не ловит, добавлены варианты

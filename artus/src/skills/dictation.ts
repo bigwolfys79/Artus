@@ -57,7 +57,8 @@ async function stop(ctx: SkillContext): Promise<void> {
 
 let wasWake = false;
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "dictation",
   get name() { return L("Диктовка", "Dictation"); },
   get desc() {

@@ -13,6 +13,7 @@ import { L, getLang } from "../i18n";
 import { numToRu, plural } from "../ru-speech";
 import { speak } from "../tts";
 import { registerSkill } from "./registry";
+import { stripFindRead, extractQuery } from "./webanswer-match";
 import type { Skill, SkillContext } from "./types";
 import { summarize } from "./browser";
 
@@ -143,24 +144,6 @@ function resolveRelativeDates(query: string): string {
   return out;
 }
 
-/** Запрос: хвост после явного «найди в интернете/сети/погугли», иначе сама фраза. */
-function extractQuery(t: string): string {
-  let m = t.match(/(?:найди|поищи|узнай)\s+(?:в\s+(?:интернете|сети)|погугли)\s+(.+)/);
-  if (m) return m[1].trim();
-  m = t.match(/^погугли\s+(.+)/);
-  if (m) return m[1].trim();
-  m = t.match(/^что\s+пишут\s+в\s+(?:интернете|сети)\s+(?:о|об|про)\s+(.+)/);
-  if (m) return m[1].trim();
-  // английские команды (этап 33)
-  m = t.match(/^google\s+(.+)/);
-  if (m) return m[1].trim();
-  m = t.match(/^(?:search|look up)(?: the)? (?:web|internet)(?: for)?\s+(.+)/);
-  if (m) return m[1].trim();
-  m = t.match(/^(?:find|look up) (.+?) (?:on the internet|online)$/);
-  if (m) return m[1].trim();
-  return t;
-}
-
 /** Курс валюты: base → target (по умолчанию — валюта страны пользователя). */
 async function execCurrencyRate(intent: Intent, ctx: SkillContext): Promise<boolean> {
   const base = String(intent.params.base ?? "USD").toUpperCase();
@@ -212,8 +195,8 @@ const skill: Skill = {
   get name() { return L("Ответы из интернета", "Web answers"); },
   get desc() {
     return L(
-      "«найди в интернете, с каким счётом сыграл Спартак» — ответ голосом, сайт не открывается",
-      "«search the web for last night's score» — spoken answer, no site is opened",
+      "«найди в интернете, с каким счётом сыграл Спартак», «найди и прочитай в интернете новости» — ответ голосом, сайт не открывается",
+      "«search the web for last night's score», «find and read the news online» — spoken answer, no site is opened",
     );
   },
 
@@ -234,15 +217,21 @@ const skill: Skill = {
       };
     }
 
-    // явные запросы на поиск (этап 17): «найди в интернете/сети X», «погугли X»,
+    // составное «найди и прочитай (в интернете) X» + варианты произношения —
+    // раньше улетало в brain.ts и открывало браузер
+    const fr = stripFindRead(t);
+    if (fr) return { kind: "webAnswer", params: { query: fr, phrase: text }, reply: L("Ищу в интернете", "Searching the web") };
+
+    // явные запросы на поиск (этап 17): «найди в интернете/сети/инете X», «погугли X»,
     // «что пишут в интернете про X» — до спортивных вопросов
     if (
-      /^(?:найди|поищи|узнай)\s+(?:в\s+интернете|в\s+сети)(?![а-яё])/.test(t) ||
+      /^(?:найди|поищи|узнай)\s+(?:в\s+интернете|в\s+инете|в\s+сети)(?![а-яё])/.test(t) ||
       /^погугли(?![а-яё])/.test(t) ||
-      /^что\s+пишут\s+в\s+(?:интернете|сети)(?![а-яё])/.test(t) ||
+      /^что\s+пишут\s+в\s+(?:интернете|инете|сети)(?![а-яё])/.test(t) ||
       /^google\s+/.test(t) ||
       /^(?:search|look up)(?: the)? (?:web|internet)(?![a-z])/.test(t) ||
-      /^(?:find|look up) .+ (?:on the internet|online)$/.test(t)
+      /^(?:find|look up) .+ (?:on the internet|online)$/.test(t) ||
+      /^read (?:about |up on )(.+?) (?:online|on the internet)$/.test(t)
     ) {
       const query = extractQuery(t);
       if (query) return { kind: "webAnswer", params: { query, phrase: text }, reply: L("Ищу в интернете", "Searching the web") };

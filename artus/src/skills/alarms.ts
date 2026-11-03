@@ -116,15 +116,21 @@ function parseHm(h: string, m: string): { h: number; m: number } | null {
 }
 
 function parseDuration(text: string): number | null {
-  const m = text.match(/(\d+|[а-яё ]+?)\s*(минут\w*|час\w*)/i);
-  if (!m) return null;
+  // число/слово опциональны: «каждый час» приходит как голое «час»
+  const m = text.match(/(\d+|[а-яё ]+?)?\s*(минут\w*|час\w*)/i);
+  if (!m || !m[2]) return null;
+  const unit = m[2].toLowerCase();
+  const s = (m[1] ?? "").trim();
   let n = 0;
-  const RU: Record<string, number> = { "пять": 5, "десять": 10, "пятнадцать": 15, "двадцать": 20, "тридцать": 30, "полчаса": 30 };
-  if (/^\d+$/.test(m[1].trim())) n = parseInt(m[1].trim(), 10);
-  else if (RU[m[1].trim()]) n = RU[m[1].trim()];
-  else if (m[1].includes("полчаса")) n = 30;
+  const RU: Record<string, number> = { "пять": 5, "десять": 10, "пятнадцать": 15, "двадцать": 20, "тридцать": 30 };
+  if (/^\d+$/.test(s)) n = parseInt(s, 10);
+  else if (RU[s]) n = RU[s];
+  // «полчаса»: пол + часа
+  else if (/пол/.test(s) && unit.startsWith("час")) n = 30;
+  // «каждый час» без числа — ровно один час (нашёл тест: «напоминай пить воду каждый час»)
+  else if (unit.startsWith("час")) n = 1;
   if (!n) return null;
-  return m[2].toLowerCase().startsWith("час") ? n * 3600_000 : n * 60_000;
+  return unit.startsWith("час") ? n * 3600_000 : n * 60_000;
 }
 
 /** Снимок расписания — для сводки (этап 14). Только чтение, ничего не меняет. */
@@ -144,7 +150,8 @@ export function todaySchedule(): ScheduleSnapshot {
   };
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "alarms",
   get name() { return L("Будильники и рутины", "Alarms and routines"); },
   get desc() {
@@ -169,8 +176,9 @@ const skill: Skill = {
       const hm = parseHm(m[1], m[2]);
       if (hm) return { kind: "delAlarm", params: { h: hm.h, m: hm.m }, reply: "" };
     }
-    // повторяющееся напоминание: «напоминай пить воду каждый час»
-    m = t.match(/^(?:напоминай|повторяй)\s+(.+?)\s+каждые?\s+(.+)$/);
+    // повторяющееся напоминание: «напоминай пить воду каждый час» (любая форма
+    // «кажд*» — было только «каждые», «каждый час» не срабатывал; нашёл тест)
+    m = t.match(/^(?:напоминай|повторяй)\s+(.+?)\s+кажд[а-яё]*\s+(.+)$/);
     if (m) {
       const d = parseDuration(m[2]);
       if (d) return { kind: "repeatReminder", params: { every: d, text: m[1] }, reply: "" };
@@ -197,7 +205,9 @@ const skill: Skill = {
     }
     m = t.match(/^(?:cancel|remove|delete) (?:the )?(?:alarm|wake-?up)(?: at)? (\d{1,2})[:.](\d{2})$/);
     if (m) {
-      const hm = parseHm(m[2], m[3]);
+      // фикс: у регэкспа две группы (час, минуты) — было m[2], m[3], и en-отмена
+      // будильника не срабатывала никогда (нашёл тест)
+      const hm = parseHm(m[1], m[2]);
       if (hm) return { kind: "delAlarm", params: { h: hm.h, m: hm.m }, reply: "" };
     }
     m = t.match(/^(?:remind me to |keep )?(?:reminding me )?(.+?) every (\d+ |a |an )?(minutes?|hours?)(?: starting now)?$/);

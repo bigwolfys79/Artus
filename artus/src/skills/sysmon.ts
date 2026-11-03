@@ -80,7 +80,8 @@ function humanDelayEnMinutes(min: number): string {
   return parts.join(" ") || "1 minute";
 }
 
-const skill: Skill = {
+// экспорт — для тестов match() (vitest, без Tauri)
+export const skill: Skill = {
   id: "sysmon",
   get name() { return L("Контроль системы", "System monitor"); },
   get desc() {
