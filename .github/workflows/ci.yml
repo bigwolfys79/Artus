@@ -25,7 +25,9 @@ jobs:
       - run: npm test
 
   rust:
-    runs-on: ubuntu-latest
+    # проект Windows-only: линковка тянет виндовые либы (crypt32) и xdotool —
+    # на linux-раннере cargo test не слинкуется, поэтому джоба на windows
+    runs-on: windows-latest
     defaults:
       run:
         working-directory: artus/src-tauri
@@ -35,14 +37,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: artus/src-tauri
-      # Tauri в Linux требует системные библиотеки для линковки;
-      # libasound2-dev — ALSA для cpal (без него alsa-sys не собирается),
-      # pkg-config + libudev-dev — зависимости cpal/alsa-sys
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
-            libasound2-dev pkg-config libudev-dev
       - run: cargo check
       # юнит-тесты Rust (piper/meta/stt) — тот же набор, что локально
       - run: cargo test
