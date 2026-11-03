@@ -44,6 +44,9 @@ export interface Settings {
   mailHost: string;
   mailPort: number;
   mailUser: string;
+  /** Стримы (этап 36): каналы через запятую. Twitch — логины, YouTube — UC…/@handle. */
+  streamsTwitch: string;
+  streamsYoutube: string;
 }
 
 const BUILTIN_MODELS = [
@@ -111,6 +114,8 @@ function defaults(): Settings {
     mailHost: "",
     mailPort: 993,
     mailUser: "",
+    streamsTwitch: "",
+    streamsYoutube: "",
   };
 }
 

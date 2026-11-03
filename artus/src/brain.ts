@@ -59,7 +59,8 @@ export type Kind =
   | "musicRescan" | "radioPlay" | "radioAdd"    // 21: библиотека и радио-закладки
   | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant
   | "hassScene" | "hassClimate" | "hassSensor"  // 20: сцены, климат, сенсоры
-  | "mailUnread" | "mailSend";                  // 23: почта — чтение/отправка
+  | "mailUnread" | "mailSend"                  // 23: почта — чтение/отправка
+  | "streamsWho" | "streamsCheck";             // 36: кто стримит (Twitch/YouTube)
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

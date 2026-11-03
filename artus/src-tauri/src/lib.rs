@@ -24,6 +24,7 @@ mod secrets;
 mod silero;
 mod skills;
 mod stt;
+mod streams;
 mod tts;
 mod util;
 mod weather;
@@ -240,6 +241,9 @@ pub fn run() {
             // Этап 23: почта (IMAP-чтение / SMTP-отправка, пароль — параметром)
             mail::mail_unread,
             mail::mail_send,
+            // Этап 36: стримы — Twitch Helix (батч) + YouTube /live-трюк
+            streams::twitch_streams,
+            streams::youtube_live,
             // Секреты: ключи вне WebView, шифрование DPAPI
             secrets::secret_get_all,
             secrets::secret_set,

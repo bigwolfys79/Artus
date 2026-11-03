@@ -33,6 +33,7 @@ import { skill as translator } from "./translator";
 import { skill as ytplay } from "./ytplay";
 import { skill as excel } from "./excel";
 import { skill as mail } from "./mail";
+import { skill as streams } from "./streams";
 
 /** match() скилла → { kind, params } (без reply-строк — они тестируются приёмкой вслух). */
 function m(sk: typeof hass, text: string): { kind: string; params: Record<string, unknown> } | null {
@@ -471,5 +472,38 @@ describe("mail — почта (этап 23)", () => {
   it("«прочитай выделенное»/«прочитай экран» НЕ почта (screen.ts)", () => {
     expect(m(mail, "прочитай выделенное")).toBeNull();
     expect(m(mail, "прочитай экран")).toBeNull();
+  });
+});
+
+describe("streams — кто стримит (этап 36)", () => {
+  it("ru: кто стримит / кто в эфире / что стримят → streamsWho", () => {
+    for (const phrase of ["кто стримит", "кто сейчас стримит", "кто в эфире", "что стримят", "кто-нибудь стримит"]) {
+      expect(m(streams, phrase)?.kind, phrase).toBe("streamsWho");
+    }
+  });
+  it("ru: кто стримит на твиче → фильтр платформы", () => {
+    expect(m(streams, "кто стримит на твиче")?.params.site).toBe("twitch");
+    expect(m(streams, "кто стримит на ютубе")?.params.site).toBe("youtube");
+  });
+  it("ru: стримит ли papich → streamsCheck", () => {
+    const i = m(streams, "стримит ли papich");
+    expect(i?.kind).toBe("streamsCheck");
+    expect(i?.params.name).toBe("papich");
+  });
+  it("ru: papich в эфире → streamsCheck (обратный порядок)", () => {
+    expect(m(streams, "papich в эфире")?.params.name).toBe("papich");
+  });
+  it("ru: стримит ли канал papich — «канал» срезается", () => {
+    expect(m(streams, "стримит ли канал papich")?.params.name).toBe("papich");
+  });
+  it("en: who is streaming → streamsWho", () => {
+    expect(m(streams, "who is streaming")?.kind).toBe("streamsWho");
+  });
+  it("en: is papich live → streamsCheck", () => {
+    expect(m(streams, "is papich live")?.params.name).toBe("papich");
+  });
+  it("не наш случай: «включи музыку на твиче» (ytplay), «кто выиграл» (webanswer)", () => {
+    expect(m(streams, "включи музыку на твиче")).toBeNull();
+    expect(m(streams, "кто выиграл")).toBeNull();
   });
 });

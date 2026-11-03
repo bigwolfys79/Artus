@@ -74,6 +74,14 @@ export const STATIC_EN: Record<string, string> = {
     "Email — user name (mailbox address)",
   "Почта — пароль приложения (не обычный пароль!)":
     "Email — app password (not the account password!)",
+  "Стримы — каналы Twitch через запятую («кто стримит»)":
+    "Streams — Twitch channels, comma-separated («who is streaming»)",
+  "Стримы — каналы YouTube через запятую (UC… или @handle)":
+    "Streams — YouTube channels, comma-separated (UC… or @handle)",
+  "Twitch — Client-ID (dev.twitch.tv → приложение)":
+    "Twitch — Client-ID (dev.twitch.tv → your app)",
+  "Twitch — Client Secret":
+    "Twitch — Client Secret",
   "Голосовая активация «Артус, …» (постоянное прослушивание; пауза — Ctrl+Alt+M)":
     "Wake word «Artus, …» (always listening; pause — Ctrl+Alt+M)",
   "Перебивание голосом: громко скажите во время ответа — АРТУС замолчит и дослушает команду":

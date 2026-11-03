@@ -3,7 +3,7 @@
 // любому скрипту окна; раньше sttKey/haToken лежали там в открытом виде.
 import { invoke } from "@tauri-apps/api/core";
 
-const NAMES = ["sttKey", "haToken", "mailPass"] as const;
+const NAMES = ["sttKey", "haToken", "mailPass", "twitchClientId", "twitchSecret"] as const;
 export type SecretName = (typeof NAMES)[number];
 
 const cache = new Map<string, string>();

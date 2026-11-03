@@ -28,6 +28,7 @@ import { skill as musiclib, setQueueForTest } from "./musiclib";
 import { skill as ytplay, setLastPlayForTest } from "./ytplay";
 import { skill as sysmon } from "./sysmon";
 import { skill as mail } from "./mail";
+import { skill as streams, resetStreamsCacheForTest } from "./streams";
 
 const KEY = "artus.userCommands";
 
@@ -87,6 +88,7 @@ beforeEach(() => {
   invokeMock.mockReset();
   setQueueForTest([]);
   setLastPlayForTest(null);
+  resetStreamsCacheForTest();
 });
 
 // ── 1. userCommands: localStorage ────────────────────────────────────────────
@@ -338,5 +340,90 @@ describe("mail — exec", () => {
     await mail.exec?.({ kind: "mailSend", params: { to: "boss-x.ru", subject: "", body: "" }, reply: "" } as unknown as Intent, ctx);
     expect(ctx.askCount).toBe(0);
     expect(ctx.replies[0]).toContain("@");
+  });
+});
+
+// ── streams (этап 36): cfg-guard, twitch/youtube через мок invoke ────────────
+
+describe("streams — exec", () => {
+  it("нет каналов → подсказка про ⚙, invoke НЕ вызывается", async () => {
+    const ctx = makeCtx();
+    await streams.exec?.({ kind: "streamsWho", params: {}, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("Список каналов пуст");
+    expect(invokeMock).not.toHaveBeenCalledWith("twitch_streams", expect.anything());
+    expect(invokeMock).not.toHaveBeenCalledWith("youtube_live", expect.anything());
+  });
+
+  it("twitch: каналы в настройках + секреты → invoke с логинами, озвучка игры", async () => {
+    const ctx = makeCtx();
+    ctx.settings = { streamsTwitch: "papich, bratishkinoff", streamsYoutube: "" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("twitchClientId", "cid");
+    await setSecret("twitchSecret", "sec");
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "twitch_streams") {
+        return [{
+          platform: "twitch", channel: "Papich", title: "Ранкед", game: "Dota 2", viewers: 12000, url: "",
+        }];
+      }
+      return null;
+    });
+    await streams.exec?.({ kind: "streamsWho", params: {}, reply: "" }, ctx);
+    expect(invokeMock).toHaveBeenCalledWith("twitch_streams", expect.objectContaining({
+      clientId: "cid", clientSecret: "sec",
+    }));
+    // chat содержит канал и игру; озвучка — тоже
+    const all = [...ctx.msgs, ...ctx.spoken].join(" ");
+    expect(all).toContain("Papich");
+    expect(all).toContain("Dota 2");
+    expect(all).toContain("12000");
+  });
+
+  it("youtube: каналы → youtube_live, Twitch без секретов не мешает youtube-запросу", async () => {
+    const ctx = makeCtx();
+    ctx.settings = { streamsTwitch: "", streamsYoutube: "@moya" } as Settings;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "youtube_live") {
+        return [{ platform: "youtube", channel: "Мой канал", title: "Стрим!", game: "", viewers: 0, url: "" }];
+      }
+      return null;
+    });
+    await streams.exec?.({ kind: "streamsWho", params: {}, reply: "" }, ctx);
+    expect(invokeMock).toHaveBeenCalledWith("youtube_live", { channels: ["@moya"] });
+    expect(ctx.msgs.join(" ")).toContain("Стрим!");
+  });
+
+  it("обе платформы настроены, twitch упал → youtube-результат всё равно показывается", async () => {
+    const ctx = makeCtx();
+    ctx.settings = { streamsTwitch: "papich", streamsYoutube: "@moya" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("twitchClientId", "cid");
+    await setSecret("twitchSecret", "sec");
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "twitch_streams") throw new Error("сеть недоступна");
+      if (cmd === "youtube_live") {
+        return [{ platform: "youtube", channel: "Мой канал", title: "Стрим!", game: "", viewers: 0, url: "" }];
+      }
+      return null;
+    });
+    await streams.exec?.({ kind: "streamsWho", params: {}, reply: "" }, ctx);
+    // youtube отработал — ответ не ошибка
+    expect(ctx.msgs.join(" ")).toContain("Стрим!");
+    expect(ctx.replies[0]).not.toContain("сеть недоступна");
+  });
+
+  it("стримит ли X → streamsCheck через twitch_streams по одному логину", async () => {
+    const ctx = makeCtx();
+    ctx.settings = { streamsTwitch: "papich", streamsYoutube: "" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("twitchClientId", "cid");
+    await setSecret("twitchSecret", "sec");
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "twitch_streams") return []; // не в эфире
+      return null;
+    });
+    await streams.exec?.({ kind: "streamsCheck", params: { name: "papich" }, reply: "" }, ctx);
+    expect(invokeMock).toHaveBeenCalledWith("twitch_streams", expect.objectContaining({ logins: ["papich"] }));
+    expect(ctx.replies[0]).toContain("не в эфире");
   });
 });
