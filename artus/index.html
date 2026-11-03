@@ -122,222 +122,266 @@
       <aside id="settingsPanel" class="hidden">
         <h2>Настройки</h2>
         <div id="settingsBody">
-          <section>
-            <h3>🎙 Речь и голос</h3>
-            <label>Язык интерфейса / Interface language
-              <select id="setUiLang">
-                <option value="ru">Русский</option>
-                <option value="en">English</option>
-              </select>
-            </label>
-            <label>Распознавание речи (Whisper-совместимый API)
-              <input id="setSttUrl" placeholder="https://api.openai.com" />
-            </label>
-            <label>API-ключ для распознавания
-              <input id="setSttKey" type="password" placeholder="sk-…" />
-            </label>
-            <label>Голос ответов
-              <select id="setTtsMode">
-                <option value="silero">Силеро — естественный голос, ударения (офлайн)</option>
-                <option value="piper">Piper — быстрый локальный (проще качество)</option>
-                <option value="edge">Голос Джарвиса (Edge, нужен интернет)</option>
-                <option value="off">Без озвучки</option>
-              </select>
-            </label>
-            <label>Голос Силеро
-              <select id="setSileroVoice">
-                <option value="baya">Baya — женский, спокойный</option>
-                <option value="xenia">Xenia — женский, мягкий</option>
-                <option value="kseniya">Kseniya — женский, бодрый</option>
-                <option value="eugene">Eugene — мужской</option>
-                <option value="aidar">Aidar — мужской, низкий</option>
-              </select>
-            </label>
-            <label>Тембр локального голоса (Piper)
-              <select id="setPiperVoice"></select>
-            </label>
-            <label>Скорость речи
-              <select id="setSpeechRate">
-                <option value="0.75">Медленнее (0.75×)</option>
-                <option value="1">Обычная (1×)</option>
-                <option value="1.25">Быстрее (1.25×)</option>
-                <option value="1.5">Ещё быстрее (1.5×)</option>
-                <option value="2">Очень быстро (2×)</option>
-              </select>
-            </label>
-            <label>Громкость речи <span id="setSpeechVolumeVal">70%</span>
-              <input id="setSpeechVolume" type="range" min="0" max="100" step="1" value="70" />
-            </label>
-            <label>Громкость шёпота <span id="setWhisperVolumeVal">20%</span>
-              <input id="setWhisperVolume" type="range" min="0" max="100" step="1" value="20" />
-            </label>
-            <label class="check">
-              <input id="setWake" type="checkbox" /> Голосовая активация «Артус, …»
-              (постоянное прослушивание; пауза — Ctrl+Alt+M)
-            </label>
-            <label class="check">
-              <input id="setBargeIn" type="checkbox" /> Перебивание голосом: громко
-              скажите во время ответа — АРТУС замолчит и дослушает команду
-            </label>
-            <label class="check">
-              <input id="setNightWhisper" type="checkbox" /> Ночной шёпот: с 22:00 до 8:00
-              отвечать автоматически тише
-            </label>
-            <label class="check">
-              <input id="setNotifsSpeak" type="checkbox" /> Озвучивать новые уведомления Windows
-            </label>
-            <label>Микрофон
-              <select id="setMic"></select>
-            </label>
-            <button id="setMicTest">Проверить микрофон (скажи что-нибудь)</button>
-            <label>Модель распознавания (whisper, офлайн)
-              <select id="setSttModel">
-                <option value="small">Small — быстрая, ~470 МБ (рекомендуется)</option>
-                <option value="base">Base — самая быстрая, ~142 МБ</option>
-                <option value="medium">Medium — точнее, ~1.5 ГБ</option>
-                <option value="large-v3-turbo">Large-v3 Turbo — самая точная, ~1.6 ГБ</option>
-              </select>
-            </label>
-            <label class="check">
-              <input id="setSttGpu" type="checkbox" /> Считать на видеокарте NVIDIA (GPU, если есть CUDA)
-            </label>
-            <p class="hint">Модель распознавания скачается автоматически при сохранении, если её нет. Отсутствующая модель CUDA-режима откатится на процессор.</p>
-          </section>
+          <!-- язык — всегда виден, вне аккордеона -->
+          <label>Язык интерфейса / Interface language
+            <select id="setUiLang">
+              <option value="ru">Русский</option>
+              <option value="en">English</option>
+            </select>
+          </label>
 
-          <section>
-            <h3>🧠 Умный режим</h3>
-            <label>Умный режим (свободная речь, локальная LLM)
-              <select id="setLlmMode">
-                <option value="off">Выключен (только команды по правилам)</option>
-                <option value="on">Включён (свободная речь и диалог)</option>
-              </select>
-            </label>
-            <label>Движок умного режима
-              <select id="setLlmEngine">
-                <option value="builtin">Встроенный (движок уже в программе)</option>
-                <option value="ollama">Ollama (если уже установлена)</option>
-              </select>
-            </label>
-            <label>Модель умного режима
-              <select id="setLlmModel">
-                <option value="qwen2.5-1.5b-instruct">Qwen 1.5B — быстрая, ~1.1 ГБ</option>
-                <option value="qwen3-4b-instruct-2507">Qwen 4B (2507) — умная и быстрая, ~2.4 ГБ (рекомендуется)</option>
-                <option value="qwen2.5-3b-instruct">Qwen 3B (старое поколение) — ~2 ГБ</option>
-              </select>
-            </label>
-            <p class="hint">Своя модель: скачайте любой GGUF (например, Qwen 3 с Hugging Face),
-            положите в папку моделей и нажмите «Обновить список» — она появится в списке выше.</p>
-            <button id="setLlmModelsOpen">Открыть папку моделей</button>
-            <button id="setLlmModelsReload">Обновить список моделей</button>
-          </section>
-
-          <section>
-            <h3>💻 Программы</h3>
-            <label class="check">
-              <input id="setScan" type="checkbox" /> Сканировать программы для запуска («запусти Steam»)
-            </label>
-            <button id="setRescan">Пересканировать программы</button>
-          </section>
-
-          <section>
-            <h3>🧩 Память</h3>
-            <label class="check">
-              👍 под ответами и «молодец» голосом — запоминают действия; выученное
-              выполняется мгновенно, без модели
-            </label>
-            <button id="setMemClear">Забыть выученное</button>
-            <p class="hint" id="factsCount"></p>
-            <button id="setFactsClear">Очистить постоянную память («запомни…»)</button>
-          </section>
-
-          <section>
-            <h3>⚙️ Модули (этапы 5–13)</h3>
-            <div id="skillList"></div>
-            <p class="hint">Пользовательские навыки — TOML-файлы: фраза-триггер → шаги каталога.</p>
-            <button id="setSkillsOpen">Открыть папку навыков</button>
-            <button id="setSkillsSample">Создать пример навыка</button>
-            <button id="setSkillsReload">Перечитать навыки</button>
-            <p class="hint" id="skillsStatus"></p>
-          </section>
-
-          <section>
-            <h3>📞 Пульт с телефона</h3>
-            <p class="hint" id="remoteStatus">Пульт выключен.</p>
-            <button id="setRemoteToggle">Включить / выключить пульт</button>
-            <p class="hint" id="remoteUrl"></p>
-            <div id="remoteQr" class="qr" hidden></div>
-            <p class="hint" id="remoteQrHint" hidden></p>
-          </section>
-
-          <section>
-            <h3>📚 Библиотека документов</h3>
-            <p class="hint" id="docsStatusText">Библиотека не индексирована.</p>
-            <button id="setDocsOpen">Открыть папку библиотеки</button>
-            <button id="setDocsReindex">Переиндексировать</button>
-          </section>
-
-          <section>
-            <h3>🗣 Свои команды</h3>
-            <div id="cmdList"></div>
-            <p class="hint">Создаются голосом в умном режиме: «запомни команду „работа“: открой почту и погоду».</p>
-          </section>
-
-          <section>
-            <h3>📱 Телефон и город</h3>
-            <label>Серийный номер телефона (adb devices), пусто = первый
-              <input id="setSerial" placeholder="напр. R58N123ABC" />
-            </label>
-            <label>Телефон по Wi-Fi — сопряжение (адрес и код с экрана «Сопряжение устройства с кодом»)
-              <input id="setWifiPairAddr" placeholder="напр. 192.168.1.5:37123" />
-            </label>
-            <label>Код сопряжения (6 цифр)
-              <input id="setWifiCode" inputmode="numeric" maxlength="6" placeholder="123456" />
-            </label>
-            <div id="setWifiBtns">
-              <button id="setWifiPair">Сопрячь</button>
-              <button id="setWifiConnectBtn">Подключить</button>
+          <details class="setGroup" data-group="voice">
+            <summary>🎙 Голос и озвучка</summary>
+            <div class="setBody">
+              <label>Голос ответов
+                <select id="setTtsMode">
+                  <option value="silero">Силеро — естественный голос, ударения (офлайн)</option>
+                  <option value="piper">Piper — быстрый локальный (проще качество)</option>
+                  <option value="edge">Голос Джарвиса (Edge, нужен интернет)</option>
+                  <option value="off">Без озвучки</option>
+                </select>
+              </label>
+              <label>Голос Силеро
+                <select id="setSileroVoice">
+                  <option value="baya">Baya — женский, спокойный</option>
+                  <option value="xenia">Xenia — женский, мягкий</option>
+                  <option value="kseniya">Kseniya — женский, бодрый</option>
+                  <option value="eugene">Eugene — мужской</option>
+                  <option value="aidar">Aidar — мужской, низкий</option>
+                </select>
+              </label>
+              <label>Тембр локального голоса (Piper)
+                <select id="setPiperVoice"></select>
+              </label>
+              <label>Скорость речи
+                <select id="setSpeechRate">
+                  <option value="0.75">Медленнее (0.75×)</option>
+                  <option value="1">Обычная (1×)</option>
+                  <option value="1.25">Быстрее (1.25×)</option>
+                  <option value="1.5">Ещё быстрее (1.5×)</option>
+                  <option value="2">Очень быстро (2×)</option>
+                </select>
+              </label>
+              <label>Громкость речи <span id="setSpeechVolumeVal">70%</span>
+                <input id="setSpeechVolume" type="range" min="0" max="100" step="1" value="70" />
+              </label>
+              <label>Громкость шёпота <span id="setWhisperVolumeVal">20%</span>
+                <input id="setWhisperVolume" type="range" min="0" max="100" step="1" value="20" />
+              </label>
+              <label class="check">
+                <input id="setNightWhisper" type="checkbox" /> Ночной шёпот: с 22:00 до 8:00
+                отвечать автоматически тише
+              </label>
+              <label class="check">
+                <input id="setNotifsSpeak" type="checkbox" /> Озвучивать новые уведомления Windows
+              </label>
             </div>
-            <label>Телефон по Wi-Fi — подключение (адрес с экрана «Беспроводная отладка»)
-              <input id="setWifiAddr" placeholder="напр. 192.168.1.5:40177" />
-            </label>
-            <p class="hint" id="wifiStatus"></p>
-            <label>Город по умолчанию (для погоды)
-              <input id="setCity" placeholder="напр. Москва" />
-            </label>
-            <label>Папка музыки (для «включи песню …»; пусто = «Музыка» Windows)
-              <input id="setMusicDir" placeholder="напр. C:/Users/имя/Music" />
-            </label>
-            <label>Home Assistant — адрес сервера (умный дом)
-              <input id="setHaUrl" placeholder="напр. http://192.168.1.10:8123" />
-            </label>
-            <label>Home Assistant — long-lived access token
-              <input id="setHaToken" type="password" placeholder="из профиля HA: Безопасность → Токены" />
-            </label>
-            <label>Почта — IMAP/SMTP-сервер (этап 23)
-              <input id="setMailHost" placeholder="напр. imap.yandex.ru" />
-            </label>
-            <label>Почта — SMTP-порт (465 TLS / 587 STARTTLS)
-              <input id="setMailPort" type="number" min="1" max="65535" placeholder="465" />
-            </label>
-            <label>Почта — логин (адрес ящика)
-              <input id="setMailUser" placeholder="напр. user@yandex.ru" />
-            </label>
-            <label>Почта — пароль приложения (не обычный пароль!)
-              <input id="setMailPass" type="password" placeholder="Gmail/Yandex/Mail.ru: создать в настройках безопасности" />
-            </label>
-            <label>Стримы — каналы Twitch через запятую («кто стримит»)
-              <input id="setStreamsTwitch" placeholder="напр. papich, bratishkinoff" />
-            </label>
-            <label>Стримы — каналы YouTube через запятую (UC… или @handle)
-              <input id="setStreamsYoutube" placeholder="напр. @ChanelNameMoya, UCxnut_..." />
-            </label>
-            <label>Twitch — Client-ID (dev.twitch.tv → приложение)
-              <input id="setTwitchClientId" type="password" placeholder="client_id приложения" />
-            </label>
-            <label>Twitch — Client Secret
-              <input id="setTwitchSecret" type="password" placeholder="client_secret приложения" />
-            </label>
-          </section>
+          </details>
+
+          <details class="setGroup" data-group="stt">
+            <summary>🎤 Распознавание и микрофон</summary>
+            <div class="setBody">
+              <label>Распознавание речи (Whisper-совместимый API)
+                <input id="setSttUrl" placeholder="https://api.openai.com" />
+              </label>
+              <label>API-ключ для распознавания
+                <input id="setSttKey" type="password" placeholder="sk-…" />
+              </label>
+              <label>Микрофон
+                <select id="setMic"></select>
+              </label>
+              <button id="setMicTest">Проверить микрофон (скажи что-нибудь)</button>
+              <label>Модель распознавания (whisper, офлайн)
+                <select id="setSttModel">
+                  <option value="small">Small — быстрая, ~470 МБ (рекомендуется)</option>
+                  <option value="base">Base — самая быстрая, ~142 МБ</option>
+                  <option value="medium">Medium — точнее, ~1.5 ГБ</option>
+                  <option value="large-v3-turbo">Large-v3 Turbo — самая точная, ~1.6 ГБ</option>
+                </select>
+              </label>
+              <label class="check">
+                <input id="setSttGpu" type="checkbox" /> Считать на видеокарте NVIDIA (GPU, если есть CUDA)
+              </label>
+              <p class="hint">Модель распознавания скачается автоматически при сохранении, если её нет. Отсутствующая модель CUDA-режима откатится на процессор.</p>
+              <label class="check">
+                <input id="setWake" type="checkbox" /> Голосовая активация «Артус, …»
+                (постоянное прослушивание; пауза — Ctrl+Alt+M)
+              </label>
+              <label class="check">
+                <input id="setBargeIn" type="checkbox" /> Перебивание голосом: громко
+                скажите во время ответа — АРТУС замолчит и дослушает команду
+              </label>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="llm">
+            <summary>🧠 Умный режим</summary>
+            <div class="setBody">
+              <label>Умный режим (свободная речь, локальная LLM)
+                <select id="setLlmMode">
+                  <option value="off">Выключен (только команды по правилам)</option>
+                  <option value="on">Включён (свободная речь и диалог)</option>
+                </select>
+              </label>
+              <label>Движок умного режима
+                <select id="setLlmEngine">
+                  <option value="builtin">Встроенный (движок уже в программе)</option>
+                  <option value="ollama">Ollama (если уже установлена)</option>
+                </select>
+              </label>
+              <label>Модель умного режима
+                <select id="setLlmModel">
+                  <option value="qwen2.5-1.5b-instruct">Qwen 1.5B — быстрая, ~1.1 ГБ</option>
+                  <option value="qwen3-4b-instruct-2507">Qwen 4B (2507) — умная и быстрая, ~2.4 ГБ (рекомендуется)</option>
+                  <option value="qwen2.5-3b-instruct">Qwen 3B (старое поколение) — ~2 ГБ</option>
+                </select>
+              </label>
+              <p class="hint">Своя модель: скачайте любой GGUF (например, Qwen 3 с Hugging Face),
+              положите в папку моделей и нажмите «Обновить список» — она появится в списке выше.</p>
+              <button id="setLlmModelsOpen">Открыть папку моделей</button>
+              <button id="setLlmModelsReload">Обновить список моделей</button>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="apps">
+            <summary>💻 Программы и память</summary>
+            <div class="setBody">
+              <label class="check">
+                <input id="setScan" type="checkbox" /> Сканировать программы для запуска («запусти Steam»)
+              </label>
+              <button id="setRescan">Пересканировать программы</button>
+              <label class="check">
+                👍 под ответами и «молодец» голосом — запоминают действия; выученное
+                выполняется мгновенно, без модели
+              </label>
+              <button id="setMemClear">Забыть выученное</button>
+              <p class="hint" id="factsCount"></p>
+              <button id="setFactsClear">Очистить постоянную память («запомни…»)</button>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="modules">
+            <summary>🧩 Модули и навыки</summary>
+            <div class="setBody">
+              <div id="skillList"></div>
+              <p class="hint">Пользовательские навыки — TOML-файлы: фраза-триггер → шаги каталога.</p>
+              <button id="setSkillsOpen">Открыть папку навыков</button>
+              <button id="setSkillsSample">Создать пример навыка</button>
+              <button id="setSkillsReload">Перечитать навыки</button>
+              <p class="hint" id="skillsStatus"></p>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="commands">
+            <summary>🗣 Свои команды</summary>
+            <div class="setBody">
+              <div id="cmdList"></div>
+              <p class="hint">Создаются голосом в умном режиме: «запомни команду „работа“: открой почту и погоду».</p>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="remote">
+            <summary>📞 Пульт с телефона</summary>
+            <div class="setBody">
+              <p class="hint" id="remoteStatus">Пульт выключен.</p>
+              <button id="setRemoteToggle">Включить / выключить пульт</button>
+              <p class="hint" id="remoteUrl"></p>
+              <div id="remoteQr" class="qr" hidden></div>
+              <p class="hint" id="remoteQrHint" hidden></p>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="docs">
+            <summary>📚 Библиотека документов</summary>
+            <div class="setBody">
+              <p class="hint" id="docsStatusText">Библиотека не индексирована.</p>
+              <button id="setDocsOpen">Открыть папку библиотеки</button>
+              <button id="setDocsReindex">Переиндексировать</button>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="phone">
+            <summary>📱 Телефон и город</summary>
+            <div class="setBody">
+              <label>Серийный номер телефона (adb devices), пусто = первый
+                <input id="setSerial" placeholder="напр. R58N123ABC" />
+              </label>
+              <label>Телефон по Wi-Fi — сопряжение (адрес и код с экрана «Сопряжение устройства с кодом»)
+                <input id="setWifiPairAddr" placeholder="напр. 192.168.1.5:37123" />
+              </label>
+              <label>Код сопряжения (6 цифр)
+                <input id="setWifiCode" inputmode="numeric" maxlength="6" placeholder="123456" />
+              </label>
+              <div id="setWifiBtns">
+                <button id="setWifiPair">Сопрячь</button>
+                <button id="setWifiConnectBtn">Подключить</button>
+              </div>
+              <label>Телефон по Wi-Fi — подключение (адрес с экрана «Беспроводная отладка»)
+                <input id="setWifiAddr" placeholder="напр. 192.168.1.5:40177" />
+              </label>
+              <p class="hint" id="wifiStatus"></p>
+              <label>Город по умолчанию (для погоды)
+                <input id="setCity" placeholder="напр. Москва" />
+              </label>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="music">
+            <summary>🎵 Музыка</summary>
+            <div class="setBody">
+              <label>Папка музыки (для «включи песню …»; пусто = «Музыка» Windows)
+                <input id="setMusicDir" placeholder="напр. C:/Users/имя/Music" />
+              </label>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="hass">
+            <summary>🏠 Умный дом (Home Assistant)</summary>
+            <div class="setBody">
+              <label>Home Assistant — адрес сервера (умный дом)
+                <input id="setHaUrl" placeholder="напр. http://192.168.1.10:8123" />
+              </label>
+              <label>Home Assistant — long-lived access token
+                <input id="setHaToken" type="password" placeholder="из профиля HA: Безопасность → Токены" />
+              </label>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="mail">
+            <summary>📧 Почта</summary>
+            <div class="setBody">
+              <label>Почта — IMAP/SMTP-сервер (этап 23)
+                <input id="setMailHost" placeholder="напр. imap.yandex.ru" />
+              </label>
+              <label>Почта — SMTP-порт (465 TLS / 587 STARTTLS)
+                <input id="setMailPort" type="number" min="1" max="65535" placeholder="465" />
+              </label>
+              <label>Почта — логин (адрес ящика)
+                <input id="setMailUser" placeholder="напр. user@yandex.ru" />
+              </label>
+              <label>Почта — пароль приложения (не обычный пароль!)
+                <input id="setMailPass" type="password" placeholder="Gmail/Yandex/Mail.ru: создать в настройках безопасности" />
+              </label>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="streams">
+            <summary>📺 Стримы</summary>
+            <div class="setBody">
+              <label>Стримы — каналы Twitch через запятую («кто стримит»)
+                <input id="setStreamsTwitch" placeholder="напр. papich, bratishkinoff" />
+              </label>
+              <label>Стримы — каналы YouTube через запятую (UC… или @handle)
+                <input id="setStreamsYoutube" placeholder="напр. @ChanelNameMoya, UCxnut_..." />
+              </label>
+              <label>Twitch — Client-ID (dev.twitch.tv → приложение)
+                <input id="setTwitchClientId" type="password" placeholder="client_id приложения" />
+              </label>
+              <label>Twitch — Client Secret
+                <input id="setTwitchSecret" type="password" placeholder="client_secret приложения" />
+              </label>
+            </div>
+          </details>
         </div>
         <div id="settingsFooter">
           <button id="setSave">Сохранить</button>

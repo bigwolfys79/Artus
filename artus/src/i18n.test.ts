@@ -29,7 +29,7 @@ describe("i18n — статические метки index.html переведе
         }
       }
     };
-    doc.querySelectorAll("label, h1, h2, h3, button, p.hint, option").forEach(collect);
+    doc.querySelectorAll("label, h1, h2, h3, summary, button, p.hint, option").forEach(collect);
 
     // Легитимные исключения (по дизайну, а не пропуск):
     //  • «артус» — имя бренда (h1), не переводится;

@@ -82,6 +82,15 @@ export const STATIC_EN: Record<string, string> = {
     "Twitch — Client-ID (dev.twitch.tv → your app)",
   "Twitch — Client Secret":
     "Twitch — Client Secret",
+  // заголовки групп-аккордеона настроек
+  "🎙 Голос и озвучка": "🎙 Voice and speech",
+  "🎤 Распознавание и микрофон": "🎤 Recognition and microphone",
+  "💻 Программы и память": "💻 Programs and memory",
+  "🧩 Модули и навыки": "🧩 Modules and skills",
+  "🎵 Музыка": "🎵 Music",
+  "🏠 Умный дом (Home Assistant)": "🏠 Smart home (Home Assistant)",
+  "📧 Почта": "📧 Email",
+  "📺 Стримы": "📺 Streams",
   "Голосовая активация «Артус, …» (постоянное прослушивание; пауза — Ctrl+Alt+M)":
     "Wake word «Artus, …» (always listening; pause — Ctrl+Alt+M)",
   "Перебивание голосом: громко скажите во время ответа — АРТУС замолчит и дослушает команду":
@@ -226,7 +235,7 @@ export function applyStaticI18n(root: ParentNode = document): void {
       }
     }
   };
-  root.querySelectorAll("label, h1, h2, h3, button, p.hint, option").forEach(walk);
+  root.querySelectorAll("label, h1, h2, h3, summary, button, p.hint, option").forEach(walk);
   // точечные элементы оверлея (по id): input — placeholder, статус — префикс до «·»
   const byId = (id: string): HTMLElement | null => document.getElementById(id);
   const input = byId("input") as HTMLInputElement | null;

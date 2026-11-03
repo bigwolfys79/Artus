@@ -387,6 +387,34 @@ body.settings-mode #helpClose {
   color: var(--accent);
   opacity: 0.85;
 }
+/* ── Аккордеон настроек: группы на <details>/<summary> ── */
+#settingsBody details.setGroup {
+  border: 1px solid rgba(55, 198, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(10, 18, 30, 0.35);
+  margin-bottom: 8px;
+}
+#settingsBody details.setGroup[open] { border-color: rgba(55, 198, 255, 0.45); }
+#settingsBody details.setGroup > summary {
+  cursor: pointer;
+  padding: 11px 13px;
+  font-size: 0.85rem;
+  color: var(--accent);
+  list-style: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#settingsBody details.setGroup > summary::-webkit-details-marker { display: none; }
+#settingsBody details.setGroup > summary::before {
+  content: "▸";
+  font-size: 0.8rem;
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+#settingsBody details.setGroup[open] > summary::before { transform: rotate(90deg); }
+#settingsBody .setBody { display: flex; flex-direction: column; gap: 10px; padding: 2px 13px 13px; }
 #settingsFooter {
   display: flex;
   gap: 10px;

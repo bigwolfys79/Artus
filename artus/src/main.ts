@@ -1415,6 +1415,25 @@ $<HTMLSelectElement>("setUiLang").addEventListener("change", (e) => {
   void import("@tauri-apps/api/event").then(({ emit }) => emit("ui-lang"));
 });
 
+// ── Аккордеон настроек: открыта одна группа; выбор запоминается ─────────────
+const SET_OPEN_KEY = "artus.settings.open";
+const setGroups = document.querySelectorAll<HTMLDetailsElement>("#settingsBody details.setGroup");
+setGroups.forEach((d) => {
+  d.addEventListener("toggle", () => {
+    if (!d.open) return;
+    setGroups.forEach((o) => {
+      if (o !== d) o.open = false;
+    });
+    try { localStorage.setItem(SET_OPEN_KEY, d.dataset.group ?? ""); } catch { /* ignore */ }
+  });
+});
+// последняя открытая группа раскрывается при следующем запуске
+try {
+  const saved = localStorage.getItem(SET_OPEN_KEY);
+  const savedEl = saved ? [...setGroups].find((g) => g.dataset.group === saved) : null;
+  if (savedEl) savedEl.open = true;
+} catch { /* ignore */ }
+
 // В окне настроек панель видна сразу и заполнена текущими значениями;
 // в окне справки — только её панель
 if (IS_SETTINGS) {
