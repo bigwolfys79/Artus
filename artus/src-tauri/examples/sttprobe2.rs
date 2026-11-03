@@ -102,9 +102,7 @@ fn main() {
                     }
                 }
                 samples += chunk.len();
-                unsafe {
-                    accept(rec, chunk.as_ptr() as *const c_char, chunk.len() as c_int);
-                }
+                accept(rec, chunk.as_ptr() as *const c_char, chunk.len() as c_int);
                 chunks += 1;
             }
         }
@@ -112,7 +110,7 @@ fn main() {
 
         let last = CStr::from_ptr(partial(rec)).to_string_lossy().into_owned();
         let fin = CStr::from_ptr(final_res(rec)).to_string_lossy().into_owned();
-        unsafe { free_rec(rec) };
+        free_rec(rec);
         println!(
             "чанков: {chunks}, сэмплов: {samples} (~{} c @16кГц), пик: {:.1}%",
             samples as f32 / 16000.0,

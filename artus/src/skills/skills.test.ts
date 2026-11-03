@@ -32,6 +32,7 @@ import { skill as remotemic } from "./remotemic";
 import { skill as translator } from "./translator";
 import { skill as ytplay } from "./ytplay";
 import { skill as excel } from "./excel";
+import { skill as mail } from "./mail";
 
 /** match() скилла → { kind, params } (без reply-строк — они тестируются приёмкой вслух). */
 function m(sk: typeof hass, text: string): { kind: string; params: Record<string, unknown> } | null {
@@ -437,5 +438,38 @@ describe("musiclib — радио", () => {
       kind: "radioAdd",
       params: { name: "джаз", url: "http://example.com/stream" },
     });
+  });
+});
+
+describe("mail — почта (этап 23)", () => {
+  it("ru: прочитай почту → mailUnread", () => {
+    expect(m(mail, "прочитай почту")?.kind).toBe("mailUnread");
+  });
+  it("ru: проверь почту/что в почте/какие письма есть/непрочитанные/голое «почта» → mailUnread", () => {
+    for (const phrase of ["проверь почту", "что в почте", "какие письма есть", "есть непрочитанные письма", "почта"]) {
+      expect(m(mail, phrase)?.kind, phrase).toBe("mailUnread");
+    }
+  });
+  it("ru: отправь письмо на addr с темой → mailSend", () => {
+    const i = m(mail, "отправь письмо на boss@x.ru поздравляю");
+    expect(i?.kind).toBe("mailSend");
+    expect(i?.params.to).toBe("boss@x.ru");
+    expect(i?.params.subject).toBe("поздравляю");
+  });
+  it("ru: отправь письмо без темы → mailSend", () => {
+    expect(m(mail, "отправь письмо на boss@x.ru")?.kind).toBe("mailSend");
+  });
+  it("en: check my mail / any new emails → mailUnread", () => {
+    expect(m(mail, "check my mail")?.kind).toBe("mailUnread");
+    expect(m(mail, "any new emails")?.kind).toBe("mailUnread");
+  });
+  it("en: send an email to boss@x.ru about lunch → mailSend", () => {
+    const i = m(mail, "send an email to boss@x.ru about lunch");
+    expect(i?.kind).toBe("mailSend");
+    expect(i?.params.to).toBe("boss@x.ru");
+  });
+  it("«прочитай выделенное»/«прочитай экран» НЕ почта (screen.ts)", () => {
+    expect(m(mail, "прочитай выделенное")).toBeNull();
+    expect(m(mail, "прочитай экран")).toBeNull();
   });
 });

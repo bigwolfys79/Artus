@@ -11,6 +11,7 @@ mod hass;
 mod inputctl;
 mod job;
 mod llm;
+mod mail;
 mod memory;
 mod meta;
 mod music;
@@ -236,6 +237,9 @@ pub fn run() {
             web::web_answer,
             web::geo_ip,
             web::exchange_rate,
+            // Этап 23: почта (IMAP-чтение / SMTP-отправка, пароль — параметром)
+            mail::mail_unread,
+            mail::mail_send,
             // Секреты: ключи вне WebView, шифрование DPAPI
             secrets::secret_get_all,
             secrets::secret_set,

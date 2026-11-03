@@ -1345,6 +1345,10 @@ function fillSettingsForm(): void {
   $<HTMLInputElement>("setMusicDir").value = settings.musicDir;
   $<HTMLInputElement>("setHaUrl").value = settings.haUrl;
   $<HTMLInputElement>("setHaToken").value = getSecret("haToken"); // токен — из DPAPI-хранилища
+  $<HTMLInputElement>("setMailHost").value = settings.mailHost;
+  $<HTMLInputElement>("setMailPort").value = String(settings.mailPort || 993);
+  $<HTMLInputElement>("setMailUser").value = settings.mailUser;
+  $<HTMLInputElement>("setMailPass").value = getSecret("mailPass"); // пароль — из DPAPI-хранилища
   $<HTMLSelectElement>("setSpeechRate").value = String(settings.speechRate);
   // точная громкость — ползунки 0–100% (обычная и шёпот)
   const vol = Math.round(settings.speechVolume * 100);
@@ -1839,6 +1843,9 @@ $("setSave").addEventListener("click", () => {
       notifsSpeak: $<HTMLInputElement>("setNotifsSpeak").checked,
       musicDir: $<HTMLInputElement>("setMusicDir").value.trim(),
       haUrl: $<HTMLInputElement>("setHaUrl").value.trim(),
+      mailHost: $<HTMLInputElement>("setMailHost").value.trim(),
+      mailPort: Math.min(65535, Math.max(1, parseInt($<HTMLInputElement>("setMailPort").value, 10) || 993)),
+      mailUser: $<HTMLInputElement>("setMailUser").value.trim(),
       llmMode: $<HTMLSelectElement>("setLlmMode").value as Settings["llmMode"],
       llmEngine: $<HTMLSelectElement>("setLlmEngine").value as Settings["llmEngine"],
       llmModel: $<HTMLSelectElement>("setLlmModel").value,
@@ -1849,6 +1856,7 @@ $("setSave").addEventListener("click", () => {
     // ключи — в DPAPI-хранилище, НЕ в localStorage
     void setSecret("sttKey", $<HTMLInputElement>("setSttKey").value.trim());
     void setSecret("haToken", $<HTMLInputElement>("setHaToken").value.trim());
+    void setSecret("mailPass", $<HTMLInputElement>("setMailPass").value.trim());
     saveSettings(settings);
     if (IS_SETTINGS) {
       // главное окно перечитает настройки, подготовит движок/wake, подтвердит

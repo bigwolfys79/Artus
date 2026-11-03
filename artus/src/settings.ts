@@ -40,6 +40,10 @@ export interface Settings {
   answerLang: string;
   /** Язык интерфейса и команд (этап 33): "ru" | "en". */
   uiLang: "ru" | "en";
+  /** Почта (этап 23): IMAP/SMTP-сервер, порт, логин. Пароль — в secrets (mailPass). */
+  mailHost: string;
+  mailPort: number;
+  mailUser: string;
 }
 
 const BUILTIN_MODELS = [
@@ -104,12 +108,16 @@ function defaults(): Settings {
     haToken: "",
     answerLang: "",
     uiLang: "ru",
+    mailHost: "",
+    mailPort: 993,
+    mailUser: "",
   };
 }
 
 export function saveSettings(s: Settings): void {
   // sttKey/haToken в localStorage больше не пишутся: они хранятся в Rust-хранилище
-  // с DPAPI-шифрованием (src/secrets.ts) — localStorage доступен любому скрипту окна
+  // с DPAPI-шифрованием (src/secrets.ts) — localStorage доступен любому скрипту
+  // окна. mailPass (этап 23) вообще не является полем Settings — сразу в secrets.
   const { sttKey: _sttKey, haToken: _haToken, ...persisted } = s;
   localStorage.setItem(KEY, JSON.stringify(persisted));
 }

@@ -66,6 +66,14 @@ export const STATIC_EN: Record<string, string> = {
     "Music folder (for «play the song …»; empty = Windows Music)",
   "Home Assistant — адрес сервера (умный дом)":
     "Home Assistant — server address (smart home)",
+  "Почта — IMAP/SMTP-сервер (этап 23)":
+    "Email — IMAP/SMTP server (stage 23)",
+  "Почта — SMTP-порт (465 TLS / 587 STARTTLS)":
+    "Email — SMTP port (465 TLS / 587 STARTTLS)",
+  "Почта — логин (адрес ящика)":
+    "Email — user name (mailbox address)",
+  "Почта — пароль приложения (не обычный пароль!)":
+    "Email — app password (not the account password!)",
   "Голосовая активация «Артус, …» (постоянное прослушивание; пауза — Ctrl+Alt+M)":
     "Wake word «Artus, …» (always listening; pause — Ctrl+Alt+M)",
   "Перебивание голосом: громко скажите во время ответа — АРТУС замолчит и дослушает команду":

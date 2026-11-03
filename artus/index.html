@@ -313,6 +313,18 @@
             <label>Home Assistant — long-lived access token
               <input id="setHaToken" type="password" placeholder="из профиля HA: Безопасность → Токены" />
             </label>
+            <label>Почта — IMAP/SMTP-сервер (этап 23)
+              <input id="setMailHost" placeholder="напр. imap.yandex.ru" />
+            </label>
+            <label>Почта — SMTP-порт (465 TLS / 587 STARTTLS)
+              <input id="setMailPort" type="number" min="1" max="65535" placeholder="465" />
+            </label>
+            <label>Почта — логин (адрес ящика)
+              <input id="setMailUser" placeholder="напр. user@yandex.ru" />
+            </label>
+            <label>Почта — пароль приложения (не обычный пароль!)
+              <input id="setMailPass" type="password" placeholder="Gmail/Yandex/Mail.ru: создать в настройках безопасности" />
+            </label>
           </section>
         </div>
         <div id="settingsFooter">

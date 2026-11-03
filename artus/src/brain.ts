@@ -58,7 +58,8 @@ export type Kind =
   | "musicPlay" | "musicNext" | "musicStatus"   // 21: локальная музыка
   | "musicRescan" | "radioPlay" | "radioAdd"    // 21: библиотека и радио-закладки
   | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant
-  | "hassScene" | "hassClimate" | "hassSensor"; // 20: сцены, климат, сенсоры
+  | "hassScene" | "hassClimate" | "hassSensor"  // 20: сцены, климат, сенсоры
+  | "mailUnread" | "mailSend";                  // 23: почта — чтение/отправка
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([

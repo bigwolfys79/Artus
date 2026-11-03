@@ -71,6 +71,7 @@ export const HELP_RU: string[] = [
   "• «переключись на английский» / «говори по-английски» — язык интерфейса и ответов",
   "• «нажми на Файл» — клик по надписи на экране (с подтверждением)",
   "• умный дом (⚙ → адрес и токен Home Assistant): «включи свет на кухне», «выключи свет», «включи сцену вечер», «какая температура дома», «поставь 22 градуса», «список устройств»",
+  "• почта (⚙ → IMAP/SMTP-сервер и пароль приложения): «прочитай почту» — непрочитанные вслух; «отправь письмо на addr@x.ru поздравляю» — только после подтверждения",
 ];
 
 export const HELP_EN: string[] = [
@@ -135,6 +136,7 @@ export const HELP_EN: string[] = [
   "• «switch to english» / «switch to russian» — interface language",
   "• «click on File» — click a label on screen (with confirmation)",
   "• smart home (⚙ → Home Assistant address and token): «turn on the kitchen light», «turn off the light», «run the evening scene», «what's the temperature at home», «set 22 degrees», «list devices»",
+  "• email (⚙ → IMAP/SMTP server and app password): «check my mail» — unread read aloud; «send an email to addr@x.ru congratulations» — only after confirmation",
 ];
 
 /** Текст справки для чата. */

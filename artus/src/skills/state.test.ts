@@ -27,6 +27,7 @@ import { skill as chains } from "./chains";
 import { skill as musiclib, setQueueForTest } from "./musiclib";
 import { skill as ytplay, setLastPlayForTest } from "./ytplay";
 import { skill as sysmon } from "./sysmon";
+import { skill as mail } from "./mail";
 
 const KEY = "artus.userCommands";
 
@@ -38,6 +39,7 @@ function cmd(name: string, phrases: string[], actions: { action: string; args?: 
 /** Тестовый двойник SkillContext: собирает всё, что скилл сказал/спросил. */
 function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillContext & {
   replies: string[];
+  spoken: string[];
   msgs: string[];
   runCalls: Intent[];
   askCount: number;
@@ -45,6 +47,7 @@ function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillCont
 } {
   const s = {
     replies: [] as string[],
+    spoken: [] as string[],
     msgs: [] as string[],
     runCalls: [] as Intent[],
     askCount: 0,
@@ -52,11 +55,17 @@ function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillCont
   };
   return {
     replies: s.replies,
+    spoken: s.spoken,
     msgs: s.msgs,
     runCalls: s.runCalls,
-    askCount: s.askCount,
+    // askCount — число: без getter тест увидит замороженный ноль вместо счётчика
+    get askCount() { return s.askCount; },
     logs: s.logs,
-    reply(text: string) { s.replies.push(text); },
+    // третий аргумент reply() — озвучка: mailUnread кладёт список в неё при пустом тексте
+    reply(text: string, _cls?: string, spoken?: string) {
+      s.replies.push(text);
+      if (spoken) s.spoken.push(spoken);
+    },
     addMsg(_role: "user" | "artus", text: string) { s.msgs.push(text); return document.createElement("div"); },
     typing() {},
     async askConfirm() { s.askCount++; return opts.confirm ?? true; },
@@ -247,5 +256,87 @@ describe("sysmon — exec: диски через мок бэкенда", () => {
     const ctx = makeCtx();
     await sysmon.exec?.({ kind: "sysDisk", params: {}, reply: "" }, ctx);
     expect(ctx.replies[0]).toContain("Не смог узнать");
+  });
+});
+
+// ── mail (этап 23): cfg-guard, чтение, подтверждение отправки ────────────────
+
+describe("mail — exec", () => {
+  it("не настроена → подсказка про ⚙, invoke НЕ вызывается", async () => {
+    const ctx = makeCtx();
+    await mail.exec?.({ kind: "mailUnread", params: {}, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("не настроена");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("mailUnread: invoke с конфигом, ответ содержит отправителя и тему", async () => {
+    const ctx = makeCtx();
+    ctx.settings = { mailHost: "imap.yandex.ru", mailPort: 993, mailUser: "me@yandex.ru" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("mailPass", "app-pass-123");
+    // разводка по имени команды: speak() в mailUnread тоже дёргает invoke,
+    // поэтому цепочки Once здесь ненадёжны — только mockImplementation
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "mail_unread") {
+        return [{ from: "Анна <anna@x.ru>", subject: "Отчёт", date: "", preview: "Привет" }];
+      }
+      return null; // secret_set, tts и прочее
+    });
+    await mail.exec?.({ kind: "mailUnread", params: {}, reply: "" }, ctx);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "mail_unread",
+      expect.objectContaining({ host: "imap.yandex.ru", user: "me@yandex.ru", pass: "app-pass-123" }),
+    );
+    // список — в чат (addMsg) и в озвучку (3-й аргумент reply)
+    expect(ctx.msgs.join(" ")).toContain("Анна");
+    expect(ctx.spoken.join(" ")).toContain("Анна");
+    // пароль не утекает в журнал
+    expect(ctx.logs.join(" ")).not.toContain("app-pass-123");
+  });
+
+  it("mailUnread: пусто → «Непрочитанных писем нет»", async () => {
+    const ctx = makeCtx();
+    ctx.settings = { mailHost: "h", mailPort: 993, mailUser: "u" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("mailPass", "p");
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "mail_unread" ? [] : null));
+    await mail.exec?.({ kind: "mailUnread", params: {}, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("Непрочитанных писем нет");
+  });
+
+  it("mailSend: пользователь отказал → ничего не отправлено, log declined", async () => {
+    const ctx = makeCtx({ confirm: false });
+    ctx.settings = { mailHost: "h", mailPort: 993, mailUser: "u" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("mailPass", "p");
+    await mail.exec?.({ kind: "mailSend", params: { to: "boss@x.ru", subject: "Отчёт", body: "текст" }, reply: "" } as unknown as Intent, ctx);
+    expect(ctx.askCount).toBe(1);
+    // setSecret сам дёргает invoke (secret_set) — проверяем, что mail_send НЕ был
+    expect(invokeMock).not.toHaveBeenCalledWith("mail_send", expect.anything());
+    expect(ctx.logs.join(" ")).toContain("отменена");
+  });
+
+  it("mailSend: подтверждено → invoke mail_send с точными аргументами", async () => {
+    const ctx = makeCtx({ confirm: true });
+    ctx.settings = { mailHost: "h", mailPort: 465, mailUser: "u" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("mailPass", "p");
+    await mail.exec?.({ kind: "mailSend", params: { to: "boss@x.ru", subject: "Отчёт", body: "текст" }, reply: "" } as unknown as Intent, ctx);
+    expect(ctx.askCount).toBe(1);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "mail_send",
+      expect.objectContaining({ host: "h", port: 465, to: "boss@x.ru", subject: "Отчёт", body: "текст", pass: "p" }),
+    );
+    expect(ctx.replies.join(" ")).toContain("отправлено");
+  });
+
+  it("mailSend без @ в адресе → ошибка валидации до подтверждения", async () => {
+    const ctx = makeCtx();
+    ctx.settings = { mailHost: "h", mailPort: 993, mailUser: "u" } as Settings;
+    const { setSecret } = await import("../secrets");
+    await setSecret("mailPass", "p");
+    await mail.exec?.({ kind: "mailSend", params: { to: "boss-x.ru", subject: "", body: "" }, reply: "" } as unknown as Intent, ctx);
+    expect(ctx.askCount).toBe(0);
+    expect(ctx.replies[0]).toContain("@");
   });
 });
