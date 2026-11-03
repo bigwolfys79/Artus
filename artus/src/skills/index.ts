@@ -26,6 +26,8 @@ import "./word"; // Word: создать/записать/прочитать/с�
 import "./excel"; // Excel: формулы и значения через COM + диапазоны/книги/листы/CSV
 import "./browser"; // Firefox: вкладки, чтение страницы, ввод текста (WebDriver BiDi)
 import "./webanswer"; // ответы из интернета голосом: счёт матчей, факты — без браузера
+import "./mail"; // 23: почта — «прочитай почту», отправка с подтверждением
+import "./streams"; // 36: «кто стримит» — Twitch/YouTube по списку каналов из ⚙
 import "./chains"; // 6: исполнитель цепочек (без матчеров, только exec)
 
 export { isSkillOn, setSkillOn, allSkills, skillMatch, skillTools, skillExecutor, skillActions, skillPromptBlocks } from "./registry";
