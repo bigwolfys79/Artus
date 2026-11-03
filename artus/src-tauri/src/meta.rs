@@ -306,3 +306,17 @@ pub fn clipboard_read(app: AppHandle) -> Result<String, String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     app.clipboard().read_text().map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_from_days_known_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1)); // эпоха Unix
+        // опорные точки: 2024-01-01, 2026-11-03, високосное 29 февраля
+        assert_eq!(civil_from_days(19_723), (2024, 1, 1));
+        assert_eq!(civil_from_days(20_760), (2026, 11, 3));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+    }
+}

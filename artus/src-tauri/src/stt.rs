@@ -701,6 +701,35 @@ pub fn stt_set_barge(enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levenshtein_basics() {
+        assert_eq!(levenshtein(&[], &[]), 0);
+        assert_eq!(levenshtein(&['к', 'о', 'т'], &[]), 3);
+        assert_eq!(levenshtein(&['к', 'о', 'т'], &['к', 'о', 'т']), 0);
+        assert_eq!(levenshtein(&['к', 'о', 'т'], &['к', 'о', 'д']), 1);
+    }
+
+    #[test]
+    fn is_wake_accepts_word_and_typos() {
+        assert!(is_wake("артус"));
+        assert!(is_wake("Артус")); // регистр не важен
+        assert!(is_wake("артум")); // одна ошибка whisper
+        assert!(is_wake("артусс")); // одна лишняя буква
+    }
+
+    #[test]
+    fn is_wake_rejects_other_words() {
+        assert!(!is_wake("привет"));
+        assert!(!is_wake("ар")); // слишком коротко
+        assert!(!is_wake("артусоведение")); // слишком длинно
+        assert!(!is_wake("джарвис")); // чужой будильник
+    }
+}
+
 #[tauri::command]
 pub fn stt_status(app: tauri::AppHandle) -> Value {
     let base = crate::util::data_dir(&app).join("whisper");

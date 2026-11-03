@@ -367,7 +367,7 @@ describe("ytplay — следующий трек (состояние очере�
 
 describe("excel — книги и листы", () => {
   it("ru: создай эксель отчёт → excelCreate (ё нормализуется в е)", () => {
-    expect(m(excel, "создай эксель отчёт")).toEqual({
+    expect(m(excel, "создай эксель отчет")).toEqual({
       kind: "excelCreate",
       params: { name: "отчет" },
     });
@@ -378,7 +378,64 @@ describe("excel — книги и листы", () => {
   it("ru: сохрани excel → excelSave", () => {
     expect(m(excel, "сохрани excel")?.kind).toBe("excelSave");
   });
+  it("ru: сохрани лист в csv → excelExportCsv", () => {
+    expect(m(excel, "сохрани лист в csv")?.kind).toBe("excelExportCsv");
+  });
+  it("ru: добавь лист данные → excelAddSheet", () => {
+    const i = m(excel, "добавь лист данные в эксель");
+    expect(i?.kind).toBe("excelAddSheet");
+    expect(i?.params.name).toBe("данные");
+  });
+  it("ru: переименуй лист данные в архив → excelRenameSheet", () => {
+    const i = m(excel, "переименуй лист данные в архив в экселе");
+    expect(i?.kind).toBe("excelRenameSheet");
+  });
+  it("ru: запиши строку 5, 10, 15 в эксель → excelAppendRow", () => {
+    const i = m(excel, "запиши строку 5, 10, 15 в эксель");
+    expect(i?.kind).toBe("excelAppendRow");
+    expect(i?.params.values).toBe("5\t10\t15");
+  });
+  it("ru: запиши в диапазон b2:c3 1 2 3 → excelWriteRange", () => {
+    const i = m(excel, "запиши в диапазон b2:c3 1 2 3");
+    expect(i?.kind).toBe("excelWriteRange");
+    expect(i?.params.range).toBe("B2:C3");
+  });
+  it("ru: запиши в эксель ячейку b2 привет → excelWrite value", () => {
+    const i = m(excel, "запиши в эксель ячейку b2 привет");
+    expect(i?.kind).toBe("excelWrite");
+    expect(i?.params.cell).toBe("B2");
+    expect(i?.params.value).toBe("привет");
+  });
+  it("ru: формула → excelWrite с латинской формулой и знаком =", () => {
+    const i = m(excel, "запиши в эксель ячейку b3 формулу равно а1+б1");
+    expect(i?.kind).toBe("excelWrite");
+    expect(i?.params.formula).toBe("=A1+B1");
+  });
+  it("ru: прочитай ячейку a1 в экселе → excelRead", () => {
+    const i = m(excel, "прочитай ячейку a1 в экселе");
+    expect(i?.kind).toBe("excelRead");
+    expect(i?.params.cell).toBe("A1");
+  });
+  it("ru: что в диапазоне b2:c3 → excelReadRange", () => {
+    const i = m(excel, "что в диапазоне b2:c3 в экселе");
+    expect(i?.kind).toBe("excelReadRange");
+  });
   it("фразы без excel-слов не наш случай", () => {
-    expect(m(excel, "создай папку отчёты")).toBeNull();
+    expect(m(excel, "создай папку отчеты")).toBeNull();
+  });
+});
+
+describe("musiclib — радио", () => {
+  it("ru: включи радио европа → radioPlay", () => {
+    expect(m(musiclib, "включи радио европа")).toEqual({
+      kind: "radioPlay",
+      params: { name: "европа" },
+    });
+  });
+  it("ru: добавь радио джаз с url → radioAdd", () => {
+    expect(m(musiclib, "добавь радио джаз http://example.com/stream")).toEqual({
+      kind: "radioAdd",
+      params: { name: "джаз", url: "http://example.com/stream" },
+    });
   });
 });

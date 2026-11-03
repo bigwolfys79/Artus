@@ -45,7 +45,9 @@ export function L(ru: string, en: string): string {
 
 /** Статические подписи ⚙ (index.html) → en. Ключ — текст с нормализованными
  *  пробелами. Обновляется по мере приёмки (33d, частично — v1.0.1). */
-const STATIC_EN: Record<string, string> = {
+// экспорт — для i18n-приёмки в тестах (vitest): каждая статическая метка
+// index.html обязана иметь перевод (правило двуязычности из AGENTS.md)
+export const STATIC_EN: Record<string, string> = {
   "API-ключ для распознавания": "API key for speech recognition",
   "Голос ответов": "Answer voice",
   "Голос Силеро": "Silero voice",

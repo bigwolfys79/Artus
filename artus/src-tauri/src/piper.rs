@@ -258,13 +258,19 @@ pub fn piper_voices(app: tauri::AppHandle) -> Vec<String> {
 }
 
 /// URL репозитория piper-voices по имени файла (этап 34):
-/// «en_US-ryan-medium.onnx» → en/en_US/ryan/medium/en_US-ryan-medium.onnx
+/// «en_US-ryan-medium.onnx» → en/en_US/ryan/medium/en_US-ryan-medium.onnx.
+/// Реальные имена HF — ТРЁХЧАСТНЫЕ (locale-speaker-quality), lang выводится
+/// из locale до подчёркивания. Было четыре части — скачивание любого голоса
+/// падало с «неверное имя» (нашёл cargo-тест, этап 35).
 fn voice_url(name: &str, file: &str, mirror: bool) -> Result<String, String> {
     let stem = name.trim_end_matches(".onnx");
     let parts: Vec<&str> = stem.split('-').collect();
-    let [lang, locale, speaker, quality] = parts.as_slice() else {
+    let [locale, speaker, quality] = parts.as_slice() else {
         return Err(trf!("неверное имя голоса: {name}", "invalid voice name: {name}"));
     };
+    let (lang, _) = locale
+        .split_once('_')
+        .ok_or_else(|| trf!("неверное имя голоса: {name}", "invalid voice name: {name}"))?;
     let base = if mirror {
         "https://hf-mirror.com/rhasspy/piper-voices/resolve/v1.0.0"
     } else {
@@ -409,4 +415,51 @@ pub async fn piper_download_voice(app: tauri::AppHandle, name: String) -> Result
     })
     .await
     .map_err(|e| trf!("задача скачивания: {e}", "download task: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_url_builds_repo_path() {
+        // «en_US-ryan-medium.onnx» → en/en_US/ryan/medium/en_US-ryan-medium.onnx
+        let url = voice_url("en_US-ryan-medium.onnx", "en_US-ryan-medium.onnx", false).unwrap();
+        assert_eq!(
+            url,
+            "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx"
+        );
+    }
+
+    #[test]
+    fn voice_url_mirror_switches_host() {
+        let url = voice_url("ru_RU-denis-medium.onnx", "ru_RU-denis-medium.onnx.json", true).unwrap();
+        assert!(url.starts_with("https://hf-mirror.com/"), "mirror host expected: {url}");
+        assert!(url.ends_with("/ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx.json"));
+    }
+
+    #[test]
+    fn voice_url_rejects_wrong_name() {
+        // не 3 части или locale без подчёркивания — путь в репозитории не собрать
+        assert!(voice_url("broken.onnx", "broken.onnx", false).is_err());
+        assert!(voice_url("a-b.onnx", "a-b.onnx", false).is_err());
+        assert!(voice_url("en-ryan-medium.onnx", "en-ryan-medium.onnx", false).is_err());
+    }
+
+    #[test]
+    fn pcm_to_wav_header_fields() {
+        // 4 сэмпла 16-bit → 8 байт данных; заголовок WAV: RIFF/WAVE/data, частота
+        let pcm: Vec<u8> = [100i16, -100, 1000, -1000]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let wav = pcm_to_wav(&pcm, 22050);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        let rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
+        assert_eq!(rate, 22050);
+        let data_len = u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]);
+        assert_eq!(data_len as usize, wav.len() - 44);
+    }
 }

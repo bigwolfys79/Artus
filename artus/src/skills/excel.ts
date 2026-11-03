@@ -64,14 +64,15 @@ function normalizeFormula(s: string): string {
   // сначала названия букв: «би2», «ай5», остальное — по одиночным буквам
   t = t.replace(COL_NAMES_RE, (_m, name: string, digits: string) => {
     const col = colFromName(name);
-    return col ? ` ${col}${digits} ` : _m;
+    // фикс: ссылки — в верхнем регистре («=A1», не «=a1»; нашёл тест)
+    return col ? ` ${col.toUpperCase()}${digits} ` : _m;
   });
   return t.replace(/[а-яё]+/gi, (word) => {
     const low = word.toLowerCase();
     if (RU_FUNCS[low]) return RU_FUNCS[low];
     // одиночная буква (+цифры) → колонка
     const ref = low.match(/^([а-яё])(\d*)$/);
-    if (ref && RU_COL[ref[1]]) return RU_COL[ref[1]] + ref[2];
+    if (ref && RU_COL[ref[1]]) return (RU_COL[ref[1]] + ref[2]).toUpperCase();
     return word;
   }).replace(/\s+/g, "");
 }
@@ -111,7 +112,9 @@ const EXCEL_RE = /(excel|эксел|эксель|книг|таблиц[аеу]|�
 
 /** «A1:C5», «с B2 по D4», одна ячейка → строка диапазона или null. */
 function findRange(s: string): string | null {
-  const m = s.match(/([a-zа-яё]{1,2}\d{1,4})\s*(?::-|по|до)\s*([a-zа-яё]{1,2}\d{1,4})/i);
+  // фикс: было (?::-|по|до) — регэксп читался как «::-»|«по»|«до», и двоеточие
+  // в «b2:c3» никогда не матчилось (нашёл тест; работал только «с b2 по d4»)
+  const m = s.match(/([a-zа-яё]{1,2}\d{1,4})\s*(?:[:-]|по|до)\s*([a-zа-яё]{1,2}\d{1,4})/i);
   if (m) {
     const a = findCell(m[1]);
     const b = findCell(m[2]);
@@ -119,6 +122,13 @@ function findRange(s: string): string | null {
   }
   const single = findCell(s);
   return single ? `${single}:${single}` : null;
+}
+
+/** Хвост фразы вроде «… в эксель/книгу/таблицу» — это контекст, а не данные. */
+function stripTail(s: string): string {
+  return s
+    .replace(/\s+(?:в|на)\s+(?:excel|эксел[а-яё]*|книг[а-яё]*|таблиц[а-яё]*)$/i, "")
+    .trim();
 }
 
 /** Ячейки строки: «5, 10, 15» → ["5","10","15"] (по запятым/слову «и»). */
@@ -190,7 +200,7 @@ export const skill: Skill = {
     // добавить/переименовать лист
     m = t.match(/^(?:до)?бавь\s+лист\s+(.+)$/i);
     if (m) {
-      return { kind: "excelAddSheet", params: { file: findFile(t) ?? "", name: m[1].trim() }, reply: L("Добавляю лист", "Adding the sheet") };
+      return { kind: "excelAddSheet", params: { file: findFile(t) ?? "", name: stripTail(m[1]) }, reply: L("Добавляю лист", "Adding the sheet") };
     }
     m = t.match(/^переименуй\s+лист\s+(.+?)\s+(?:в|на)\s+(.+)$/i);
     if (m) {
@@ -199,7 +209,7 @@ export const skill: Skill = {
     // дозапись строки: «дозапиши строку 5, 10, 15», «добавь строку …»
     m = t.match(/^(?:до)?запиши\s+строку\s+(.+)$/i) || t.match(/^(?:доба)?вь\s+строку\s+(.+)$/i);
     if (m && (EXCEL_RE.test(t) || /лист/.test(t))) {
-      const vals = rowValues(m[1]);
+      const vals = rowValues(stripTail(m[1]));
       if (vals.length) {
         return {
           kind: "excelAppendRow",
@@ -209,7 +219,7 @@ export const skill: Skill = {
       }
     }
     // диапазоны: прочитать
-    m = t.match(/(?:прочита|покажи|что)\s*(?:в\s+)?(?:диапазоне|диапазон|таблицу)\s*(.+)$/i);
+    m = t.match(/(?:прочита[йи]?|покажи|что)\s*(?:в\s+)?(?:диапазоне|диапазон|таблицу)\s*(.+)$/i);
     if (m && (EXCEL_RE.test(t) || /диапазон/.test(t))) {
       const range = findRange(m[1]);
       if (range) {
@@ -239,14 +249,17 @@ export const skill: Skill = {
     if (/сохрани(ть)? (excel|эксел|книгу|файл)/.test(t)) {
       return { kind: "excelSave", params: { file: findFile(t) ?? "" }, reply: "" };
     }
-    // записать
-    m = t.match(/(?:запиши|впиши|напиши|поставь)\s+(?:в\s+)?(?:excel|эксел\w*)?\s*(.+)/i);
+    // записать. \w в JS не берёт кириллицу: было эксел\w* — «эксель» съедался
+    // как «эксел», хвост «ь …» попадал в значение (нашёл тест)
+    m = t.match(/(?:запиши|впиши|напиши|поставь)\s+(?:в\s+)?(?:excel|эксел[а-яё]*)?\s*(.+)/i);
     if (m && (EXCEL_RE.test(t) || /лист|ячейк/.test(t))) {
       const rest = m[1];
       const cell = findCell(rest) ?? "";
       const sheet = findSheet(t);
       const file = findFile(t);
-      const fm = rest.match(/формул[а-яё]*\s+(?:равно\s*)?(.+)$/i);
+      // фикс: не съедаем «равно» здесь — normalizeFormula сам превратит его
+      // в «=»; раньше формула уходила без знака равенства (нашёл тест)
+      const fm = rest.match(/формул[а-яё]*\s+(.+)$/i);
       if (fm && cell) {
         return {
           kind: "excelWrite",
@@ -258,7 +271,7 @@ export const skill: Skill = {
       if (vm && cell) {
         // всё после ссылки на ячейку — значение (текст/число)
         let val = vm[1].trim();
-        val = val.replace(/^(?:в\s+)?(?:ячейк\w*\s+)?[a-zа-яё]{1,2}\d{1,4}\s*/i, "").trim();
+        val = val.replace(/^(?:в\s+)?(?:ячейк[а-яё]*\s+)?[a-zа-яё]{1,2}\d{1,4}\s*/i, "").trim();
         val = val.replace(/^(?:на|в)\s+лист[а-яё]*\s+\S+\s*/i, "").trim();
         val = val.replace(/^значение\s+/i, "").trim();
         if (!val) return null;
@@ -270,7 +283,7 @@ export const skill: Skill = {
       }
     }
     // прочитать
-    m = t.match(/(?:прочита|что\s+(?:в|на)|покажи)\s*(?:в\s+)?(?:excel|эксел[а-яё]*)?\s*(?:в\s+)?(?:ячейк[а-яё]*\s+)?([a-zа-яё]{1,2}\d{1,4})/i);
+    m = t.match(/(?:прочита[йи]?|что\s+(?:в|на)|покажи)\s*(?:в\s+)?(?:excel|эксел[а-яё]*)?\s*(?:в\s+)?(?:ячейк[а-яё]*\s+)?([a-zа-яё]{1,2}\d{1,4})/i);
     if (m && (EXCEL_RE.test(t) || /прочитай|что в ячейк/.test(t))) {
       const cellRaw = m[1].toLowerCase();
       const cell = /^[a-z]{1,2}\d{1,4}$/.test(cellRaw)
