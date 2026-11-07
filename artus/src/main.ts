@@ -1363,7 +1363,7 @@ function fillHotkeyForm(s: Settings): void {
   for (const [id, key] of HOTKEY_FIELDS) {
     const el = $<HTMLInputElement>(id);
     el.value = s[key] ? hkPretty(s[key] as string) : "";
-    el.placeholder = L("кликните и нажмите сочетание", "click and press a combination");
+    el.placeholder = L("клавиша, сочетание или кнопка мыши", "a key, a combination, or a mouse button");
   }
 }
 
@@ -1386,7 +1386,14 @@ function hkComboFromEvent(e: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
-/** Подключить капчер к полям ⚙. */
+/** Кнопка мыши → каноническое имя комбо (как их даёт WH_MOUSE_LL в Rust). */
+const MOUSE_BUTTON_NAMES: Record<number, string> = {
+  1: "mouse3", // средняя кнопка (колесо-клик)
+  3: "mouse4", // боковая «назад» (XButton1)
+  4: "mouse5", // боковая «вперёд» (XButton2)
+};
+
+/** Подключить капчер к полям ⚙: клавиши, сочетания и кнопки мыши. */
 function wireHotkeyCapture(): void {
   for (const [id] of HOTKEY_FIELDS) {
     const el = $<HTMLInputElement>(id);
@@ -1409,9 +1416,33 @@ function wireHotkeyCapture(): void {
       // сочетание могло быть «съедено» глобальным хуком (нашим или чужим) —
       // сюда ключ не дошёл; поле осталось пустым, blur вернёт прежнее
     });
+    // кнопки мыши: mousedown приходит ДО focus — новое значение ставим здесь
+    // и помечаем keep, чтобы последовавший focus его не стёр
+    el.addEventListener("mousedown", (e) => {
+      const name = MOUSE_BUTTON_NAMES[e.button];
+      if (!name) return; // левая/правая кнопки — обычная работа с полем
+      e.preventDefault();
+      e.stopPropagation();
+      const parts: string[] = [];
+      if (e.ctrlKey) parts.push("ctrl");
+      if (e.altKey) parts.push("alt");
+      if (e.shiftKey) parts.push("shift");
+      parts.push(name);
+      if (document.activeElement !== el) el.dataset.prev = el.value;
+      el.value = hkPretty(parts.join("+"));
+      el.dataset.keep = "1";
+    });
+    // средняя кнопка открывает автоскролл, боковые листают историю — глушим
+    el.addEventListener("auxclick", (e) => {
+      if (MOUSE_BUTTON_NAMES[e.button]) e.preventDefault();
+    });
     el.addEventListener("focus", () => {
-      el.dataset.prev = el.value;
-      el.value = "";
+      if (el.dataset.keep === "1") {
+        delete el.dataset.keep; // значение уже поставил mousedown — не стираем
+      } else {
+        el.dataset.prev = el.value;
+        el.value = "";
+      }
       // наши хоткеи на время ввода приостанавливаем: иначе собственный
       // глобальный хук перехватывает нажатие раньше поля
       void invoke("hotkeys_suspend").catch(() => {});

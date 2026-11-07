@@ -64,6 +64,14 @@ static SLOTS: Mutex<[Slot; 5]> = Mutex::new([
 
 /// Зарегистрировать сочетание и запомнить слот канонической строкой.
 fn register_slot(app: &tauri::AppHandle, slot: &mut Slot, combo: &str) -> Result<(), String> {
+    if combo.contains("mouse") {
+        // кнопка мыши: OS-регистрации нет, ловит WH_MOUSE_LL-хук
+        slot.combo = combo.trim().to_lowercase();
+        slot.registered = None;
+        slot.fallback = false;
+        update_mouse_active();
+        return Ok(());
+    }
     let sc: Shortcut = combo
         .parse()
         .map_err(|e| trf!("не разобрать сочетание «{combo}» ({e})", "cannot parse the combination “{combo}” ({e})"))?;
@@ -91,12 +99,15 @@ fn unregister_slot(app: &tauri::AppHandle, slot: &mut Slot) {
         let _ = app.global_shortcut().unregister(old);
     }
     slot.combo.clear();
+    update_mouse_active();
 }
 
 /// Регистрация дефолтов при старте приложения (из lib.rs setup).
 /// Фолбэк мьюта: ctrl+alt+m занят → пробуем ctrl+alt+shift+m. Пользователь
 /// может задать своё сочетание в ⚙ — hotkeys_register перекроет.
 pub fn boot(app: &tauri::AppHandle) {
+    let _ = HOOK_APP.set(app.clone());
+    start_mouse_hook();
     for (i, default) in DEFAULTS.iter().enumerate() {
         let default = *default; // &str из &[&str; 5]
         let Ok(mut slots) = SLOTS.lock() else { continue };
@@ -126,6 +137,7 @@ pub fn boot(app: &tauri::AppHandle) {
             eprintln!("hotkeys boot: ни один вариант {default:?} не зарегистрировался — смените в ⚙");
         }
     }
+    update_mouse_active();
 }
 
 /// Перерегистрация по списку id→combo с фронта (после старта и при каждом
@@ -168,6 +180,7 @@ pub fn hotkeys_register(app: tauri::AppHandle, combos: HashMap<String, String>) 
             results.push([(*id).into(), e]);
         }
     }
+    update_mouse_active();
     Ok(results)
 }
 
@@ -175,6 +188,7 @@ pub fn hotkeys_register(app: tauri::AppHandle, combos: HashMap<String, String>) 
 /// хоткей "съедает" нажатие, и поле его не видит). Сочетания сохраняются.
 #[tauri::command]
 pub fn hotkeys_suspend(app: tauri::AppHandle) -> Result<(), String> {
+    HOOK_SUSPENDED.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
     for slot in slots.iter_mut() {
         if let Some(sc) = slot.registered.take() {
@@ -187,6 +201,7 @@ pub fn hotkeys_suspend(app: tauri::AppHandle) -> Result<(), String> {
 /// Вернуть все хоткеи по сохранённым сочетаниям (поле капчера потеряло фокус).
 #[tauri::command]
 pub fn hotkeys_resume(app: tauri::AppHandle) -> Result<(), String> {
+    HOOK_SUSPENDED.store(false, std::sync::atomic::Ordering::Relaxed);
     let mut slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
     for slot in slots.iter_mut() {
         if slot.registered.is_none() && !slot.combo.is_empty() {
@@ -199,7 +214,115 @@ pub fn hotkeys_resume(app: tauri::AppHandle) -> Result<(), String> {
             }
         }
     }
+    update_mouse_active();
     Ok(())
+}
+
+// ── Клавиши мыши (глобальные) ────────────────────────────────────────────────
+// RegisterHotKey умеет только клавиатуру, поэтому средняя (mouse3) и боковые
+// (mouse4 «назад», mouse5 «вперёд») кнопки — через low-level хук WH_MOUSE_LL.
+// Поддерживаются модификаторы: "ctrl+mouse4" и т.п. Наше нажатие проглатывается
+// (return 1), чтобы кнопка не делала своего обычного дела (назад/вперёд).
+
+mod mouse_raw {
+    #[repr(C)]
+    pub struct POINT {
+        pub x: i32,
+        pub y: i32,
+    }
+    #[repr(C)]
+    pub struct MSLLHOOKSTRUCT {
+        pub pt: POINT,
+        pub mouse_data: u32,
+        pub flags: u32,
+        pub time: u32,
+        pub extra_info: usize,
+    }
+    pub type HHOOK = *mut core::ffi::c_void;
+    pub type LRESULT = isize;
+    pub type WPARAM = usize;
+    pub type LPARAM = isize;
+
+    unsafe extern "system" {
+        pub fn SetWindowsHookExW(
+            id_hook: i32,
+            lpfn: unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT,
+            hmod: *mut core::ffi::c_void,
+            thread_id: u32,
+        ) -> HHOOK;
+        pub fn CallNextHookEx(hhk: HHOOK, code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
+        pub fn GetMessageW(msg: *mut core::ffi::c_void, hwnd: *mut core::ffi::c_void, min: u32, max: u32) -> isize;
+        pub fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+}
+
+#[repr(C, align(8))]
+struct MsgBuf([u8; 64]); // MSG x64 (~48 байт) с выравниванием под HANDLE/POINT
+
+static MOUSE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOOK_SUSPENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOOK_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_XBUTTONDOWN: u32 = 0x020B;
+const WH_MOUSE_LL: i32 = 14;
+
+/// Поддерживать флаг «есть живые мышиные хоткеи»: колбэк хука срабатывает на
+/// КАЖДОЕ движение мыши в системе и обязан отрабатывать мгновенно, поэтому
+/// тяжёлый путь (лок, dispatch) — только когда флаг поднят.
+fn update_mouse_active() {
+    let on = !HOOK_SUSPENDED.load(std::sync::atomic::Ordering::Relaxed)
+        && SLOTS
+            .lock()
+            .map(|s| s.iter().any(|sl| !sl.combo.is_empty() && sl.combo.contains("mouse")))
+            .unwrap_or(false);
+    MOUSE_ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wparam: mouse_raw::WPARAM, lparam: mouse_raw::LPARAM) -> mouse_raw::LRESULT {
+    if code >= 0 && MOUSE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        let data = &*(lparam as *const mouse_raw::MSLLHOOKSTRUCT);
+        let btn: Option<u8> = match wparam as u32 {
+            WM_MBUTTONDOWN => Some(3),
+            WM_XBUTTONDOWN => match (data.mouse_data >> 16) & 0xFFFF {
+                1 => Some(4), // XBUTTON1 — боковая «назад»
+                2 => Some(5), // XBUTTON2 — боковая «вперёд»
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(n) = btn {
+            let mut parts: Vec<&str> = Vec::new();
+            if mouse_raw::GetAsyncKeyState(0x11) as u16 & 0x8000 != 0 { parts.push("ctrl"); }
+            if mouse_raw::GetAsyncKeyState(0x12) as u16 & 0x8000 != 0 { parts.push("alt"); }
+            if mouse_raw::GetAsyncKeyState(0x10) as u16 & 0x8000 != 0 { parts.push("shift"); }
+            let combo = if parts.is_empty() {
+                format!("mouse{n}")
+            } else {
+                format!("{}+mouse{n}", parts.join("+"))
+            };
+            if let Some(app) = HOOK_APP.get() {
+                if dispatch(app, &combo) {
+                    return 1; // наше нажатие — не отдаём системе
+                }
+            }
+        }
+    }
+    mouse_raw::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+/// Поток хука: ставится один раз на всё время жизни приложения. Пока нет
+/// мышиных хоткеев (MOUSE_ACTIVE=false), колбэк мгновенно отдаёт событие дальше.
+fn start_mouse_hook() {
+    std::thread::spawn(|| unsafe {
+        let hook = mouse_raw::SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, std::ptr::null_mut(), 0);
+        if hook.is_null() {
+            eprintln!("mouse hook: не установился (WH_MOUSE_LL)");
+            return;
+        }
+        let mut msg = MsgBuf([0u8; 64]);
+        while mouse_raw::GetMessageW(msg.0.as_mut_ptr().cast(), std::ptr::null_mut(), 0, 0) > 0 {}
+    });
 }
 
 /// Канонический вид строки сочетания (into_string от разобранного Shortcut),

@@ -50,8 +50,8 @@ export function L(ru: string, en: string): string {
 export const STATIC_EN: Record<string, string> = {
   "API-ключ для распознавания": "API key for speech recognition",
   // хоткеи (единый реестр src-tauri/src/hotkeys.rs)
-  "Кликните по полю и нажмите новое сочетание (Ctrl/Alt/Shift + клавиша). Очистите поле и нажмите Enter, чтобы выключить хоткей. Работают из любого окна системы.":
-    "Click a field and press the new combination (Ctrl/Alt/Shift + a key). Clear the field and press Enter to turn the hotkey off. They work from any window in the system.",
+  "Кликните по полю и нажмите новую клавишу, сочетание (Ctrl/Alt/Shift + клавиша) или кнопку мыши — боковую (Mouse4/Mouse5) или среднюю. Очистите поле и нажмите Enter, чтобы выключить хоткей. Работают из любого окна системы.":
+    "Click a field and press a new key, a combination (Ctrl/Alt/Shift + a key), or a mouse button — the side ones (Mouse4/Mouse5) or the middle one. Clear the field and press Enter to turn the hotkey off. They work from any window in the system.",
   "Показать/скрыть окно АРТУС": "Show/hide the ARTUS window",
   "Приватный мьют (перестать слушать)": "Private mute (stop listening)",
   "Диктовка вкл/выкл": "Dictation on/off",
