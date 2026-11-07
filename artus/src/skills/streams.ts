@@ -178,7 +178,9 @@ export const skill: Skill = {
         // все источники упали — честная ошибка
         throw new Error(errs[0]);
       }
-      cache = { at: Date.now(), items };
+      // в общий кэш пишем только полный опрос: частичный (twitch-only)
+      // результат на 90 с затирал бы youtube-каналы из полного ответа
+      if (!site) cache = { at: Date.now(), items };
       report(ctx, items);
     } catch (e) {
       ctx.logChat("artus", L(`Стримы: не удалось (${e})`, `Streams: failed (${e})`), false, "streams:who");

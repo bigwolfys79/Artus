@@ -7,12 +7,18 @@ const NAMES = ["sttKey", "haToken", "mailPass", "twitchClientId", "twitchSecret"
 export type SecretName = (typeof NAMES)[number];
 
 const cache = new Map<string, string>();
-let inited = false;
+// Промис инициализации, а не булев флаг: флаг, выставленный до await,
+// пропускал второй вызов с ещё пустым кэшем — окно настроек показывало
+// пустые ключи, и «Сохранить» затирало секреты в DPAPI-хранилище.
+let initPromise: Promise<void> | null = null;
 
 /** Загрузить секреты из Rust-хранилища и разово мигрировать из localStorage. */
-export async function initSecrets(): Promise<void> {
-  if (inited) return;
-  inited = true;
+export function initSecrets(): Promise<void> {
+  initPromise ??= doInitSecrets();
+  return initPromise;
+}
+
+async function doInitSecrets(): Promise<void> {
   try {
     const all = (await invoke("secret_get_all")) as Record<string, string>;
     for (const n of NAMES) {
@@ -57,7 +63,8 @@ export async function setSecret(name: SecretName, value: string): Promise<void> 
   else cache.delete(name);
   try {
     await invoke("secret_set", { name, value });
-  } catch {
-    // ignore — кэш сессии всё равно заполнен
+  } catch (e) {
+    // кэш сессии всё равно заполнен, но потерю записи в DPAPI не глотаем молча
+    console.error(`secret_set(${name}):`, e);
   }
 }

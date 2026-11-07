@@ -41,7 +41,12 @@ pub async fn play_wav_data(data_url: String, volume: f32) -> Result<(), String> 
         // _stream живёт до конца функции — звук не обрывается посреди
         sink.sleep_until_end();
         if let Ok(mut g) = SINK.lock() {
-            *g = None;
+            // стираем ссылку только если в SINK всё ещё НАШ sink: параллельное
+            // воспроизведение успело перезаписать — его stop_wav должен работать
+            let ours = g.as_ref().is_some_and(|cur| std::ptr::eq(Arc::as_ptr(cur), Arc::as_ptr(&sink)));
+            if ours {
+                *g = None;
+            }
         }
         Ok(())
     })

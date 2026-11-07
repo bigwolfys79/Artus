@@ -241,8 +241,11 @@ export const skill: Skill = {
       }
 
       case "hassClimate": {
-        const temp = Math.max(5, Math.min(35, Number(intent.params.temp) || 0));
-        if (!temp) return false;
+        // мусорная температура НЕ должна превращаться clamp'ом в +5°C:
+        // сначала честная проверка числа, потом clamp
+        const raw = Number(intent.params.temp);
+        if (!Number.isFinite(raw) || raw <= 0) return false;
+        const temp = Math.max(5, Math.min(35, raw));
         const all = await loadEntities(ctx, "hass:states");
         if (!all) return true;
         const climates = all.filter((e) => e.domain === "climate");
