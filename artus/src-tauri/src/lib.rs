@@ -118,6 +118,8 @@ pub fn run() {
             hass::hass_states,
             hass::hass_call,
             hotkeys::hotkeys_register,
+            hotkeys::hotkeys_suspend,
+            hotkeys::hotkeys_resume,
             meta::open_settings,
             meta::open_help,
             meta::close_help,

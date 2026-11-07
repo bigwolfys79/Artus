@@ -1399,15 +1399,32 @@ function wireHotkeyCapture(): void {
         return;
       }
       if (e.key === "Enter" && !el.value) {
+        // явное выключение хоткея: Enter на пустом поле
+        el.dataset.off = "1";
         el.blur();
         return;
       }
       const combo = hkComboFromEvent(e);
       if (combo) el.value = hkPretty(combo);
+      // сочетание могло быть «съедено» глобальным хуком (нашим или чужим) —
+      // сюда ключ не дошёл; поле осталось пустым, blur вернёт прежнее
     });
     el.addEventListener("focus", () => {
       el.dataset.prev = el.value;
       el.value = "";
+      // наши хоткеи на время ввода приостанавливаем: иначе собственный
+      // глобальный хук перехватывает нажатие раньше поля
+      void invoke("hotkeys_suspend").catch(() => {});
+    });
+    el.addEventListener("blur", () => {
+      // пустое поле после «съеденного» нажатия НЕ означает «выключить»:
+      // возвращаем прежнее значение; выключение — только явный Enter
+      if (el.dataset.off === "1") {
+        delete el.dataset.off;
+      } else if (!el.value) {
+        el.value = el.dataset.prev ?? "";
+      }
+      void invoke("hotkeys_resume").catch(() => {});
     });
   }
 }

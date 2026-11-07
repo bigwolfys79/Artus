@@ -42,12 +42,15 @@ struct Slot {
     combo: String,
     /// зарегистрированный Shortcut плагина (для unregister)
     registered: Option<Shortcut>,
+    /// true, если сейчас стоит boot-фолбэк (мьют на shift+m): фронт при старте
+    /// просит дефолт — не отбирайте фолбэк и не спамьте конфликтом в чат
+    fallback: bool,
 }
 
 impl Slot {
     // const-конструктор: static-инициализация массива без Default-трейта
     const fn empty() -> Self {
-        Slot { combo: String::new(), registered: None }
+        Slot { combo: String::new(), registered: None, fallback: false }
     }
 }
 
@@ -66,9 +69,19 @@ fn register_slot(app: &tauri::AppHandle, slot: &mut Slot, combo: &str) -> Result
         .map_err(|e| trf!("не разобрать сочетание «{combo}» ({e})", "cannot parse the combination “{combo}” ({e})"))?;
     app.global_shortcut()
         .register(sc)
-        .map_err(|e| trf!("сочетание {combo} занято другой программой ({e})", "the combination {combo} is taken by another program ({e})"))?;
+        .map_err(|e| {
+            // сырой текст плагина ("HotKey already registered: HotKey { mods… }")
+            // в чате выглядит как мусор: оставляем только суть
+            let raw = e.to_string();
+            if raw.contains("already registered") {
+                tr!("сочетание уже занято другой программой", "the combination is already taken by another program")
+            } else {
+                trf!("{combo}: {e}", "{combo}: {e}")
+            }
+        })?;
     slot.combo = sc.into_string().to_lowercase(); // канон плагина: "control+alt+a"
     slot.registered = Some(sc);
+    slot.fallback = false;
     Ok(())
 }
 
@@ -97,10 +110,11 @@ pub fn boot(app: &tauri::AppHandle) {
             &[default]
         };
         let mut ok = false;
-        for c in candidates {
+        for (n, c) in candidates.iter().enumerate() {
             match register_slot(app, slot, c) {
                 Ok(()) => {
                     ok = true;
+                    slot.fallback = n > 0; // сработал не дефолт, а запасной вариант
                     break;
                 }
                 Err(e) => eprintln!("hotkeys boot: {e}"),
@@ -132,6 +146,9 @@ pub fn hotkeys_register(app: tauri::AppHandle, combos: HashMap<String, String>) 
         if slot.combo == canonical(&new_combo) {
             continue; // не менялся — не трогаем (не отбираем занятые хуки)
         }
+        if slot.fallback && canonical(&new_combo) == canonical(DEFAULTS[i]) {
+            continue; // фронт при старте попросил дефолт — фолбэк жив, конфликта нет
+        }
         // прежний слот — на случай отката
         let prev_combo = slot.combo.clone();
         let prev_shortcut = slot.registered.take();
@@ -152,6 +169,37 @@ pub fn hotkeys_register(app: tauri::AppHandle, combos: HashMap<String, String>) 
         }
     }
     Ok(results)
+}
+
+/// Приостановить ВСЕ хоткеи (капчер в ⚙: поле в фокусе — иначе собственный
+/// хоткей "съедает" нажатие, и поле его не видит). Сочетания сохраняются.
+#[tauri::command]
+pub fn hotkeys_suspend(app: tauri::AppHandle) -> Result<(), String> {
+    let mut slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
+    for slot in slots.iter_mut() {
+        if let Some(sc) = slot.registered.take() {
+            let _ = app.global_shortcut().unregister(sc);
+        }
+    }
+    Ok(())
+}
+
+/// Вернуть все хоткеи по сохранённым сочетаниям (поле капчера потеряло фокус).
+#[tauri::command]
+pub fn hotkeys_resume(app: tauri::AppHandle) -> Result<(), String> {
+    let mut slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
+    for slot in slots.iter_mut() {
+        if slot.registered.is_none() && !slot.combo.is_empty() {
+            if let Ok(sc) = slot.combo.parse::<Shortcut>() {
+                if app.global_shortcut().register(sc).is_ok() {
+                    slot.registered = Some(sc);
+                }
+                // если сочетание за время капчера заняли — хоткей молча не встал:
+                // следующее hotkeys_register с фронта сообщит об этом честно
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Канонический вид строки сочетания (into_string от разобранного Shortcut),
