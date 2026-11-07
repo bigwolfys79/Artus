@@ -127,6 +127,13 @@ syncBackendLang();
 // секреты (sttKey/haToken) — в DPAPI-хранилище Rust: грузим кэш и мигрируем
 // из localStorage ДО заполнения формы и первых обращений к ключам
 void initSecrets();
+// ── Диагностика зависаний: метки этапов + heartbeat в debug.log ─────────────
+// heartbeat живёт в webview-процессе: если он продолжает писать, а окно
+// «Не отвечает» — встал РУСТОВСКИЙ главный поток; если и heartbeat встал —
+// webview тоже. Время последней записи = момент остановки.
+const trace = (m: string): void => void invoke("debug_trace", { msg: m }).catch(() => {});
+trace(`frontend: main.ts loaded, window=${getCurrentWindow().label}`);
+setInterval(() => trace(`heartbeat ${new Date().toISOString().slice(11, 19)}`), 60_000);
 let pending: { label: string; resolve: (yes: boolean) => void } | null = null;
 const mic = new SpeechInput();
 let lastArtus = "";
@@ -2291,6 +2298,7 @@ if (!IS_SETTINGS) {
     speak(text, true);
   });
   // глобальные хоткеи: перекрываем boot-дефолты пользовательскими из ⚙
+  trace("frontend: skills initialized, calling registerHotkeys");
   void registerHotkeys();
   // хоткей «чат» приходит из Rust-реестра (hotkeys.rs) — состояние знает окно
   void listen("hotkeys-chat", () => {

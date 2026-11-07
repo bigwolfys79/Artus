@@ -69,7 +69,6 @@ fn register_slot(app: &tauri::AppHandle, slot: &mut Slot, combo: &str) -> Result
         slot.combo = combo.trim().to_lowercase();
         slot.registered = None;
         slot.fallback = false;
-        update_mouse_active();
         return Ok(());
     }
     let sc: Shortcut = combo
@@ -99,7 +98,6 @@ fn unregister_slot(app: &tauri::AppHandle, slot: &mut Slot) {
         let _ = app.global_shortcut().unregister(old);
     }
     slot.combo.clear();
-    update_mouse_active();
 }
 
 /// Регистрация дефолтов при старте приложения (из lib.rs setup).
@@ -107,7 +105,10 @@ fn unregister_slot(app: &tauri::AppHandle, slot: &mut Slot) {
 /// может задать своё сочетание в ⚙ — hotkeys_register перекроет.
 pub fn boot(app: &tauri::AppHandle) {
     let _ = HOOK_APP.set(app.clone());
-    start_mouse_hook();
+    // ARTUS_NO_MOUSEHOOK=1 — диагностика: исключаем мышиный хук
+    if std::env::var("ARTUS_NO_MOUSEHOOK").as_deref() != Ok("1") {
+        start_mouse_hook();
+    }
     for (i, default) in DEFAULTS.iter().enumerate() {
         let default = *default; // &str из &[&str; 5]
         let Ok(mut slots) = SLOTS.lock() else { continue };
@@ -126,9 +127,13 @@ pub fn boot(app: &tauri::AppHandle) {
                 Ok(()) => {
                     ok = true;
                     slot.fallback = n > 0; // сработал не дефолт, а запасной вариант
+                    crate::meta::debug_trace(app.clone(), format!("hotkeys boot: {} -> {}", IDS[i], c));
                     break;
                 }
-                Err(e) => eprintln!("hotkeys boot: {e}"),
+                Err(e) => {
+                    crate::meta::debug_trace(app.clone(), format!("hotkeys boot: {} FAIL: {}", IDS[i], e));
+                    eprintln!("hotkeys boot: {e}");
+                }
             }
         }
         if !ok {
@@ -137,7 +142,9 @@ pub fn boot(app: &tauri::AppHandle) {
             eprintln!("hotkeys boot: ни один вариант {default:?} не зарегистрировался — смените в ⚙");
         }
     }
-    update_mouse_active();
+    if let Ok(slots) = SLOTS.lock() {
+        update_mouse_active_locked(&slots);
+    }
 }
 
 /// Перерегистрация по списку id→combo с фронта (после старта и при каждом
@@ -180,7 +187,10 @@ pub fn hotkeys_register(app: tauri::AppHandle, combos: HashMap<String, String>) 
             results.push([(*id).into(), e]);
         }
     }
-    update_mouse_active();
+    update_mouse_active_locked(&slots); // замок ещё наш — без повторного захвата
+    if let Some(a) = HOOK_APP.get() {
+        crate::meta::debug_trace(a.clone(), "hotkeys_register: applied".into());
+    }
     Ok(results)
 }
 
@@ -195,6 +205,7 @@ pub fn hotkeys_suspend(app: tauri::AppHandle) -> Result<(), String> {
             let _ = app.global_shortcut().unregister(sc);
         }
     }
+    update_mouse_active_locked(&slots);
     Ok(())
 }
 
@@ -214,7 +225,7 @@ pub fn hotkeys_resume(app: tauri::AppHandle) -> Result<(), String> {
             }
         }
     }
-    update_mouse_active();
+    update_mouse_active_locked(&slots);
     Ok(())
 }
 
@@ -270,12 +281,14 @@ const WH_MOUSE_LL: i32 = 14;
 /// Поддерживать флаг «есть живые мышиные хоткеи»: колбэк хука срабатывает на
 /// КАЖДОЕ движение мыши в системе и обязан отрабатывать мгновенно, поэтому
 /// тяжёлый путь (лок, dispatch) — только когда флаг поднят.
-fn update_mouse_active() {
+/// Вызывать ТОЛЬКО держа SLOTS.lock(): внутри повторный захват невозможен
+/// (std Mutex не реентерабельный) — иначе самодедлок в hotkeys_register,
+/// который держит замок на весь цикл перерегистрации.
+fn update_mouse_active_locked(slots: &[Slot; 5]) {
     let on = !HOOK_SUSPENDED.load(std::sync::atomic::Ordering::Relaxed)
-        && SLOTS
-            .lock()
-            .map(|s| s.iter().any(|sl| !sl.combo.is_empty() && sl.combo.contains("mouse")))
-            .unwrap_or(false);
+        && slots
+            .iter()
+            .any(|sl| !sl.combo.is_empty() && sl.combo.contains("mouse"));
     MOUSE_ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -301,10 +314,24 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: mouse_raw::WPARAM, lpara
             } else {
                 format!("{}+mouse{n}", parts.join("+"))
             };
-            if let Some(app) = HOOK_APP.get() {
-                if dispatch(app, &combo) {
-                    return 1; // наше нажатие — не отдаём системе
-                }
+            // СНАЧАЛА проверяем совпадение под коротким замком (наносекунды),
+            // и только наше нажатие глотаем и уводим действие из колбэка:
+            // чужие кнопки (назад/вперёд в браузере) работают как раньше
+            let hit = SLOTS.lock().ok().and_then(|slots| {
+                slots
+                    .iter()
+                    .zip(IDS.iter())
+                    .find(|(sl, _)| !sl.combo.is_empty() && sl.combo == combo)
+                    .map(|(sl, _)| sl.combo.clone())
+            });
+            if let (Some(combo2), Some(app)) = (hit, HOOK_APP.get()) {
+                // действие ВНЕ колбэка: синхронный вызов окна отсюда (is_visible/
+                // hide) блокирует главный поток, ждущий доставки этого же ввода
+                let app2 = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    dispatch(&app2, &combo2);
+                });
+                return 1;
             }
         }
     }
@@ -318,7 +345,13 @@ fn start_mouse_hook() {
         let hook = mouse_raw::SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, std::ptr::null_mut(), 0);
         if hook.is_null() {
             eprintln!("mouse hook: не установился (WH_MOUSE_LL)");
+            if let Some(a) = HOOK_APP.get() {
+                crate::meta::debug_trace(a.clone(), "mouse hook: FAILED".into());
+            }
             return;
+        }
+        if let Some(a) = HOOK_APP.get() {
+            crate::meta::debug_trace(a.clone(), "mouse hook: installed, message loop starting".into());
         }
         let mut msg = MsgBuf([0u8; 64]);
         while mouse_raw::GetMessageW(msg.0.as_mut_ptr().cast(), std::ptr::null_mut(), 0, 0) > 0 {}
