@@ -9,7 +9,7 @@
  */
 
 import type { Intent } from "../brain";
-import { L } from "../i18n";
+import { L, getLang } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 import { llmText } from "./screen";
@@ -39,8 +39,15 @@ function norm(s: string): string {
 // экспорт — для тестов match() (vitest, без Tauri)
 export const skill: Skill = {
   id: "translator",
-  name: "Переводчик",
-  desc: "«переведи привет на английский» — офлайн, локальной моделью",
+  get name() {
+    return L("Переводчик", "Translator");
+  },
+  get desc() {
+    return L(
+      "«переведи привет на английский» — офлайн, локальной моделью",
+      "«translate hello into English» — offline, with the local model",
+    );
+  },
 
   match(text: string): Intent | null {
     const t = norm(text);
@@ -65,7 +72,13 @@ export const skill: Skill = {
   },
 
   tools: [
-    { sig: "translate {text, lang}", desc: "перевести текст локальной моделью: text — что перевести, lang — язык (пусто — авто)" },
+    {
+      sig: "translate {text, lang}",
+      desc: L(
+        "перевести текст локальной моделью: text — что перевести, lang — язык (пусто — авто)",
+        "translate text with the local model: text — what to translate, lang — target language (empty — auto)",
+      ),
+    },
   ],
   kinds: ["translateText"],
 
@@ -75,16 +88,28 @@ export const skill: Skill = {
     const lang = String(intent.params.lang ?? "").trim();
     if (!text) return false;
     ctx.typing(true);
-    ctx.logChat("artus", `Перевод: ${text.length} симв. → ${lang || "авто"}`, true, "translator:translate");
+    const en = getLang() === "en";
+    ctx.logChat(
+      "artus",
+      L(`Перевод: ${text.length} симв. → ${lang || "авто"}`, `Translation: ${text.length} chars → ${lang || "auto"}`),
+      true,
+      "translator:translate",
+    );
     try {
       const answer = await llmText(
         [
-          "Ты переводчик. Твой ответ — ТОЛЬКО перевод, одна строка, без пояснений и без кавычек.",
-          lang ? `Целевой язык: ${lang}.` : "Если текст на русском — переведи на английский, иначе на русский.",
-          "Возврат исходника вместо перевода — ошибка.",
+          en
+            ? "You are a translator. Your answer is ONLY the translation, one line, no explanations, no quotes."
+            : "Ты переводчик. Твой ответ — ТОЛЬКО перевод, одна строка, без пояснений и без кавычек.",
+          lang
+            ? en ? `Target language: ${lang}.` : `Целевой язык: ${lang}.`
+            : en
+              ? "If the text is in English — translate into Russian, otherwise into English."
+              : "Если текст на русском — переведи на английский, иначе на русский.",
+          en ? "Returning the source text instead of a translation is an error." : "Возврат исходника вместо перевода — ошибка.",
         ].join(" "),
         // текст в кавычках-ограничителях: модель принимает его за команду себе
-        `Текст: «${text}»`,
+        en ? `Text: «${text}»` : `Текст: «${text}»`,
         ctx,
       );
       ctx.typing(false);
@@ -95,7 +120,7 @@ export const skill: Skill = {
       ctx.reply(answer, "ok", answer);
     } catch (e) {
       ctx.typing(false);
-      ctx.logChat("artus", `Перевод: ошибка (${e})`, false, "translator:translate");
+      ctx.logChat("artus", L(`Перевод: ошибка (${e})`, `Translation: error (${e})`), false, "translator:translate");
       ctx.reply(`${L("Перевод не удался", "Translation failed")}: ${e}`, "error");
     }
     return true;

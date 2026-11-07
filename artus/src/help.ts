@@ -3,7 +3,7 @@
  * и окна «справка» (helpPanel). Этап 33: ru | en по языку интерфейса.
  */
 
-import { L, getLang } from "./i18n";
+import { getLang } from "./i18n";
 
 export const HELP_RU: string[] = [
   "Вот что я умею:",
@@ -38,6 +38,13 @@ export const HELP_RU: string[] = [
   "• «найди файл отчёт в C:/Users»",
   "• «скопируй текст…» / «что в буфере»",
   "• «отчёт» — журнал с результатами, «очисти лог»",
+  "",
+  "📄 Документы и браузер:",
+  "• «создай документ план» / «что в документе» — Word",
+  "• «создай эксель отчёт» / «в ячейку B2 напиши 150» / «сохрани лист в csv» — Excel",
+  "• «открой вкладку ютуб» / «закрой вкладку 2» / «какие вкладки открыты» — браузер (Chrome и Firefox)",
+  "• «что на странице» / «перескажи статью» — вкладка браузера",
+  "• «включи музыку на ютубе …» / «на твиче …» — видео сразу, без страницы результатов",
   "",
   "🧠 Умный режим (⚙ → умный режим):",
   "• любая свободная фраза — «включи что-нибудь спокойное», «сделай потише»",
@@ -95,16 +102,26 @@ export const HELP_EN: string[] = [
   "",
   "📱 Phone (via ADB):",
   "• «phone status»",
-  "• «call +79161234567» / «sms +79161234567 see you in an hour»",
-  "• «screenshot from phone» / «wake up the phone»",
+  "• «call +79161234567»",
+  "• «sms +79161234567 see you in an hour»",
+  "• «open com.whatsapp on the phone»",
+  "• «screenshot from phone»",
+  "• «wake up the phone» / «turn off the phone screen»",
   "• «find my phone» — screen and sound over USB",
   "",
   "📝 Misc:",
   "• «remind me in 10 minutes to turn off the stove» / «remind me at 15:30 — meeting»",
   "• «note down project idea» / «my notes»",
   "• «find file report in C:/Users»",
-  "• «read the clipboard» / «summarize the clipboard»",
+  "• «copy the text…» / «read the clipboard»",
   "• «report» — the command journal, «clear log»",
+  "",
+  "📄 Documents and browser:",
+  "• «create a document plan» / «what's in the document» — Word",
+  "• «create an excel report» / «into cell B2 write 150» / «save the sheet as csv» — Excel",
+  "• «open a youtube tab» / «close tab 2» / «what tabs are open» — the browser (Chrome and Firefox)",
+  "• «what's on the page» / «summarize the article» — the browser tab",
+  "• «play music on youtube …» / «on twitch …» — video right away, no results page",
   "",
   "🧠 Smart mode (⚙ → smart mode):",
   "• any free phrase — «play something calm»",
@@ -152,5 +169,3 @@ export function helpHtml(): string {
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return `<pre style="white-space:pre-wrap;word-break:break-word;margin:0;padding:14px;font-family:inherit;font-size:14px;line-height:1.45">${esc(helpText())}</pre>`;
 }
-
-export { L };

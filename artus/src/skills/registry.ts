@@ -10,7 +10,12 @@ import type { Skill, SkillContext, SkillTool } from "./types";
 const MODULES: Skill[] = [];
 
 export function registerSkill(skill: Skill): void {
-  if (MODULES.some((m) => m.id === skill.id)) return;
+  if (MODULES.some((m) => m.id === skill.id)) {
+    // молчаливый пропуск скрывал опечатку в id нового модуля — скилл просто
+    // не появлялся в ⚙; предупреждаем, чтобы такое замечали сразу
+    console.warn(`registerSkill: дубликат id «${skill.id}» — модуль пропущен`);
+    return;
+  }
   MODULES.push(skill);
 }
 
@@ -77,11 +82,26 @@ export function skillTools(): SkillTool[] {
   return MODULES.filter((m) => isSkillOn(m.id)).flatMap((m) => m.tools ?? []);
 }
 
+// In-flight дедупликация по kind: двойной вызов той же команды в параллели
+// (двойной клик по подсказке, дубль STT-события) уходил в сеть/озвучку дважды.
+// Обычные повторные фразы не страдают: пользовательский ввод сериализован
+// userTaskQueue, совпадение возможно только при реальном параллельном дубле.
+const inflight = new Map<string, Promise<boolean>>();
+
 /** Исполнитель модуля для данного kind'а (первый, кто заявлял такой kind). */
 export function skillExecutor(kind: string): ((i: Intent, ctx: SkillContext) => Promise<boolean>) | null {
   for (const m of MODULES) {
     if (m.exec && isSkillOn(m.id) && (m.kinds ?? []).includes(kind)) {
-      return m.exec;
+      const exec = m.exec;
+      return (i: Intent, ctx: SkillContext): Promise<boolean> => {
+        const cur = inflight.get(kind);
+        if (cur) return cur;
+        const p = exec(i, ctx).finally(() => {
+          if (inflight.get(kind) === p) inflight.delete(kind);
+        });
+        inflight.set(kind, p);
+        return p;
+      };
     }
   }
   return null;

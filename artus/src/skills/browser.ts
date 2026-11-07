@@ -568,17 +568,19 @@ export const skill: Skill = {
     } catch (e) {
       const raw = String(e);
       let msg = raw;
-      if (/Firefox не найден/.test(raw)) {
+      // фронт матчит СТАБИЛЬНЫЙ КОД из бэкенда ([no-firefox] и т.п.), а не
+      // локализованную подстроку: при смене формулировок ветки не умрут
+      if (raw.includes("[no-firefox]") || /Firefox не найден|Firefox not found/.test(raw)) {
         msg = L(
           "Firefox не установлен. Установите его с mozilla.org — после этого я смогу открывать вкладки и читать страницы.",
           "Firefox is not installed. Install it from mozilla.org — then I will be able to open tabs and read pages.",
         );
-      } else if (/отладочный порт/.test(raw)) {
+      } else if (raw.includes("[no-debug-port]") || /отладочный порт|debugging port/.test(raw)) {
         msg = L(
           "Firefox не дал отладочный порт. Закройте Firefox полностью и попросите снова — я запущу его сама.",
           "Firefox did not expose the debug port. Close Firefox completely and ask again — I will start it myself.",
         );
-      } else if (/нет поля в фокусе|no-focus/.test(raw)) {
+      } else if (/нет поля в фокусе|no-focus|no input field/.test(raw)) {
         msg = L(
           "Кликните в поле ввода на странице (курсор должен мигать) — и повторите команду.",
           "Click into the input field on the page (the cursor should blink) — and repeat the command.",

@@ -216,7 +216,7 @@ export function parse(raw: string): Intent {
   }
   // ── Английские команды ядра (этап 33) — рядовой блок после приветствия ──
   if (/^(hi|hello|hey)( there|,? artus|,? jarvis)?$/.test(text)) {
-    return { kind: "greet", params: {}, reply: "I'm listening. How can I help?" };
+    return { kind: "greet", params: {}, reply: L("Слушаю вас. Чем могу быть полезен?", "I'm listening. How can I help?") };
   }
   if (/^(what time is it|current time)$/.test(text)) {
     return { kind: "time", params: {}, reply: "" };
@@ -240,43 +240,43 @@ export function parse(raw: string): Intent {
     return { kind: "volume", params: { action: "mute" }, reply: "" };
   }
   if (/^(take a )?screenshot$/.test(text)) {
-    return { kind: "screenshot", params: {}, reply: "Taking a screenshot" };
+    return { kind: "screenshot", params: {}, reply: L("Снимаю экран", "Taking a screenshot") };
   }
   if (/^shut down (the )?(computer|pc|system)$|^power off$/.test(text)) {
-    return { kind: "power", params: { action: "shutdown" }, confirm: "Shut down the computer in 10 seconds?", reply: "" };
+    return { kind: "power", params: { action: "shutdown" }, confirm: L("Выключить компьютер через 10 секунд?", "Shut down the computer in 10 seconds?"), reply: "" };
   }
   if (/^(restart|reboot)( the)? (computer|pc|system)$/.test(text)) {
-    return { kind: "power", params: { action: "restart" }, confirm: "Restart the computer in 10 seconds?", reply: "" };
+    return { kind: "power", params: { action: "restart" }, confirm: L("Перезагрузить компьютер через 10 секунд?", "Restart the computer in 10 seconds?"), reply: "" };
   }
   if (/^(go to sleep|put the (computer|pc) to sleep)$/.test(text)) {
-    return { kind: "power", params: { action: "sleep" }, confirm: "Put the computer to sleep?", reply: "" };
+    return { kind: "power", params: { action: "sleep" }, confirm: L("Усыпить компьютер?", "Put the computer to sleep?"), reply: "" };
   }
   if (/^lock (the )?(computer|pc|screen)$/.test(text)) {
-    return { kind: "power", params: { action: "lock" }, reply: "Locking the screen" };
+    return { kind: "power", params: { action: "lock" }, reply: L("Блокирую экран", "Locking the screen") };
   }
   if (/^cancel (the )?shutdown$|^abort (the )?shutdown$/.test(text)) {
-    return { kind: "power", params: { action: "abort" }, reply: "Cancelling the shutdown" };
+    return { kind: "power", params: { action: "abort" }, reply: L("Отменяю выключение", "Cancelling the shutdown") };
   }
   if (/^system (status|info( rmation)?)$/.test(text)) {
-    return { kind: "sysinfo", params: {}, reply: "Checking the system" };
+    return { kind: "sysinfo", params: {}, reply: L("Проверяю систему", "Checking the system") };
   }
   if (/^(list|show) (the )?processes$/.test(text)) {
     return { kind: "processes", params: {}, reply: "" };
   }
   if (/^read (the )?clipboard$/.test(text)) {
-    return { kind: "clipboardRead", params: {}, reply: "Reading the clipboard" };
+    return { kind: "clipboardRead", params: {}, reply: L("Читаю буфер обмена", "Reading the clipboard") };
   }
   if (/^open (the )?settings$|^settings$/.test(text)) {
-    return { kind: "openSettings", params: {}, reply: "Opening settings" };
+    return { kind: "openSettings", params: {}, reply: L("Открываю настройки", "Opening settings") };
   }
   if (/^show (the )?chat$|^open (the )?chat$/.test(text)) {
-    return { kind: "showChat", params: {}, reply: "Opening the chat" };
+    return { kind: "showChat", params: {}, reply: L("Открываю чат", "Opening the chat") };
   }
   if (/^hide (the )?chat$|^close (the )?chat$/.test(text)) {
     return { kind: "hideChat", params: {}, reply: "" };
   }
   if (/^(what can you do|open the help|show the help|help window)$/.test(text)) {
-    return { kind: "openHelp", params: {}, reply: "Opening the help" };
+    return { kind: "openHelp", params: {}, reply: L("Открываю справку", "Opening the help") };
   }
   // свой интерфейс: чат и настройки
   if (/^(покажи|открой|верни)\s+(свой\s+)?чат$/.test(text)) {

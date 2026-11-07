@@ -75,8 +75,10 @@ function tick(): void {
       r.fired = true;
       changed = true;
       const msg = L(`Напоминание: ${r.text}`, `Reminder: ${r.text}`);
-      onFire?.(msg);
-      speak(msg, true);
+      // озвучка ОДНА: главный window-хендлер сам делает speak, а второй
+      // вызов по токену обрывал первый на полуслове («заикающееся» напоминание)
+      if (onFire) onFire(msg);
+      else speak(msg, true);
       invoke("notify", { title: L("АРТУС · напоминание", "ARTUS · reminder"), body: r.text }).catch(() => {});
     }
   }

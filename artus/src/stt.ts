@@ -1,6 +1,7 @@
 import { loadSettings } from "./settings";
 import { getSecret } from "./secrets";
-import { L } from "./i18n";
+import { L, getLang } from "./i18n";
+import { LANG_CODES } from "./tts";
 
 /**
  * Голосовой ввод через Whisper-совместимый API (OpenAI / локальный сервер).
@@ -10,23 +11,48 @@ export class SpeechInput {
   private recorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
   private stream: MediaStream | null = null;
+  // Поколение сессии: любой stop/cancel/повторный start увеличивает счётчик,
+  // и стрим, открытый ПОСЛЕ этого, признаёт себя устаревшим и гасится.
+  // Без этого «стоп» во время полёта getUserMedia оставлял живой трек микрофона.
+  private generation = 0;
+  private starting: Promise<void> | null = null;
 
   async start(device?: string): Promise<void> {
-    // device — микрофон из настроек; без него WebView берёт системный по умолчанию
-    // (который может быть виртуальным, например NVIDIA Broadcast)
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: device ? { deviceId: { exact: device } } : true,
+    if (this.recorder || this.starting) this.cancel(); // повторный start без stop — гасим прежний трек (утечка микрофона)
+    const gen = ++this.generation;
+    const starting = (async () => {
+      // device — микрофон из настроек; без него WebView берёт системный по умолчанию
+      // (который может быть виртуальным, например NVIDIA Broadcast)
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: device ? { deviceId: { exact: device } } : true,
+      });
+      if (gen !== this.generation) {
+        // пока стрим открывался, пришёл stop/cancel/новый start — гасим его
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      this.stream = stream;
+      this.chunks = [];
+      this.recorder = new MediaRecorder(stream);
+      this.recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) this.chunks.push(e.data);
+      };
+      this.recorder.start();
+    })();
+    this.starting = starting.finally(() => {
+      if (this.starting === starting) this.starting = null;
     });
-    this.chunks = [];
-    this.recorder = new MediaRecorder(this.stream);
-    this.recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) this.chunks.push(e.data);
-    };
-    this.recorder.start();
+    await this.starting;
   }
 
   /** Остановить запись и распознать. Возвращает текст или null. */
   async stop(): Promise<string | null> {
+    this.generation++;
+    if (this.starting) {
+      // start() ещё в полёте: когда getUserMedia завершится, стрим погаснет сам
+      await this.starting.catch(() => {});
+      return null;
+    }
     const { sttUrl } = loadSettings();
     const sttKey = getSecret("sttKey"); // ключ — из DPAPI-хранилища, не из localStorage
     const rec = this.recorder;
@@ -47,7 +73,11 @@ export class SpeechInput {
     const form = new FormData();
     form.append("file", blob, "speech.webm");
     form.append("model", "whisper-1");
-    form.append("language", "ru");
+    // язык распознавания — из настроек, не хардкод: при answerLang="English"
+    // захардкоженное "ru" превращало английскую речь в русскую транслитерацию
+    const s = loadSettings();
+    const lang = LANG_CODES[s.answerLang] ?? (getLang() === "en" ? "en" : "ru");
+    form.append("language", lang);
     const headers: Record<string, string> = {};
     if (sttKey) headers["Authorization"] = `Bearer ${sttKey}`;
 
@@ -76,6 +106,7 @@ export class SpeechInput {
   }
 
   cancel(): void {
+    this.generation++;
     this.recorder?.stop();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.recorder = null;

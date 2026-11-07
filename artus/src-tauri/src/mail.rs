@@ -196,8 +196,21 @@ fn body_preview(bytes: &[u8], max: usize) -> String {
 }
 
 /// Непрочитанные письма (последние `limit` по порядку поступления).
+/// IMAP-сессия блокирующая (десятки секунд) — тело в spawn_blocking, как в phone.rs.
 #[tauri::command(async)]
-pub fn mail_unread(
+pub async fn mail_unread(
+    host: String,
+    port: u16,
+    user: String,
+    pass: String,
+    limit: Option<u32>,
+) -> Result<Vec<MailItem>, String> {
+    tokio::task::spawn_blocking(move || mail_unread_blocking(host, port, user, pass, limit))
+        .await
+        .map_err(|e| trf!("задача почты: {e}", "mail task: {e}"))?
+}
+
+fn mail_unread_blocking(
     host: String,
     port: u16,
     user: String,
@@ -261,8 +274,23 @@ pub fn mail_unread(
 }
 
 /// Отправка письма через SMTP (подтверждение уже получено на фронте).
+/// SMTP-транспорт блокирующий — тело в spawn_blocking, как в phone.rs.
 #[tauri::command(async)]
-pub fn mail_send(
+pub async fn mail_send(
+    host: String,
+    port: u16,
+    user: String,
+    pass: String,
+    to: String,
+    subject: String,
+    body: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || mail_send_blocking(host, port, user, pass, to, subject, body))
+        .await
+        .map_err(|e| trf!("задача почты: {e}", "mail task: {e}"))?
+}
+
+fn mail_send_blocking(
     host: String,
     port: u16,
     user: String,

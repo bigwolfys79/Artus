@@ -204,7 +204,8 @@ async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let exe = firefox_exe().ok_or(
-        tr!("Firefox не найден. Установите Firefox (https://www.mozilla.org/firefox) — после этого я смогу управлять вкладками.", "Firefox not found. Install Firefox (https://www.mozilla.org/firefox) — then I will be able to manage tabs."),
+        // [no-firefox] — код для фронта (фронт матчит его, а не русскую подстроку)
+        format!("[no-firefox] {}", tr!("Firefox не найден. Установите Firefox (https://www.mozilla.org/firefox) — после этого я смогу управлять вкладками.", "Firefox not found. Install Firefox (https://www.mozilla.org/firefox) — then I will be able to manage tabs.")),
     )?;
     if firefox_running() {
         // мягкое закрытие: WM_CLOSE всем окнам Firefox
@@ -250,7 +251,8 @@ async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    Err(tr!("Firefox запустился, но отладочный порт не открылся. Закройте Firefox полностью и попробуйте снова.", "Firefox started, but the debugging port did not open. Close Firefox completely and try again.").into())
+    // [no-debug-port] — код для фронта
+    Err(format!("[no-debug-port] {}", tr!("Firefox запустился, но отладочный порт не открылся. Закройте Firefox полностью и попробуйте снова.", "Firefox started, but the debugging port did not open. Close Firefox completely and try again.")).into())
 }
 
 // ── BiDi-клиент ─────────────────────────────────────────────────

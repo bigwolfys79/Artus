@@ -82,7 +82,15 @@ pub fn utf8_percent(s: &str) -> String {
 }
 
 #[tauri::command(async)]
-pub fn volume(action: &str) -> Result<String, String> {
+pub async fn volume(action: String) -> Result<String, String> {
+    // PowerShell-вызов ~0.5 с — в spawn_blocking, как в phone.rs:
+    // синхронное тело держало бы воркера tokio-рантайма
+    tokio::task::spawn_blocking(move || volume_blocking(&action))
+        .await
+        .map_err(|e| trf!("задача громкости: {e}", "volume task: {e}"))?
+}
+
+fn volume_blocking(action: &str) -> Result<String, String> {
     // 174 = Volume Down, 175 = Volume Up, 173 = Mute toggle
     let key = match action {
         "up" => 175,
@@ -104,7 +112,14 @@ pub fn volume(action: &str) -> Result<String, String> {
 /// стрелки — перемотка (шаг стрелки ≈ 5 секунд у YouTube и Twitch).
 /// Клавиши получит то окно, что сейчас в фокусе — сам АРТУС ничего не ищет.
 #[tauri::command(async)]
-pub fn media_key(action: &str, count: u32) -> Result<String, String> {
+pub async fn media_key(action: String, count: u32) -> Result<String, String> {
+    // до 240 клавиш с sleep'ами — заведомо блокирующий путь
+    tokio::task::spawn_blocking(move || media_key_blocking(&action, count))
+        .await
+        .map_err(|e| trf!("задача медиа-клавиш: {e}", "media key task: {e}"))?
+}
+
+fn media_key_blocking(action: &str, count: u32) -> Result<String, String> {
     let (key, label): (String, String) = match action {
         "pause" | "resume" => (" ".to_string(), if action == "pause" { tr!("Пауза", "Paused") } else { tr!("Продолжаю", "Resuming") }),
         "forward" => ("{RIGHT}".to_string(), tr!("Мотаю вперёд", "Skipping forward")),
@@ -211,7 +226,14 @@ public class Vol {
 
 /// Текущая громкость основного устройства вывода, 0–100.
 #[tauri::command(async)]
-pub fn volume_get() -> Result<u32, String> {
+pub async fn volume_get() -> Result<u32, String> {
+    // VOL_CS компилируется PowerShell'ом (~0.5 с) на каждый вызов
+    tokio::task::spawn_blocking(volume_get_blocking)
+        .await
+        .map_err(|e| trf!("задача громкости: {e}", "volume task: {e}"))?
+}
+
+fn volume_get_blocking() -> Result<u32, String> {
     let out = ps(&format!("{VOL_CS}[Vol]::Get()"))?;
     out.parse::<f64>()
         .map(|v| v.round() as u32)
@@ -220,7 +242,13 @@ pub fn volume_get() -> Result<u32, String> {
 
 /// Установить громкость точно (0–100).
 #[tauri::command(async)]
-pub fn volume_set(level: u32) -> Result<String, String> {
+pub async fn volume_set(level: u32) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || volume_set_blocking(level))
+        .await
+        .map_err(|e| trf!("задача громкости: {e}", "volume task: {e}"))?
+}
+
+fn volume_set_blocking(level: u32) -> Result<String, String> {
     let level = level.clamp(0, 100);
     ps(&format!("{VOL_CS}[Vol]::Set({level})"))?;
     Ok(trf!("Громкость: {level}%", "Volume: {level}%"))
@@ -228,15 +256,27 @@ pub fn volume_set(level: u32) -> Result<String, String> {
 
 /// Изменить громкость относительно текущей (−100..100).
 #[tauri::command(async)]
-pub fn volume_delta(delta: i32) -> Result<String, String> {
-    let cur = volume_get()? as i32;
+pub async fn volume_delta(delta: i32) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || volume_delta_blocking(delta))
+        .await
+        .map_err(|e| trf!("задача громкости: {e}", "volume task: {e}"))?
+}
+
+fn volume_delta_blocking(delta: i32) -> Result<String, String> {
+    let cur = volume_get_blocking()? as i32;
     let target = (cur + delta).clamp(0, 100);
-    volume_set(target as u32)?;
+    volume_set_blocking(target as u32)?;
     Ok(trf!("Громкость {cur}% → {target}%", "Volume {cur}% → {target}%"))
 }
 
 #[tauri::command(async)]
-pub fn brightness(level: u32) -> Result<String, String> {
+pub async fn brightness(level: u32) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || brightness_blocking(level))
+        .await
+        .map_err(|e| trf!("задача яркости: {e}", "brightness task: {e}"))?
+}
+
+fn brightness_blocking(level: u32) -> Result<String, String> {
     let level = level.clamp(0, 100);
     ps(&format!(
         "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{level})"
@@ -278,16 +318,25 @@ pub fn screenshot(app: tauri::AppHandle) -> Result<String, String> {
 /// Языки: ru → en-US → языки профиля. Пустой текст = на экране нет текста
 /// (картинка/видео) — фронт отвечает честно.
 #[tauri::command(async)]
-pub fn ocr_screen(app: tauri::AppHandle) -> Result<String, String> {
-    let path = capture_png(&app)?;
-    ocr_file(&path)
+pub async fn ocr_screen(app: tauri::AppHandle) -> Result<String, String> {
+    // скриншот + OCR — два PowerShell-процесса подряд: spawn_blocking
+    tokio::task::spawn_blocking(move || {
+        let path = capture_png(&app)?;
+        ocr_file(&path)
+    })
+    .await
+    .map_err(|e| trf!("задача OCR: {e}", "OCR task: {e}"))?
 }
 
 /// OCR экрана с координатами слов (этап 27: клик по надписи).
 #[tauri::command(async)]
-pub fn ocr_screen_words(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    let path = capture_png(&app)?;
-    ocr_file_words(&path)
+pub async fn ocr_screen_words(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let path = capture_png(&app)?;
+        ocr_file_words(&path)
+    })
+    .await
+    .map_err(|e| trf!("задача OCR: {e}", "OCR task: {e}"))?
 }
 
 /// OCR произвольного файла-картинки (этап 26: RAG по сканам/скриншотам).
@@ -365,7 +414,14 @@ fn chrono_like_now() -> String {
 }
 
 #[tauri::command(async)]
-pub fn list_processes() -> Result<Vec<ProcessInfo>, String> {
+pub async fn list_processes() -> Result<Vec<ProcessInfo>, String> {
+    // tasklist на нагруженной машине — секунды: spawn_blocking
+    tokio::task::spawn_blocking(list_processes_blocking)
+        .await
+        .map_err(|e| trf!("задача списка процессов: {e}", "process list task: {e}"))?
+}
+
+fn list_processes_blocking() -> Result<Vec<ProcessInfo>, String> {
     let out = std::process::Command::new("tasklist")
         .args(["/FO", "CSV", "/NH"])
         .creation_flags(0x08000000)

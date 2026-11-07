@@ -26,8 +26,9 @@ function pickVoice(lang = "ru"): SpeechSynthesisVoice | null {
   );
 }
 
-/** ISO-код системного голоса по англ. имени языка (этап 32). */
-const LANG_CODES: Record<string, string> = {
+/** ISO-код системного голоса по англ. имени языка (этап 32).
+ *  Единая мапа: используется и синтезом, и распознаванием (stt.ts). */
+export const LANG_CODES: Record<string, string> = {
   English: "en", German: "de", French: "fr", Spanish: "es", Italian: "it",
   Chinese: "zh", Japanese: "ja", Korean: "ko", Turkish: "tr", Ukrainian: "uk",
   Polish: "pl", Portuguese: "pt", Czech: "cs", Arabic: "ar", Hindi: "hi",
@@ -126,7 +127,18 @@ async function playDataUrl(dataUrl: string, volume: number, my: number): Promise
     setState("speaking");
     ttsLog(`Озвучка: вывод WAV через WASAPI, громкость ${volume.toFixed(2)}`, true, "tts:play");
     try {
-      await invoke("play_wav_data", { dataUrl, volume });
+      // Таймаут обязателен (как у прочих уровней озвучки): зависшее WASAPI-
+      // воспроизведение не отпускало micPauseRelease — микрофон оставался
+      // заглушённым, а статус «отвечаю» висел до конца сеанса
+      await withTimeout(
+        invoke("play_wav_data", { dataUrl, volume }),
+        5 * 60_000,
+        L("воспроизведение не завершилось за 5 минут", "playback did not finish within 5 minutes"),
+      );
+    } catch (e) {
+      // страховка: гасим возможно живущий sink, чтобы микрофон точно отпустило
+      void invoke("stop_wav").catch(() => {});
+      throw e;
     } finally {
       ttsLog("Озвучка: воспроизведение закончилось", true, "tts:play");
       // завершение УСТАРЕВшей озвучки не сбрасывает статус новой
@@ -265,9 +277,12 @@ function splitForSpeech(text: string, maxChars = 450, maxTotal = 8000): string[]
 
 /** Синтез одной части цепочкой движков: silero → piper → edge → системный.
  *  Каждый уровень ограничен по времени: зависший движок передаёт эстафету следующему,
- *  иначе микрофон остался бы заглушенным навсегда. */
+ *  иначе микрофон остался бы заглушенным навсегда. Цепочка НЕ зависит от ttsMode:
+ *  выбранный режим определяет первый уровень, а упавший/отсутствующий всегда
+ *  передаёт эстафету следующему (раньше silero-режим перескакивал сразу в системный,
+ *  минуя piper и edge — вопреки докстрингу и пайплайну AGENTS.md). */
 async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Promise<string | null> {
-  if (s.ttsMode === "piper" || s.ttsMode === "silero") {
+  if (s.ttsMode === "silero" || s.ttsMode === "piper") {
     try {
       return await withTimeout(
         invoke<string>("silero_speak", { text, speaker: s.sileroVoice }),
@@ -278,7 +293,7 @@ async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Pro
       // Silero не установлен или завис — пробуем Piper
     }
   }
-  if (s.ttsMode === "piper") {
+  if (s.ttsMode === "piper" || s.ttsMode === "silero") {
     try {
       return await withTimeout(
         invoke<string>("piper_speak", { text, voice: s.piperVoice, rate: s.speechRate }),
@@ -289,7 +304,7 @@ async function synthChain(text: string, s: ReturnType<typeof loadSettings>): Pro
       // Piper недоступен — пробуем Edge
     }
   }
-  if (s.ttsMode === "piper" || s.ttsMode === "edge") {
+  if (s.ttsMode === "piper" || s.ttsMode === "edge" || s.ttsMode === "silero") {
     try {
       return await withTimeout(
         invoke<string>("tts_speak", { text, rate: s.speechRate }),
@@ -317,6 +332,10 @@ const MONTHS_SPACE_RE = new RegExp(`(\\d{1,2})\\s+(${MONTHS_ALT})(?![а-яё])`,
  * остаётся как есть.
  */
 function speechNormalize(t: string): string {
+  // Русская нормализация («5:30» → «5 час 30 минут», месяцы, годы) применяется
+  // ТОЛЬКО к тексту с кириллицей: в англоязычной озвучке она вставляла
+  // русские слова («21 час 00 минут» вместо "9 pm")
+  if (!/[а-яё]/i.test(t)) return t;
   return t
     // время 21:00 → «21 час 00 минут». Контекст счёта («выиграл 2:10»)
     // не превращаем в «2 час 10 минут» — там оставляем «2 10,»

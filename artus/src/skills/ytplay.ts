@@ -41,7 +41,9 @@ async function play(
       skip > 0 ? L("Включаю следующий", "Playing the next one") : L("Включаю", "Playing"),
     );
   } catch (e) {
-    const done = String(e).includes("больше нечего");
+    // [no-more] — стабильный код бэкенда (плейлист кончился); подстрока — фолбэк
+    const raw = String(e);
+    const done = raw.includes("[no-more]") || /больше нечего|nothing more to play/.test(raw);
     if (skip > 0 || done) {
       // «следующий» иссяк — дальше листать нечего, поиск не открываем
       ctx.reply(L("Это был последний — больше не нашёл по запросу «" + play.query + "».", "That was the last one — nothing more found for «" + play.query + "»."), "");

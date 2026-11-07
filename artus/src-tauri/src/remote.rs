@@ -31,6 +31,10 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static PORT: AtomicU16 = AtomicU16::new(0);
 static TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static TASKS: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
+// Живые соединения (страница + WS): remote_stop закрывает не только
+// accept-цикл, но и их — иначе простаивающий телефон держал WS вечно
+// (цикл выхода видел флаг только при очередном сообщении).
+static CONNS: Mutex<Vec<tokio::task::JoinHandle<()>>> = Mutex::new(Vec::new());
 static TLS_ACCEPTOR: Mutex<Option<tokio_rustls::TlsAcceptor>> = Mutex::new(None);
 
 /// Приёмник аудио: stt.rs кладёт сюда sender активного wake-движка.
@@ -62,6 +66,12 @@ fn token_matches(query: &str, expected: &str) -> bool {
 fn stop_tasks() {
     if let Ok(mut t) = TASKS.lock() {
         if let Some(h) = t.take() {
+            h.abort();
+        }
+    }
+    // закрываем и все живые соединения, а не только accept-цикл
+    if let Ok(mut c) = CONNS.lock() {
+        for h in c.drain(..) {
             h.abort();
         }
     }
@@ -118,7 +128,13 @@ fn tls_acceptor(app: &tauri::AppHandle) -> Result<tokio_rustls::TlsAcceptor, Str
 
 #[tauri::command]
 pub async fn remote_start(app: tauri::AppHandle) -> Result<Value, String> {
-    if RUNNING.load(Ordering::Relaxed) {
+    // CAS вместо чека-потом-действия: два параллельных remote_start могли
+    // устроить так, что второй прибивал handle первого через stop_tasks(),
+    // а сам падал на bind — пульт «запущен», но accept-цикла нет.
+    if RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
         return Ok(remote_status_inner());
     }
     // на случай осиротевших слушателей прошлого запуска
@@ -127,11 +143,22 @@ pub async fn remote_start(app: tauri::AppHandle) -> Result<Value, String> {
     let token: String = (0..4).map(|_| format!("{:08x}", rand::random::<u32>())).collect();
     let port = 8787u16;
 
-    // сертификат готовим ДО открытия порта: при ошибке ничего не открывается
-    let acceptor = tls_acceptor(&app)?;
-    let listener = TcpListener::bind(("0.0.0.0", port))
-        .await
-        .map_err(|e| trf!("не занять порт {port}: {e}", "could not bind port {port}: {e}"))?;
+    // сертификат готовим ДО открытия порта: при ошибке ничего не открывается.
+    // Флаг уже захвачен CAS'ом — любой ранний выход обязан его отпустить
+    let acceptor = match tls_acceptor(&app) {
+        Ok(a) => a,
+        Err(e) => {
+            RUNNING.store(false, Ordering::Relaxed);
+            return Err(e);
+        }
+    };
+    let listener = match TcpListener::bind(("0.0.0.0", port)).await {
+        Ok(l) => l,
+        Err(e) => {
+            RUNNING.store(false, Ordering::Relaxed);
+            return Err(trf!("не занять порт {port}: {e}", "could not bind port {port}: {e}"));
+        }
+    };
 
     // токен и состояние — до старта слушателя: сервер никогда не работает «без токена»
     *TOKEN.lock().map_err(|_| tr!("токен занят", "token is locked"))? = Some(token.clone());
@@ -305,7 +332,7 @@ async fn serve(listener: TcpListener, acceptor: tokio_rustls::TlsAcceptor, page:
         let acceptor = acceptor.clone();
         let page = page.clone();
         let app = app.clone();
-        tokio::spawn(async move {
+        let conn = tokio::spawn(async move {
             let Ok(mut tls) = acceptor.accept(tcp).await else {
                 return; // клиент ушёл до рукопожатия или сканирует порт
             };
@@ -323,6 +350,11 @@ async fn serve(listener: TcpListener, acceptor: tokio_rustls::TlsAcceptor, page:
                 handle_page(stream, &head, page).await;
             }
         });
+        if let Ok(mut c) = CONNS.lock() {
+            // подчищаем завершённые, чтобы реестр не рос
+            c.retain(|h| !h.is_finished());
+            c.push(conn);
+        }
     }
 }
 

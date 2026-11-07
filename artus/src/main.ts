@@ -50,13 +50,17 @@ const IS_SETTINGS =
   location.hash === "#settings";
 if (IS_SETTINGS) document.body.classList.add("settings-mode");
 
-// этап 33: окна настроек/справки перерисовывают статические тексты при смене языка
-if (IS_SETTINGS) {
-  void listen("ui-lang", () => {
-    applyStaticI18n();
+// этап 33: перерисовка статических текстов при смене языка на лету.
+// Правило AGENTS.md — переключение меняет ВСЁ затронутое сразу, поэтому
+// слушают и настройки/справка, и главное окно (подписи, чипы-подсказки)
+void listen("ui-lang", () => {
+  applyStaticI18n();
+  if (IS_SETTINGS || IS_HELP) {
     if (IS_HELP) $<HTMLElement>("helpPanel").innerHTML = helpHtml();
-  });
-}
+  } else {
+    renderSuggestions();
+  }
+});
 
 // Память позиции главного окна: перетащил → закрыл → открылось там же.
 // Сохраняем с debounce при перемещении; кривые координаты (отключённый монитор)
@@ -561,7 +565,7 @@ async function execute(intent: Intent): Promise<void> {
         const apps = await invoke<string[]>("list_apps", { offset: 0 });
         const lines = apps.map((a, i) => `${(i + 1).toString().padStart(2)}. ${a}`);
         addMsg("artus", L(`Программы ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`, `Programs ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`));
-        logChat("artus", `Показал список программ (${apps.length})`, true);
+        logChat("artus", L(`Показал список программ (${apps.length})`, `Showed the program list (${apps.length})`), true);
         speak(L(`Показал первые ${apps.length} программ`, `Showed the first ${apps.length} programs`));
       } catch (e) {
         handleAppsError(e);
@@ -578,7 +582,7 @@ async function execute(intent: Intent): Promise<void> {
           appsOffset += 80;
           const lines = apps.map((a, i) => `${(appsOffset + i + 1).toString().padStart(2)}. ${a}`);
           addMsg("artus", L(`Программы ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`, `Programs ${appsOffset + 1}–${appsOffset + apps.length}:\n\n${lines.join("\n")}`));
-          logChat("artus", `Показал следующую страницу программ (${apps.length})`, true);
+          logChat("artus", L(`Показал следующую страницу программ (${apps.length})`, `Showed the next page of programs (${apps.length})`), true);
           speak(L(`Следующие ${apps.length} программ`, `Next ${apps.length} programs`));
         }
       } catch (e) {
@@ -1093,7 +1097,7 @@ async function launchOption(idx: number): Promise<void> {
   try {
     const msg = await invoke<string>("launch_app", { kind: opt.kind, path: opt.path, name: opt.name });
     reply(msg, "ok");
-    logChat("artus", msg, true, `выбор ${idx + 1} из вариантов`);
+    logChat("artus", msg, true, L(`выбор ${idx + 1} из вариантов`, `choice ${idx + 1} of the options`));
   } catch (e) {
     reply(String(e), "error");
   } finally { typing(false); }
@@ -1322,13 +1326,17 @@ btnMic.addEventListener("pointerleave", () => {
 });
 
 $("btnTts").addEventListener("click", (e) => {
-  // кнопка 🔊 циклично переключает режим озвучки
-  settings.ttsMode = settings.ttsMode === "piper" ? "edge" : settings.ttsMode === "edge" ? "off" : "piper";
-  saveSettings(settings);
+  // кнопка 🔊 циклично переключает режим озвучки.
+  // Мутируем СВЕЖЕЕ состояние из localStorage: устаревший снимок `settings`
+  // затирал бы изменения, сделанные другими окнами/скиллами (как в setSave)
+  const fresh = loadSettings();
+  fresh.ttsMode = fresh.ttsMode === "piper" ? "edge" : fresh.ttsMode === "edge" ? "off" : "piper";
+  saveSettings(fresh);
+  settings = fresh;
   const btn = e.currentTarget as HTMLElement;
-  btn.classList.toggle("active", settings.ttsMode !== "off");
-  btn.title = L(`Озвучка: ${settings.ttsMode === "piper" ? "локальная" : settings.ttsMode === "edge" ? "Джарвис (онлайн)" : "выключена"}`, `Voice: ${settings.ttsMode === "piper" ? "local" : settings.ttsMode === "edge" ? "Jarvis (online)" : "off"}`);
-  if (settings.ttsMode === "off") stopSpeaking();
+  btn.classList.toggle("active", fresh.ttsMode !== "off");
+  btn.title = L(`Озвучка: ${fresh.ttsMode === "piper" ? "локальная" : fresh.ttsMode === "edge" ? "Джарвис (онлайн)" : "выключена"}`, `Voice: ${fresh.ttsMode === "piper" ? "local" : fresh.ttsMode === "edge" ? "Jarvis (online)" : "off"}`);
+  if (fresh.ttsMode === "off") stopSpeaking();
 });
 
 /** Заполнить форму настроек текущими значениями. */
@@ -1948,14 +1956,16 @@ function applySettingsSideEffects(): void {
       .finally(() => typing(false));
   }
   settingsPanelWasLlmOn = settings.llmMode === "on";
-  // wake word поднимется заново с новой моделью/движком
+  // wake word поднимется заново с новой моделью/движком.
+  // stop ДО start и дождавшись его: без await stop мог обработаться после start
   if (settings.wakeMode) {
-    void invoke("stt_stop").catch(() => {});
-    void invoke("stt_start", {
-      device: settings.micDevice || null,
-      model: settings.sttModel,
-      gpu: settings.sttGpu,
-    }).catch(() => {});
+    void invoke("stt_stop")
+      .catch(() => {})
+      .then(() => invoke("stt_start", {
+        device: settings.micDevice || null,
+        model: settings.sttModel,
+        gpu: settings.sttGpu,
+      }).catch(() => {}));
   }
 }
 
@@ -1970,20 +1980,28 @@ $<HTMLInputElement>("setWake").addEventListener("change", (e) => {
     saveSettings(fresh);
     return;
   }
-  settings.wakeMode = on;
-  saveSettings(settings);
+  const fresh = loadSettings();
+  fresh.wakeMode = on;
+  saveSettings(fresh);
+  settings = fresh;
   if (on) {
     typing(true);
-    void invoke("stt_start", {
-      device: settings.micDevice || null,
-      model: settings.sttModel,
-      gpu: settings.sttGpu,
-    })
+    // stop ДО start и дождавшись его: иначе команды могут обработаться
+    // бэкендом в обратном порядке и движок не поднимется
+    invoke("stt_stop")
+      .catch(() => {})
+      .then(() => invoke("stt_start", {
+        device: fresh.micDevice || null,
+        model: fresh.sttModel,
+        gpu: fresh.sttGpu,
+      }))
       .then(() => reply(L("Слушаю по имени. Скажите: «Артус, который час» — и не трогайте клавиатуру.", "Listening for my name. Say: «Artus, what time is it» — and don't touch the keyboard."), "ok"))
       .catch((err) => {
         reply(String(err), "error");
-        settings.wakeMode = false;
-        saveSettings(settings);
+        const rollback = loadSettings();
+        rollback.wakeMode = false;
+        saveSettings(rollback);
+        settings = rollback;
         $<HTMLInputElement>("setWake").checked = false;
       })
       .finally(() => typing(false));
@@ -2007,7 +2025,7 @@ if (!IS_SETTINGS) {
     } else if (p.type === "bargein") {
       // перебивание: пользователь заговорил громче озвучки — замолкаем
       // и дослушиваем команду (wake-движок уже в режиме «команда»)
-      logChat("artus", "Перебивание: услышала громкую речь во время ответа — замолкаю и слушаю", true, "stt:bargein");
+      logChat("artus", L("Перебивание: услышала громкую речь во время ответа — замолкаю и слушаю", "Barge-in: heard loud speech during the reply — going quiet and listening"), true, "stt:bargein");
       stopSpeaking();
       setState("listening", 10000);
     } else if (p.type === "command" && p.text) {
@@ -2018,8 +2036,10 @@ if (!IS_SETTINGS) {
         : L("Снова слушаю по имени.", "Listening for my name again."));
     } else if (p.type === "error") {
       reply(L(`Голосовая активация: ${p.message ?? "ошибка"}`, `Wake word: ${p.message ?? "error"}`), "error");
-      settings.wakeMode = false;
-      saveSettings(settings);
+      const fresh = loadSettings();
+      fresh.wakeMode = false;
+      saveSettings(fresh);
+      settings = fresh;
       $<HTMLInputElement>("setWake").checked = false;
     }
   });
@@ -2050,18 +2070,31 @@ $("permDeny").addEventListener("click", () => {
   reply(L("Хорошо, ограничусь системными программами. Разрешение можно дать позже в настройках (⚙).", "Fine, I'll stick to system programs. You can grant permission later in settings (⚙)."));
 });
 
-// Подсказки-чипы
-const suggestions = [
-  "что ты умеешь", "запусти стим", "который час", "статус системы", "статус телефона",
-  "скриншот", "погода", "напомни через 5 минут перерыв", "процессы",
+// Подсказки-чипы — обе локали: в EN-интерфейсе русские кнопки недопустимы (AGENTS.md)
+const suggestionPairs: [string, string][] = [
+  [L("что ты умеешь", "what can you do"), "что ты умеешь|what can you do"],
+  [L("запусти стим", "launch steam"), "запусти стим|launch steam"],
+  [L("который час", "what time is it"), "который час|what time is it"],
+  [L("статус системы", "system status"), "статус системы|system status"],
+  [L("статус телефона", "phone status"), "статус телефона|phone status"],
+  [L("скриншот", "screenshot"), "скриншот|screenshot"],
+  [L("погода", "weather"), "погода|weather"],
+  [L("напомни через 5 минут перерыв", "remind me in 5 minutes — break"), "напомни через 5 минут перерыв|remind me in 5 minutes break"],
+  [L("процессы", "processes"), "процессы|processes"],
 ];
 const sugg = $("suggestions");
-for (const s of suggestions) {
-  const b = document.createElement("button");
-  b.textContent = s;
-  b.addEventListener("click", () => handleUserTextQueued(s));
-  sugg.appendChild(b);
+function renderSuggestions(): void {
+  sugg.innerHTML = "";
+  for (const [label, phrase] of suggestionPairs) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    // в команду уходит фраза НА ЯЗЫКЕ ИНТЕРФЕЙСА (матчеры обеих локалей её знают)
+    const cmd = phrase.split("|")[getLang() === "en" ? 1 : 0];
+    b.addEventListener("click", () => handleUserTextQueued(cmd));
+    sugg.appendChild(b);
+  }
 }
+renderSuggestions();
 
 // Напоминания: озвучивает и показывает только главное окно
 // (setReminderHandler сам игнорирует окно настроек, но и не регистрируем зря)
@@ -2102,21 +2135,17 @@ applyStaticI18n(); // этап 33: статические подписи ⚙ н�
 if (!IS_SETTINGS) {
   // Приветствие по времени суток (и голосом, если озвучка включена) — этап 33: L()
   const hour = new Date().getHours();
-  const hello = getLang() === "en"
-    ? (hour >= 5 && hour < 12 ? "Good morning" :
-       hour >= 12 && hour < 17 ? "Good afternoon" :
-       hour >= 17 && hour < 22 ? "Good evening" : "Good night")
-    : (hour >= 5 && hour < 12 ? "Доброе утро" :
-       hour >= 12 && hour < 17 ? "Добрый день" :
-       hour >= 17 && hour < 22 ? "Добрый вечер" : "Доброй ночи");
-  if (getLang() === "en") {
-    addMsg("artus", `${hello}. The chat is hidden — say «show the chat». Voice control: «Artus, …» or Ctrl+Alt+D.`);
-    setTimeout(() => void speak(`${hello}. All systems are up.`), 2500);
-  } else {
-    addMsg("artus", `${hello}. Чат скрыт — скажите «покажи свой чат». Управление голосом: «Артус, …» или Ctrl+Alt+D.`);
-    // даём движкам озвучки пару секунд подняться (Silero стартует дольше всех)
-    setTimeout(() => void speak(`${hello}. Все системы в норме.`), 2500);
-  }
+  const hello =
+    hour >= 5 && hour < 12 ? L("Доброе утро", "Good morning") :
+    hour >= 12 && hour < 17 ? L("Добрый день", "Good afternoon") :
+    hour >= 17 && hour < 22 ? L("Добрый вечер", "Good evening") :
+    L("Доброй ночи", "Good night");
+  addMsg("artus", L(
+    `${hello}. Чат скрыт — скажите «покажи свой чат». Управление голосом: «Артус, …» или Ctrl+Alt+D.`,
+    `${hello}. The chat is hidden — say «show the chat». Voice control: «Artus, …» or Ctrl+Alt+D.`,
+  ));
+  // даём движкам озвучки пару секунд подняться (Silero стартует дольше всех)
+  setTimeout(() => void speak(L(`${hello}. Все системы в норме.`, `${hello}. All systems are up.`)), 2500);
   void checkPermissionOnBoot();
 
   // Wake word включён в прошлый раз — поднимаем прослушивание сразу

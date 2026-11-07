@@ -524,6 +524,11 @@ export async function checkLlmReadiness(model: string): Promise<string> {
 interface BuiltinStatus { engine: boolean; model: boolean; running: boolean }
 type LlmEvent = { type: string; stage?: string; got?: number; total?: number };
 
+// Параллельные вызовы ensureLlmReady (автозапуск после сохранения настроек +
+// фраза пользователя) запускали два llm_prepare сразу — двойное скачивание и
+// двойной подъём сервера. In-flight подготовка дедуплицируется по движку+модели.
+const preparing = new Map<string, Promise<void>>();
+
 function fmtMb(n: number): string {
   return `${(n / 1_048_576).toFixed(0)} МБ`;
 }
@@ -564,12 +569,19 @@ export async function ensureLlmReady(
   });
   try {
     // llm_prepare может качать 2+ ГБ: даём 20 минут, но не вечно — зависшая
-    // подготовка держала бы фразу и всю очередь обработки
-    await withTimeout(
-      invoke<BuiltinStatus>("llm_prepare", { model }),
-      20 * 60_000,
-      L("Подготовка умного режима не завершилась за 20 минут. Проверьте интернет и попробуйте ещё раз.", "Smart-mode preparation didn't finish in 20 minutes. Check your connection and try again."),
-    );
+    // подготовка держала бы фразу и всю очередь обработки.
+    // Повторный вызов той же модели подключается к уже идущей подготовке.
+    const key = `${engine}|${model}`;
+    const existing = preparing.get(key);
+    const prep =
+      existing ??
+      withTimeout(
+        invoke<BuiltinStatus>("llm_prepare", { model }).then(() => undefined),
+        20 * 60_000,
+        L("Подготовка умного режима не завершилась за 20 минут. Проверьте интернет и попробуйте ещё раз.", "Smart-mode preparation didn't finish in 20 minutes. Check your connection and try again."),
+      ).finally(() => preparing.delete(key));
+    if (!existing) preparing.set(key, prep);
+    await prep;
   } finally {
     off();
   }

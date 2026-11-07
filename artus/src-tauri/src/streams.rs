@@ -57,8 +57,20 @@ fn twitch_app_token(client_id: &str, client_secret: &str) -> Result<String, Stri
 }
 
 /// Кто из перечисленных каналов Twitch сейчас в эфире (батч, до 100 логинов).
+/// ureq блокирующий (до 20 с) — тело в spawn_blocking, как в phone.rs:
+/// синхронное тело держало бы воркера tokio-рантайма.
 #[tauri::command(async)]
-pub fn twitch_streams(
+pub async fn twitch_streams(
+    client_id: String,
+    client_secret: String,
+    logins: Vec<String>,
+) -> Result<Vec<StreamItem>, String> {
+    tokio::task::spawn_blocking(move || twitch_streams_blocking(client_id, client_secret, logins))
+        .await
+        .map_err(|e| trf!("задача опроса Twitch: {e}", "Twitch poll task: {e}"))?
+}
+
+fn twitch_streams_blocking(
     client_id: String,
     client_secret: String,
     logins: Vec<String>,
@@ -115,8 +127,15 @@ fn urlencode(s: &str) -> String {
 
 /// Кто из каналов YouTube сейчас в эфире. Адрес: UC…-ID или @handle / кастомный путь.
 /// Трюк: /live-страница живого канала редиректит на watch?v=<id>; у офлайн-канала — нет.
+/// Серия блокирующих запросов (до 20 с × каналов) — в spawn_blocking, как twitch.
 #[tauri::command(async)]
-pub fn youtube_live(channels: Vec<String>) -> Result<Vec<StreamItem>, String> {
+pub async fn youtube_live(channels: Vec<String>) -> Result<Vec<StreamItem>, String> {
+    tokio::task::spawn_blocking(move || youtube_live_blocking(channels))
+        .await
+        .map_err(|e| trf!("задача опроса YouTube: {e}", "YouTube poll task: {e}"))?
+}
+
+fn youtube_live_blocking(channels: Vec<String>) -> Result<Vec<StreamItem>, String> {
     let mut out = Vec::new();
     for ch in channels {
         let ch = ch.trim().trim_end_matches('/').to_string();
@@ -143,10 +162,10 @@ pub fn youtube_live(channels: Vec<String>) -> Result<Vec<StreamItem>, String> {
             Ok(r) => r,
             Err(ureq::Error::Status(404, _)) => continue, // канала нет — пропускаем молча
             Err(e) => {
-                return Err(trf!(
-                    "YouTube ({ch}): {e}",
-                    "YouTube ({ch}): {e}"
-                ));
+                // один упавший канал не должен убивать весь опрос:
+                // остальные каналы всё равно проверены — логируем и идём дальше
+                eprintln!("youtube_live({ch}): {e}");
+                continue;
             }
         };
         // финальный URL после редиректов: watch?v=<id> = в эфире

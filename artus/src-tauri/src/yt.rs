@@ -67,7 +67,8 @@ fn yt_play_blocking(query: &str, skip: u32) -> Result<String, String> {
     let videos = collect_videos(&html);
     let (id, title) = videos
         .get(skip as usize)
-        .ok_or_else(|| tr!("по этому запросу больше нечего включать", "nothing more to play for this query"))?;
+        // [no-more] — код для фронта (playlist кончился)
+        .ok_or_else(|| format!("[no-more] {}", tr!("по этому запросу больше нечего включать", "nothing more to play for this query")))?;
     let watch = format!("https://www.youtube.com/watch?v={id}");
     std::process::Command::new("cmd")
         .args(["/C", "start", "", &watch])
@@ -106,7 +107,7 @@ fn first_twitch_channel(query: &str, skip: u32) -> Result<(String, String), Stri
         .ok_or_else(|| tr!("twitch вернул неожиданный ответ", "twitch returned an unexpected response"))?;
     let first = items
         .get(skip as usize)
-        .ok_or_else(|| tr!("на twitch больше нечего включать", "nothing more to play on twitch"))?;
+        .ok_or_else(|| format!("[no-more] {}", tr!("на twitch больше нечего включать", "nothing more to play on twitch")))?;
     let login = first["login"].as_str().ok_or_else(|| tr!("у канала нет логина", "the channel has no login"))?;
     let name = first["displayName"].as_str().unwrap_or(login);
     Ok((login.to_string(), name.to_string()))
