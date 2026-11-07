@@ -93,11 +93,6 @@ artus/
 - Пульт с телефона работает по HTTPS с само-подписанным сертификатом и доступом
   только по 128-битному токену.
 
-## 🧭 Правила разработки
-
-Правила проекта (двуязычность ru|en, единый источник справки, граница
-Rust↔TS, приёмка перед коммитом) — в [AGENTS.md](AGENTS.md).
-
 ---
 
 # ARTUS — personal voice assistant for Windows (English)
@@ -158,7 +153,3 @@ Secrets live in Windows DPAPI storage (`src-tauri/src/secrets.rs`) — never in
 localStorage or logs. Speech recognition and synthesis are local by default;
 online services are opt-in. The phone remote uses HTTPS with a self-signed
 certificate and a 128-bit token.
-
-See [AGENTS.md](AGENTS.md) for the project's development rules (ru|en
-bilingual texts, single help source, Rust↔TS boundary, acceptance before
-commit).
