@@ -11,6 +11,7 @@ import { CORE_ACTIONS } from "./brain";
 import { loadSettings, type Settings } from "./settings";
 import { getLang, L } from "./i18n";
 import { skillActions, skillPromptBlocks, skillTools } from "./skills/registry";
+import { withTimeout } from "./util";
 
 export interface OllamaStatus {
   server_up: boolean;
@@ -474,16 +475,6 @@ async function appNamesBlock(): Promise<string> {
   );
 }
 
-/** Ограничение времени ожидания промиса — зависший движок не должен блокировать обработку фраз. */
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = window.setTimeout(() => reject(new Error(label)), ms);
-    p.then(
-      (v) => { window.clearTimeout(t); resolve(v); },
-      (e) => { window.clearTimeout(t); reject(e); },
-    );
-  });
-}
 
 /**
  * Спросить модель. Бросает исключение с готовым текстом ошибки для чата.

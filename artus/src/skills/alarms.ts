@@ -36,6 +36,7 @@ function loadRepeats(): RepeatReminder[] {
 function saveRepeats(r: RepeatReminder[]): void { localStorage.setItem(REPEAT_KEY, JSON.stringify(r)); }
 
 let ctxRef: SkillContext | null = null;
+let tickTimer: number | null = null;
 let lastMinuteChecked = -1;
 
 function hhmm(h: number, m: number): string {
@@ -366,7 +367,10 @@ export const skill: Skill = {
 
   init(ctx: SkillContext): void {
     ctxRef = ctx;
-    window.setInterval(tick, 20_000);
+    // guard + хранение id: повторный init (HMR) плодил параллельные тики —
+    // будильники звенели дважды (у notifs.ts такой guard уже был)
+    if (tickTimer !== null) return;
+    tickTimer = window.setInterval(tick, 20_000);
   },
 };
 

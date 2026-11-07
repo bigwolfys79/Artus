@@ -5,6 +5,7 @@ import { setState } from "./core";
 import { artusVoice } from "./gender";
 import { dayToOrdinalNeuter, yearToRuGen } from "./ru-speech";
 import { L } from "./i18n";
+import { withTimeout } from "./util";
 
 // Вспомогательные окна (настройки/справка) не озвучивают: раньше проверка
 // шла по location.hash, которого у этих окон нет — они озвучивали реплики
@@ -207,16 +208,6 @@ function micPauseForceRelease(): void {
   void invoke("stt_set_paused", { paused: false }).catch(() => {});
 }
 
-/** Ограничение времени ожидания промиса — зависший движок не должен глушить микрофон вечно. */
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = window.setTimeout(() => reject(new Error(label)), ms);
-    p.then(
-      (v) => { window.clearTimeout(t); resolve(v); },
-      (e) => { window.clearTimeout(t); reject(e); },
-    );
-  });
-}
 
 /** Токен текущей озвучки: новая команда speak() отменяет предыдущую. */
 let speakToken = 0;

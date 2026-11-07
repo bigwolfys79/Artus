@@ -16,7 +16,7 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, "е").replace(/[!.,?]+$/g, "").trim();
 }
 
-let ctxRef: SkillContext | null = null;
+let unlisten: (() => void) | null = null;
 let on = false;
 
 async function start(ctx: SkillContext): Promise<void> {
@@ -109,9 +109,11 @@ export const skill: Skill = {
     return false;
   },
 
-  /** События диктовки из Rust: статус, напечатанный текст, ошибки. */
+  /** События диктовки из Rust: статус, напечатанный текст, ошибки.
+   *  unlisten хранится и переустанавливается при повторном init (HMR/повторный
+   *  запуск): иначе слушатели накапливались — дубли сообщений в чат. */
   init(ctx: SkillContext): void {
-    ctxRef = ctx;
+    unlisten?.();
     void listen<{ type: string; message?: string; text?: string }>("dictation", (e) => {
       const p = e.payload;
       if (p.type === "started") {
@@ -134,6 +136,8 @@ export const skill: Skill = {
       } else if (p.type === "error") {
         ctx.reply(L(`Диктовка: ${p.message ?? "ошибка"}`, `Dictation: ${p.message ?? "error"}`), "error");
       }
+    }).then((off) => {
+      unlisten = off;
     });
   },
 };
@@ -141,7 +145,5 @@ export const skill: Skill = {
 export function dictationActive(): boolean {
   return on;
 }
-
-void ctxRef; // используется в init-замыкании
 
 registerSkill(skill);

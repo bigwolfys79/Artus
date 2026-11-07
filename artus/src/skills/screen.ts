@@ -17,6 +17,7 @@ import { loadSettings } from "../settings";
 import { L, getLang } from "../i18n";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
+import { withTimeout } from "../util";
 
 interface SelectedResult { text: string; restored: boolean }
 
@@ -24,16 +25,6 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, "е").trim();
 }
 
-/** Ограничение времени ожидания LLM — зависший движок не должен вешать skill. */
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = window.setTimeout(() => reject(new Error(label)), ms);
-    p.then(
-      (v) => { window.clearTimeout(t); resolve(v); },
-      (e) => { window.clearTimeout(t); reject(e); },
-    );
-  });
-}
 
 /** Вопрос локальной модели по тексту (паттерн summarize из browser.ts).
  *  export — для translator.ts (этап 24). */

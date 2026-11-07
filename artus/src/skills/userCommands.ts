@@ -5,6 +5,7 @@
  * триггеры главнее. Команды со стартовым флагом выполняются при запуске.
  */
 
+import { levenshtein as lev } from "../util";
 import type { Intent } from "../brain";
 import { CORE_ACTIONS } from "../brain";
 import { L } from "../i18n";
@@ -37,21 +38,6 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, "е").replace(/[!.,?;:]+/g, "").replace(/\s+/g, " ").trim();
 }
 
-function lev(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  if (!m || !n) return m + n;
-  let prev = Array.from({ length: n + 1 }, (_, i) => i);
-  let cur = new Array<number>(n + 1);
-  for (let i = 1; i <= m; i++) {
-    cur[0] = i;
-    for (let j = 1; j <= n; j++) {
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    [prev, cur] = [cur, prev];
-  }
-  return prev[n];
-}
 
 /** Известное действие? (ядро + модули) */
 function knownAction(a: string): boolean {

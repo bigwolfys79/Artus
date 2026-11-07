@@ -13,7 +13,7 @@ import type { Skill, SkillContext } from "./types";
 
 interface RemoteStatus { running: boolean; url: string; url_with_token: string }
 
-let ctxRef: SkillContext | null = null;
+let unlisten: (() => void) | null = null;
 
 async function start(ctx: SkillContext): Promise<void> {
   try {
@@ -119,15 +119,16 @@ export const skill: Skill = {
   },
 
   init(ctx: SkillContext): void {
-    ctxRef = ctx;
+    // при повторном init отписываемся — иначе дубли строк в журнал
+    unlisten?.();
     void listen<{ type: string; text?: string }>("remote", (e) => {
       if (e.payload.type === "log" && e.payload.text) {
         ctx.logChat("artus", e.payload.text, true, "пульт");
       }
+    }).then((off) => {
+      unlisten = off;
     });
   },
 };
-
-void ctxRef;
 
 registerSkill(skill);

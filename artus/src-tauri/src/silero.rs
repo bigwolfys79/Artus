@@ -188,9 +188,16 @@ pub fn speak(app: &tauri::AppHandle, text: &str, speaker: &str) -> Result<String
     }
     let resp = result?;
     if !resp.ok {
+        let _ = std::fs::remove_file(&out); // мусор после сбоя не оставляем в appdata
         return Err(format!("silero: {}", resp.error));
     }
-    let wav = std::fs::read(&out).map_err(|e| format!("silero wav: {e}"))?;
+    let wav = match std::fs::read(&out) {
+        Ok(w) => w,
+        Err(e) => {
+            let _ = std::fs::remove_file(&out);
+            return Err(format!("silero wav: {e}"));
+        }
+    };
     let _ = std::fs::remove_file(&out); // temp-файл: не оставляем в appdata
     let b64 = base64::engine::general_purpose::STANDARD.encode(&wav);
     Ok(format!("data:audio/wav;base64,{b64}"))

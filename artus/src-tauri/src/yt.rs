@@ -7,6 +7,7 @@
 use crate::util::CreationFlags;
 use crate::{tr, trf};
 use serde_json::json;
+use std::io::Read;
 use std::time::Duration;
 
 fn urlencode(s: &str) -> String {
@@ -63,7 +64,14 @@ fn yt_play_blocking(query: &str, skip: u32) -> Result<String, String> {
         .timeout(Duration::from_secs(20))
         .call()
         .map_err(|e| trf!("youtube не ответил: {e}", "youtube did not respond: {e}"))?;
-    let html = resp.into_string().map_err(|e| trf!("ответ youtube: {e}", "youtube response: {e}"))?;
+    // лимит чтения: страница-агрегат YouTube может быть огромной — 10 МБ хватит
+    // с запасом (в web.rs так же), без take() читаем всё тело в память
+    let mut reader = resp.into_reader().take(10 * 1024 * 1024);
+    let mut html_bytes = Vec::new();
+    reader
+        .read_to_end(&mut html_bytes)
+        .map_err(|e| trf!("ответ youtube: {e}", "youtube response: {e}"))?;
+    let html = String::from_utf8_lossy(&html_bytes).to_string();
     let videos = collect_videos(&html);
     let (id, title) = videos
         .get(skip as usize)
@@ -118,6 +126,11 @@ fn first_twitch_channel(query: &str, skip: u32) -> Result<(String, String), Stri
 pub async fn twitch_play(query: String, skip: Option<u32>) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let (login, name) = first_twitch_channel(&query, skip.unwrap_or(0))?;
+        // login приходит из внешнего GQL-ответа: без валидации злонамеренный
+        // или битый ответ мог бы вставить метасимволы cmd в URL
+        if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(tr!("twitch вернул некорректный логин канала", "twitch returned an invalid channel login"));
+        }
         let url = format!("https://www.twitch.tv/{login}");
         std::process::Command::new("cmd")
             .args(["/C", "start", "", &url])

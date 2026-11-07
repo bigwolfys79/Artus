@@ -16,6 +16,7 @@ import { L, getLang } from "../i18n";
 import { loadSettings } from "../settings";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
+import { withTimeout } from "../util";
 
 interface PageData { title: string; url: string; text: string; truncated: boolean }
 
@@ -105,16 +106,6 @@ export async function summarize(text: string, phrase: string): Promise<string> {
   return dec.text ?? "";
 }
 
-/** Ограничение времени ожидания промиса — зависший движок не должен блокировать команду. */
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = window.setTimeout(() => reject(new Error(label)), ms);
-    p.then(
-      (v) => { window.clearTimeout(t); resolve(v); },
-      (e) => { window.clearTimeout(t); reject(e); },
-    );
-  });
-}
 
 // экспорт — для тестов match() (vitest, без Tauri)
 export const skill: Skill = {

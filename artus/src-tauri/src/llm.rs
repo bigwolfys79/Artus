@@ -417,13 +417,16 @@ fn prepare_blocking(app: &AppHandle, model_id: &str) -> Result<Value, String> {
             // пути в PS-строку подставляются в одинарных кавычках — экранируем '
             // (путь с апострофом — например, пользователь O'Brien — рвал скрипт)
             let psq = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
-            ps(&format!(
+            let unpack = ps(&format!(
                 "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
                 psq(&zip),
                 psq(&dir)
-            ))?;
-            locate_server_exe(app, "cpu").map_err(|e| trf!("после распаковки: {e}", "after unpacking: {e}"))?;
+            ));
+            // zip (24 МБ) удаляем при ЛЮБОМ исходе: раньше оставался при сбое
+            // распаковки и копился в appdata после каждой попытки
+            let located = unpack.and_then(|_| locate_server_exe(app, "cpu").map_err(|e| trf!("после распаковки: {e}", "after unpacking: {e}")));
             let _ = std::fs::remove_file(&zip);
+            located?;
         }
 
         let gguf = dir.join(&model.file);

@@ -212,8 +212,12 @@ fn docs_reindex_blocking(app: &tauri::AppHandle) -> Result<Value, String> {
         .flush()
         .map_err(|e| trf!("не записать индекс: {e}", "failed to write the index: {e}"))?;
     drop(writer);
-    // атомарная замена старого индекса на новый
-    std::fs::rename(&tmp_path, index_path(app)).map_err(|e| trf!("не заменить индекс: {e}", "failed to replace the index: {e}"))?;
+    // атомарная замена старого индекса на новый; .part при сбое удаляем —
+    // иначе файл-заготовка копился в appdata после каждой неудачной попытки
+    std::fs::rename(&tmp_path, index_path(app)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        trf!("не заменить индекс: {e}", "failed to replace the index: {e}")
+    })?;
     let chunks: usize = docs.iter().filter_map(|d| d["chunks"].as_u64()).map(|c| c as usize).sum();
     Ok(json!({ "files": docs, "chunks": chunks }))
 }
