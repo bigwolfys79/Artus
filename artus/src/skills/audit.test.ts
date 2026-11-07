@@ -224,6 +224,23 @@ describe("аудит: findFile — имя в конце фразы", () => {
 
 // ── 6. util: withTimeout / levenshtein ──────────────────────────────────────
 
+describe("аудит: дефолты хоткеев в settings", () => {
+  it("все пять хоткеев имеют дефолты в едином формате ctrl+alt+x", async () => {
+    const { loadSettings } = await import("../settings");
+    const s = loadSettings();
+    const ids = ["hotkeyWindow", "hotkeyMute", "hotkeyDictation", "hotkeySettings", "hotkeyChat"] as const;
+    for (const id of ids) {
+      expect(s[id]).toMatch(/^(ctrl|alt|shift|super|cmd|control\+alt\+[a-z0-9]+|[a-z]+\+[a-z0-9]+)+$/);
+      expect(s[id]).toContain("+");
+    }
+    expect(s.hotkeyWindow).toBe("ctrl+alt+a");
+    expect(s.hotkeyMute).toBe("ctrl+alt+m");
+    expect(s.hotkeyDictation).toBe("ctrl+alt+d");
+    expect(s.hotkeySettings).toBe("ctrl+alt+s");
+    expect(s.hotkeyChat).toBe("ctrl+alt+q");
+  });
+});
+
 describe("аудит: util.ts (единые withTimeout/levenshtein)", () => {
   it("withTimeout отклоняется по истечении ms", async () => {
     vi.useFakeTimers();

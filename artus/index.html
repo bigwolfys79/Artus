@@ -205,12 +205,35 @@
               <p class="hint">Модель распознавания скачается автоматически при сохранении, если её нет. Отсутствующая модель CUDA-режима откатится на процессор.</p>
               <label class="check">
                 <input id="setWake" type="checkbox" /> Голосовая активация «Артус, …»
-                (постоянное прослушивание; пауза — Ctrl+Alt+M)
+                (постоянное прослушивание; пауза — хоткей мьюта, по умолчанию Ctrl+Alt+M)
               </label>
               <label class="check">
                 <input id="setBargeIn" type="checkbox" /> Перебивание голосом: громко
                 скажите во время ответа — АРТУС замолчит и дослушает команду
               </label>
+            </div>
+          </details>
+
+          <details class="setGroup" data-group="hotkeys">
+            <summary>⌨ Горячие клавиши</summary>
+            <div class="setBody">
+              <p class="hint">Кликните по полю и нажмите новое сочетание (Ctrl/Alt/Shift + клавиша). Очистите поле и нажмите Enter, чтобы выключить хоткей. Работают из любого окна системы.</p>
+              <label>Показать/скрыть окно АРТУС
+                <input id="setHkWindow" class="hk" readonly />
+              </label>
+              <label>Приватный мьют (перестать слушать)
+                <input id="setHkMute" class="hk" readonly />
+              </label>
+              <label>Диктовка вкл/выкл
+                <input id="setHkDictation" class="hk" readonly />
+              </label>
+              <label>Открыть настройки (⚙)
+                <input id="setHkSettings" class="hk" readonly />
+              </label>
+              <label>Показать/скрыть чат
+                <input id="setHkChat" class="hk" readonly />
+              </label>
+              <p class="hint">Если сочетание занято другой программой — выберите свободное: конфликт честно показывается при сохранении.</p>
             </div>
           </details>
 

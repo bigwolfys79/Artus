@@ -49,6 +49,16 @@ export function L(ru: string, en: string): string {
 // index.html обязана иметь перевод (правило двуязычности из AGENTS.md)
 export const STATIC_EN: Record<string, string> = {
   "API-ключ для распознавания": "API key for speech recognition",
+  // хоткеи (единый реестр src-tauri/src/hotkeys.rs)
+  "Кликните по полю и нажмите новое сочетание (Ctrl/Alt/Shift + клавиша). Очистите поле и нажмите Enter, чтобы выключить хоткей. Работают из любого окна системы.":
+    "Click a field and press the new combination (Ctrl/Alt/Shift + a key). Clear the field and press Enter to turn the hotkey off. They work from any window in the system.",
+  "Показать/скрыть окно АРТУС": "Show/hide the ARTUS window",
+  "Приватный мьют (перестать слушать)": "Private mute (stop listening)",
+  "Диктовка вкл/выкл": "Dictation on/off",
+  "Открыть настройки (⚙)": "Open settings (⚙)",
+  "Показать/скрыть чат": "Show/hide the chat",
+  "Если сочетание занято другой программой — выберите свободное: конфликт честно показывается при сохранении.":
+    "If a combination is taken by another program, pick a free one: the conflict is reported honestly on save.",
   "Голос ответов": "Answer voice",
   "Голос Силеро": "Silero voice",
   "Тембр локального голоса (Piper)": "Local voice (Piper)",
@@ -91,8 +101,8 @@ export const STATIC_EN: Record<string, string> = {
   "🏠 Умный дом (Home Assistant)": "🏠 Smart home (Home Assistant)",
   "📧 Почта": "📧 Email",
   "📺 Стримы": "📺 Streams",
-  "Голосовая активация «Артус, …» (постоянное прослушивание; пауза — Ctrl+Alt+M)":
-    "Wake word «Artus, …» (always listening; pause — Ctrl+Alt+M)",
+  "Голосовая активация «Артус, …» (постоянное прослушивание; пауза — хоткей мьюта, по умолчанию Ctrl+Alt+M)":
+    "Wake word «Artus, …» (always listening; pause — the mute hotkey, Ctrl+Alt+M by default)",
   "Перебивание голосом: громко скажите во время ответа — АРТУС замолчит и дослушает команду":
     "Barge-in: speak loudly during an answer — ARTUS goes quiet and listens to the command",
   "Ночной шёпот: с 22:00 до 8:00 отвечать автоматически тише":

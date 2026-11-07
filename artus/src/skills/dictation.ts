@@ -63,8 +63,8 @@ export const skill: Skill = {
   get name() { return L("Диктовка", "Dictation"); },
   get desc() {
     return L(
-      "«диктуй» — голос печатается в активное окно; Ctrl+Alt+D или «хватит диктовать»",
-      "«dictate» — your speech is typed into the active window; Ctrl+Alt+D to stop",
+      "«диктуй» — голос печатается в активное окно; Ctrl+Alt+D (меняется в ⚙) или «хватит диктовать»",
+      "«dictate» — your speech is typed into the active window; Ctrl+Alt+D (rebindable in ⚙) to stop",
     );
   },
 

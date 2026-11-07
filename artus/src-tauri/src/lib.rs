@@ -8,6 +8,7 @@ mod excel;
 mod facts;
 mod files;
 mod hass;
+mod hotkeys;
 mod inputctl;
 mod job;
 mod llm;
@@ -33,7 +34,7 @@ mod whisper;
 mod word;
 mod yt;
 use tauri::Manager;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -45,20 +46,9 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        let key = shortcut.into_string();
-                        if key == "ctrl+alt+m" || key == "ctrl+alt+shift+m" {
-                            stt::toggle_muted(app);
-                        } else if key == "ctrl+alt+d" {
-                            dictation::hotkey_toggle(app);
-                        } else if let Some(win) = app.get_webview_window("main") {
-                            if win.is_visible().unwrap_or(false) {
-                                let _ = win.hide();
-                            } else {
-                                let _ = win.show();
-                                let _ = win.unminimize();
-                                let _ = win.set_focus();
-                            }
-                        }
+                        // ВСЕ хоткеи проекта (window/mute/dictation/settings/chat)
+                        // живут и диспетчатся в hotkeys.rs — единый реестр
+                        hotkeys::dispatch(app, &shortcut.into_string());
                     }
                 })
                 .build(),
@@ -127,6 +117,7 @@ pub fn run() {
             phone::phone_find,
             hass::hass_states,
             hass::hass_call,
+            hotkeys::hotkeys_register,
             meta::open_settings,
             meta::open_help,
             meta::close_help,
@@ -275,22 +266,9 @@ pub fn run() {
             if std::env::var("ARTUS_DEBUG_SETTINGS").as_deref() == Ok("1") {
                 let _ = meta::open_settings(app.handle().clone());
             }
-            app.global_shortcut().register("ctrl+alt+a")?;
-            // Ctrl+Alt+M может быть занят другой программой — берём ближайший свободный
-            let mut mute_registered = false;
-            for combo in ["ctrl+alt+m", "ctrl+alt+shift+m"] {
-                if app.global_shortcut().register(combo).is_ok() {
-                    mute_registered = true;
-                    break;
-                }
-            }
-            if !mute_registered {
-                eprintln!("не удалось зарегистрировать горячую клавишу мьюта");
-            }
-            // Ctrl+Alt+D — диктовка (если занят, голосовые команды остаются)
-            if app.global_shortcut().register("ctrl+alt+d").is_err() {
-                eprintln!("горячая клавиша диктовки Ctrl+Alt+D занята другой программой");
-            }
+            // все хоткеи (window/mute/dictation/settings/chat) — единый реестр;
+            // после загрузки фронта их перекроют пользовательские из ⚙
+            hotkeys::boot(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

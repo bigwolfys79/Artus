@@ -47,6 +47,15 @@ export interface Settings {
   /** Стримы (этап 36): каналы через запятую. Twitch — логины, YouTube — UC…/@handle. */
   streamsTwitch: string;
   streamsYoutube: string;
+  /** Глобальные хоткеи (работают из любого окна ОС): формат "ctrl+alt+s".
+   *  Единый реестр — src-tauri/src/hotkeys.rs (id: window/mute/dictation/
+   *  settings/chat). Пусто = хоткей выключен. Меняются в ⚙: клик по полю
+   *  + нажатие сочетания. */
+  hotkeyWindow: string;
+  hotkeyMute: string;
+  hotkeyDictation: string;
+  hotkeySettings: string;
+  hotkeyChat: string;
 }
 
 const BUILTIN_MODELS = [
@@ -116,6 +125,11 @@ function defaults(): Settings {
     mailUser: "",
     streamsTwitch: "",
     streamsYoutube: "",
+    hotkeyWindow: "ctrl+alt+a",
+    hotkeyMute: "ctrl+alt+m",
+    hotkeyDictation: "ctrl+alt+d",
+    hotkeySettings: "ctrl+alt+s",
+    hotkeyChat: "ctrl+alt+q",
   };
 }
 

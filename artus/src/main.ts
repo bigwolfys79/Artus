@@ -1339,6 +1339,133 @@ $("btnTts").addEventListener("click", (e) => {
   if (fresh.ttsMode === "off") stopSpeaking();
 });
 
+/** ── Глобальные хоткеи (единый реестр: src-tauri/src/hotkeys.rs) ────────── */
+
+/** id поля ⚙ → поле настроек. Порядок = порядку полей в форме. */
+const HOTKEY_FIELDS: [string, keyof Settings][] = [
+  ["setHkWindow", "hotkeyWindow"],
+  ["setHkMute", "hotkeyMute"],
+  ["setHkDictation", "hotkeyDictation"],
+  ["setHkSettings", "hotkeySettings"],
+  ["setHkChat", "hotkeyChat"],
+];
+
+/** Красивый показ сочетания: "ctrl+alt+s" → "Ctrl+Alt+S". */
+function hkPretty(combo: string): string {
+  return combo
+    .split("+")
+    .map((p) => (p.length === 1 ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1)))
+    .join("+");
+}
+
+/** Заполнить поля ⚙ значениями настроек. */
+function fillHotkeyForm(s: Settings): void {
+  for (const [id, key] of HOTKEY_FIELDS) {
+    const el = $<HTMLInputElement>(id);
+    el.value = s[key] ? hkPretty(s[key] as string) : "";
+    el.placeholder = L("кликните и нажмите сочетание", "click and press a combination");
+  }
+}
+
+/** Keydown-капчер: превращает событие в combo-строку формата Rust-плагина.
+ *  Enter на пустом поле = выключить хоткей, Escape = вернуть прежнее. */
+function hkComboFromEvent(e: KeyboardEvent): string | null {
+  const parts: string[] = [];
+  if (e.ctrlKey) parts.push("ctrl");
+  if (e.altKey) parts.push("alt");
+  if (e.shiftKey) parts.push("shift");
+  if (e.metaKey) parts.push("super");
+  const code = e.code;
+  let key = "";
+  if (code.startsWith("Key")) key = code.slice(3).toLowerCase();
+  else if (code.startsWith("Digit")) key = code.slice(5);
+  else if (code.startsWith("Numpad")) key = code.slice(6).toLowerCase();
+  else if (/^(F\d{1,2})$/.test(code)) key = code.toLowerCase();
+  else return null; // модификаторы и прочее не считаем сочетанием
+  parts.push(key);
+  return parts.join("+");
+}
+
+/** Подключить капчер к полям ⚙. */
+function wireHotkeyCapture(): void {
+  for (const [id] of HOTKEY_FIELDS) {
+    const el = $<HTMLInputElement>(id);
+    el.addEventListener("keydown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        el.value = el.dataset.prev ?? "";
+        el.blur();
+        return;
+      }
+      if (e.key === "Enter" && !el.value) {
+        el.blur();
+        return;
+      }
+      const combo = hkComboFromEvent(e);
+      if (combo) el.value = hkPretty(combo);
+    });
+    el.addEventListener("focus", () => {
+      el.dataset.prev = el.value;
+      el.value = "";
+    });
+  }
+}
+wireHotkeyCapture();
+
+/** Прочитать значения полей ⚙ → combo-строки для Rust. */
+function hotkeysFromForm(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [id, key] of HOTKEY_FIELDS) {
+    const raw = $<HTMLInputElement>(id).value.trim();
+    out[key] = raw ? hkComboFromPretty(raw) : "";
+  }
+  return out;
+}
+
+/** "Ctrl+Alt+S" → "ctrl+alt+s" (капчер пишет красивый вид). */
+function hkComboFromPretty(pretty: string): string {
+  return pretty.split("+").map((p) => p.trim().toLowerCase()).join("+");
+}
+
+/** combo-строки из НАСТРОЕК (не из формы: при boot форма ⚙ ещё пуста). */
+function hotkeysFromSettings(s: Settings): Record<string, string> {
+  return {
+    hotkeyWindow: s.hotkeyWindow,
+    hotkeyMute: s.hotkeyMute,
+    hotkeyDictation: s.hotkeyDictation,
+    hotkeySettings: s.hotkeySettings,
+    hotkeyChat: s.hotkeyChat,
+  };
+}
+
+/** Зарегистрировать хоткеи на Rust-стороне; ошибки занятых сочетаний — в чат. */
+async function registerHotkeys(): Promise<void> {
+  try {
+    const results = await invoke<[string, string][]>("hotkeys_register", {
+      combos: hotkeysFromSettings(loadSettings()),
+    });
+    for (const [id, err] of results) {
+      if (err) reply(L(`Хоткей «${hkLabel(id)}»: ${err}`, `Hotkey «${hkLabel(id)}»: ${err}`), "error");
+    }
+  } catch (e) {
+    reply(L(`Хоткеи не перерегистрировались: ${e}`, `Hotkeys failed to re-register: ${e}`), "error");
+  }
+}
+
+/** Человеческое имя хоткея по id реестра (для сообщений). */
+function hkLabel(id: string): string {
+  return (
+    {
+      window: L("окно", "window"),
+      mute: L("мьют", "mute"),
+      dictation: L("диктовка", "dictation"),
+      settings: L("настройки", "settings"),
+      chat: L("чат", "chat"),
+    } as Record<string, string>
+  )[id] ?? id;
+}
+
 /** Заполнить форму настроек текущими значениями. */
 function fillSettingsForm(): void {
   $<HTMLInputElement>("setSttUrl").value = settings.sttUrl;
@@ -1359,6 +1486,7 @@ function fillSettingsForm(): void {
   $<HTMLInputElement>("setMailPass").value = getSecret("mailPass"); // пароль — из DPAPI-хранилища
   $<HTMLInputElement>("setStreamsTwitch").value = settings.streamsTwitch;
   $<HTMLInputElement>("setStreamsYoutube").value = settings.streamsYoutube;
+  fillHotkeyForm(settings);
   $<HTMLInputElement>("setTwitchClientId").value = getSecret("twitchClientId");
   $<HTMLInputElement>("setTwitchSecret").value = getSecret("twitchSecret");
   $<HTMLSelectElement>("setSpeechRate").value = String(settings.speechRate);
@@ -1879,6 +2007,10 @@ $("setSave").addEventListener("click", () => {
       mailUser: $<HTMLInputElement>("setMailUser").value.trim(),
       streamsTwitch: $<HTMLInputElement>("setStreamsTwitch").value.trim(),
       streamsYoutube: $<HTMLInputElement>("setStreamsYoutube").value.trim(),
+      // хоткеи: капчер в ⚙ пишет красивый вид — сохраняем нормализованные combo
+      ...Object.fromEntries(
+        Object.entries(hotkeysFromForm()).map(([k, v]) => [k, v]),
+      ) as Pick<Settings, "hotkeyWindow" | "hotkeyMute" | "hotkeyDictation" | "hotkeySettings" | "hotkeyChat">,
       llmMode: $<HTMLSelectElement>("setLlmMode").value as Settings["llmMode"],
       llmEngine: $<HTMLSelectElement>("setLlmEngine").value as Settings["llmEngine"],
       llmModel: $<HTMLSelectElement>("setLlmModel").value,
@@ -2032,7 +2164,10 @@ if (!IS_SETTINGS) {
       handleUserTextQueued(p.text);
     } else if (p.type === "muted") {
       reply(p.muted
-        ? L("Прослушивание приостановлено. Ctrl+Alt+M — продолжить.", "Listening paused. Ctrl+Alt+M to resume.")
+        ? L(
+            `Прослушивание приостановлено. ${hkPretty(loadSettings().hotkeyMute)} — продолжить.`,
+            `Listening paused. ${hkPretty(loadSettings().hotkeyMute)} to resume.`,
+          )
         : L("Снова слушаю по имени.", "Listening for my name again."));
     } else if (p.type === "error") {
       reply(L(`Голосовая активация: ${p.message ?? "ошибка"}`, `Wake word: ${p.message ?? "error"}`), "error");
@@ -2051,6 +2186,8 @@ if (!IS_SETTINGS) {
     settings = loadSettings();
     if (settings.ttsMode === "off") stopSpeaking();
     applySettingsSideEffects();
+    // хоткеи могли поменять в ⚙ — перерегистрируем по новым значениям
+    void registerHotkeys();
     reply(L("Настройки сохранены.", "Settings saved."), "ok");
   });
 }
@@ -2102,6 +2239,13 @@ if (!IS_SETTINGS) {
   setReminderHandler((text) => {
     addMsg("artus", text, "ok");
     speak(text, true);
+  });
+  // глобальные хоткеи: перекрываем boot-дефолты пользовательскими из ⚙
+  void registerHotkeys();
+  // хоткей «чат» приходит из Rust-реестра (hotkeys.rs) — состояние знает окно
+  void listen("hotkeys-chat", () => {
+    chatVisible = !chatVisible;
+    void applyChatVisible();
   });
 }
 
