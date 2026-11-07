@@ -14,7 +14,15 @@ if exist "%EXE4%" ( start "" "%EXE4%" & exit /b )
 
 echo Установленный АРТУС не найден.
 echo Варианты:
-echo   1. Установить из инсталлятора:
-echo      %~dp0artus\src-tauri\target\release\bundle\nsis\artus_1.1.3_x64-setup.exe
+rem последняя версия: номер не хардкодим, берём самый свежий *x64-setup.exe
+set "NSISDIR=%~dp0artus\src-tauri\target\release\bundle\nsis"
+set "SETUP="
+for /f "delims=" %%f in ('dir /b /o-n /tc "%NSISDIR%\*x64-setup.exe" 2^>nul') do if not defined SETUP set "SETUP=%NSISDIR%\%%f"
+if defined SETUP (
+  echo   1. Установить из инсталлятора:
+  echo      %SETUP%
+) else (
+  echo   1. Инсталлятор не собран: npm run tauri build (в папке artus^)
+)
 echo   2. Запустить в режиме разработки: npm run tauri dev (в папке artus)
 pause
