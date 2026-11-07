@@ -15,6 +15,14 @@
 //! настроек фронт вызывает hotkeys_register. Пустая строка = хоткей выключен.
 //! Для мьюта на boot есть фолбэк ctrl+alt+shift+m — пока пользователь не
 //! задал своё сочетание (исторически ctrl+alt+m часто занят).
+//!
+//! ВАЖНО О ФОРМАТЕ СТРОК: парсер плагина принимает и "ctrl", и "control",
+//! но HotKey::into_string() канонизирует модификатор как "control+"
+//! (control+alt+a). Слот хранит ТОЛЬКО канонический вид (into_string
+//! зарегистрированного Shortcut), и dispatch сравнивает нажатие — тоже
+//! into_string приходящего Shortcut — с этим каноном. Раньше слот держал
+//! исходную "ctrl+..."-строку: сравнение никогда не совпадало, хоткеи были
+//! мертвы (в т.ч. в прежнем hardcoded-коде lib.rs).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -28,11 +36,11 @@ use crate::trf;
 const IDS: [&str; 5] = ["window", "mute", "dictation", "settings", "chat"];
 const DEFAULTS: [&str; 5] = ["ctrl+alt+a", "ctrl+alt+m", "ctrl+alt+d", "ctrl+alt+s", "ctrl+alt+q"];
 
-#[derive(Default)]
 struct Slot {
-    /// нормализованная строка текущего сочетания ("" — выключен)
+    /// каноническое сочетание (into_string зарегистрированного Shortcut;
+    /// "" — выключен). Нажатия сравниваются с ним.
     combo: String,
-    /// зарегистрированный Shortcut плагина (если зарегистрирован)
+    /// зарегистрированный Shortcut плагина (для unregister)
     registered: Option<Shortcut>,
 }
 
@@ -51,28 +59,57 @@ static SLOTS: Mutex<[Slot; 5]> = Mutex::new([
     Slot::empty(),
 ]);
 
+/// Зарегистрировать сочетание и запомнить слот канонической строкой.
+fn register_slot(app: &tauri::AppHandle, slot: &mut Slot, combo: &str) -> Result<(), String> {
+    let sc: Shortcut = combo
+        .parse()
+        .map_err(|e| trf!("не разобрать сочетание «{combo}» ({e})", "cannot parse the combination “{combo}” ({e})"))?;
+    app.global_shortcut()
+        .register(sc)
+        .map_err(|e| trf!("сочетание {combo} занято другой программой ({e})", "the combination {combo} is taken by another program ({e})"))?;
+    slot.combo = sc.into_string().to_lowercase(); // канон плагина: "control+alt+a"
+    slot.registered = Some(sc);
+    Ok(())
+}
+
+/// Снять хоткей слота (если зарегистрирован) и очистить слот.
+fn unregister_slot(app: &tauri::AppHandle, slot: &mut Slot) {
+    if let Some(old) = slot.registered.take() {
+        let _ = app.global_shortcut().unregister(old);
+    }
+    slot.combo.clear();
+}
+
 /// Регистрация дефолтов при старте приложения (из lib.rs setup).
 /// Фолбэк мьюта: ctrl+alt+m занят → пробуем ctrl+alt+shift+m. Пользователь
 /// может задать своё сочетание в ⚙ — hotkeys_register перекроет.
 pub fn boot(app: &tauri::AppHandle) {
     for (i, default) in DEFAULTS.iter().enumerate() {
         let default = *default; // &str из &[&str; 5]
-        let mut combo = default.to_string();
-        if default == "ctrl+alt+m" && app.global_shortcut().register(default).is_err() {
-            combo = "ctrl+alt+shift+m".into();
-            if app.global_shortcut().register(combo.as_str()).is_err() {
-                eprintln!("не удалось зарегистрировать хоткей мьюта ни в одном варианте");
-                continue;
+        let Ok(mut slots) = SLOTS.lock() else { continue };
+        let slot = &mut slots[i];
+        // мьют: если основной вариант занят, пробуем fallback — и только один
+        // регистратор на слот (повторный register того же хоткея вернул бы Err
+        // AlreadyRegistered, и слот оставался бы незаполненным)
+        let candidates: &[&str] = if default == "ctrl+alt+m" {
+            &["ctrl+alt+m", "ctrl+alt+shift+m"]
+        } else {
+            &[default]
+        };
+        let mut ok = false;
+        for c in candidates {
+            match register_slot(app, slot, c) {
+                Ok(()) => {
+                    ok = true;
+                    break;
+                }
+                Err(e) => eprintln!("hotkeys boot: {e}"),
             }
-        } else if app.global_shortcut().register(default).is_err() {
-            // занят другой программой — хоткей просто не работает, пока
-            // пользователь не выберет свободное сочетание в ⚙ (см. help)
-            eprintln!("хоткей {default} занят другой программой — смените в настройках (⚙)");
-            continue;
         }
-        if let Ok(mut slots) = SLOTS.lock() {
-            slots[i].combo = combo.clone();
-            slots[i].registered = default.parse::<Shortcut>().ok().or_else(|| combo.parse().ok());
+        if !ok {
+            // занят другой программой — хоткей не работает, пока пользователь
+            // не выберет свободное сочетание в ⚙ (конфликт там покажется честно)
+            eprintln!("hotkeys boot: ни один вариант {default:?} не зарегистрировался — смените в ⚙");
         }
     }
 }
@@ -80,43 +117,57 @@ pub fn boot(app: &tauri::AppHandle) {
 /// Перерегистрация по списку id→combo с фронта (после старта и при каждом
 /// сохранении ⚙). Пустая строка = выключить хоткей. Возвращает пары
 /// [id, ошибка]: пустая ошибка = успех; отсутствующий id = не трогаем.
+/// При неудачной смене прежнее сочетание восстанавливается — рабочие хоткеи
+/// не теряются из-за одной опечатки.
 #[tauri::command]
 pub fn hotkeys_register(app: tauri::AppHandle, combos: HashMap<String, String>) -> Result<Vec<[String; 2]>, String> {
     let mut results: Vec<[String; 2]> = Vec::new();
     let mut slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
-    let shortcuts = app.global_shortcut();
 
     for (i, id) in IDS.iter().enumerate() {
         let Some(raw) = combos.get(*id) else { continue };
         let new_combo = raw.trim().to_lowercase();
+        let app2 = app.clone();
         let slot = &mut slots[i];
-        if slot.combo == new_combo {
+        if slot.combo == canonical(&new_combo) {
             continue; // не менялся — не трогаем (не отбираем занятые хуки)
         }
-        if let Some(old) = slot.registered.take() {
-            let _ = shortcuts.unregister(old);
-            slot.combo.clear();
-        }
+        // прежний слот — на случай отката
+        let prev_combo = slot.combo.clone();
+        let prev_shortcut = slot.registered.take();
+        unregister_slot(&app2, slot);
         if new_combo.is_empty() {
             results.push([(*id).into(), String::new()]);
             continue;
         }
-        match parse_combo(&new_combo) {
-            Some(sc) => match shortcuts.register(sc) {
-                Ok(()) => {
-                    slot.combo = new_combo;
-                    slot.registered = Some(sc);
+        if let Err(e) = register_slot(&app2, slot, &new_combo) {
+            // откат: возвращаем прежнее сочетание, чтобы хоткей не пропал
+            if let Some(old) = prev_shortcut {
+                if app2.global_shortcut().register(old).is_ok() {
+                    slot.registered = Some(old);
+                    slot.combo = prev_combo;
                 }
-                Err(e) => results.push([(*id).into(), trf!("сочетание {new_combo} занято другой программой ({e})", "the combination {new_combo} is taken by another program ({e})")]),
-            },
-            None => results.push([(*id).into(), trf!("не разобрать сочетание «{new_combo}» (пример: ctrl+alt+s)", "cannot parse the combination “{new_combo}” (example: ctrl+alt+s)")]),
+            }
+            results.push([(*id).into(), e]);
         }
     }
     Ok(results)
 }
 
-/// Обработка нажатия из общего обработчика lib.rs: key — нормализованная
-/// строка плагина ("ctrl+alt+s"). Возвращает true, если нажатие наше.
+/// Канонический вид строки сочетания (into_string от разобранного Shortcut),
+/// чтобы сравнение «не менялся» было честным при любой форме записи ("ctrl"/"control").
+fn canonical(combo: &str) -> String {
+    if combo.is_empty() {
+        return String::new();
+    }
+    match combo.parse::<Shortcut>() {
+        Ok(sc) => sc.into_string().to_lowercase(),
+        Err(_) => combo.to_lowercase(),
+    }
+}
+
+/// Обработка нажатия из общего обработчика lib.rs: key — into_string() от
+/// нажатого Shortcut плагина ("control+alt+a"). Возвращает true, если наше.
 pub fn dispatch(app: &tauri::AppHandle, key: &str) -> bool {
     let hit = {
         let Ok(slots) = SLOTS.lock() else { return false };
@@ -166,14 +217,4 @@ pub fn dispatch(app: &tauri::AppHandle, key: &str) -> bool {
         }
         _ => false,
     }
-}
-
-/// Строка combo ("ctrl+alt+s") → Shortcut плагина. Пустая/битая строка → None.
-fn parse_combo(combo: &str) -> Option<Shortcut> {
-    let s = combo.trim().to_lowercase();
-    if s.is_empty() {
-        return None;
-    }
-    // строку собирает UI-капчер фронта — доверяем её форме
-    s.parse::<Shortcut>().ok()
 }

@@ -1428,14 +1428,16 @@ function hkComboFromPretty(pretty: string): string {
   return pretty.split("+").map((p) => p.trim().toLowerCase()).join("+");
 }
 
-/** combo-строки из НАСТРОЕК (не из формы: при boot форма ⚙ ещё пуста). */
+/** combo-строки из НАСТРОЕК (не из формы: при boot форма ⚙ ещё пуста).
+ *  Ключи — id реестра hotkeys.rs (window/mute/dictation/settings/chat),
+ *  НЕ имена полей настроек: реестр матчит по id. */
 function hotkeysFromSettings(s: Settings): Record<string, string> {
   return {
-    hotkeyWindow: s.hotkeyWindow,
-    hotkeyMute: s.hotkeyMute,
-    hotkeyDictation: s.hotkeyDictation,
-    hotkeySettings: s.hotkeySettings,
-    hotkeyChat: s.hotkeyChat,
+    window: s.hotkeyWindow,
+    mute: s.hotkeyMute,
+    dictation: s.hotkeyDictation,
+    settings: s.hotkeySettings,
+    chat: s.hotkeyChat,
   };
 }
 
