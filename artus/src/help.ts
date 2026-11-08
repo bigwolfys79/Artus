@@ -80,7 +80,7 @@ export const HELP_RU: string[] = [
   "• «нажми на Файл» — клик по надписи на экране (с подтверждением)",
   "• умный дом (⚙ → адрес и токен Home Assistant): «включи свет на кухне», «выключи свет», «включи сцену вечер», «какая температура дома», «поставь 22 градуса», «список устройств»",
   "• почта (⚙ → IMAP/SMTP-сервер и пароль приложения): «прочитай почту» — непрочитанные вслух; «отправь письмо на addr@x.ru поздравляю» — только после подтверждения",
-  "• стримы (⚙ → каналы Twitch/YouTube, Client-ID/Secret): «кто стримит?» — кто в эфире и с какой игрой; «стримит ли papich» — статус одного канала",
+  "• стримы (⚙ → каналы Twitch/YouTube; Client-ID/Secret Twitch необязательны): «кто стримит?» — кто в эфире и с какой игрой; «стримит ли papich» — статус одного канала",
 ];
 
 export const HELP_EN: string[] = [
@@ -157,7 +157,7 @@ export const HELP_EN: string[] = [
   "• «click on File» — click a label on screen (with confirmation)",
   "• smart home (⚙ → Home Assistant address and token): «turn on the kitchen light», «turn off the light», «run the evening scene», «what's the temperature at home», «set 22 degrees», «list devices»",
   "• email (⚙ → IMAP/SMTP server and app password): «check my mail» — unread read aloud; «send an email to addr@x.ru congratulations» — only after confirmation",
-  "• streams (⚙ → Twitch/YouTube channels, Client-ID/Secret): «who is streaming?» — who is live and what game; «is papich live» — status of one channel",
+  "• streams (⚙ → Twitch/YouTube channels; Twitch Client-ID/Secret optional): «who is streaming?» — who is live and what game; «is papich live» — status of one channel",
 ];
 
 /** Текст справки для чата. */

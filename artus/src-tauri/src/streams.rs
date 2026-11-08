@@ -78,6 +78,12 @@ fn twitch_streams_blocking(
     if logins.is_empty() {
         return Ok(Vec::new());
     }
+    // Ключи НЕ обязательны: без них — публичный GQL Twitch (тот же, что
+    // использует сайт; им пользуются Streamlink и подобные инструменты).
+    // С заданными ключами — официальный Helix API.
+    if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+        return twitch_gql_streams(logins);
+    }
     let token = twitch_app_token(&client_id, &client_secret)?;
     // user_login можно повторять — Helix принимает до 100 параметров
     let mut url = String::from("https://api.twitch.tv/helix/streams?");
@@ -105,6 +111,68 @@ fn twitch_streams_blocking(
                 url: format!("https://twitch.tv/{}", s["user_login"].as_str().unwrap_or_default()),
             });
         }
+    }
+    Ok(out)
+}
+
+/// Публичный Client-ID веб-клиента Twitch (не секрет — его шлёт сам сайт;
+/// OAuth не требуется, только заголовок). Документированного статуса нет —
+/// если Twitch закроет его, останется путь через Client-ID/Secret из ⚙.
+const TWITCH_GQL_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+
+/// Статусы каналов через GQL без OAuth: один POST с батчем запросов.
+fn twitch_gql_streams(logins: Vec<String>) -> Result<Vec<StreamItem>, String> {
+    let mut body = String::from("[");
+    let mut n = 0;
+    for l in &logins {
+        let l = l.trim();
+        // логин валидируем по белому списку символов: он попадает в GraphQL-
+        // строку, и настройки пользователя не должны собирать инъекцию
+        if l.is_empty() || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let gql = format!(
+            "{{ user(login: \"{l}\") {{ login displayName stream {{ title viewersCount game {{ displayName }} }} }} }}"
+        );
+        let query_json = serde_json::to_string(&gql).unwrap_or_else(|_| "\"\"".into());
+        body.push_str(&format!("{{\"query\":{query_json}}},"));
+        n += 1;
+    }
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    body.pop(); // хвостовая запятая
+    body.push(']');
+    let resp = ureq::post("https://gql.twitch.tv/gql")
+        .set("Client-Id", TWITCH_GQL_CLIENT_ID)
+        .timeout(std::time::Duration::from_secs(20))
+        .send_string(&body)
+        .map_err(|e| trf!("Twitch (GQL): запрос стримов ({e})", "Twitch (GQL): streams request failed ({e})"))?;
+    let v: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| trf!("Twitch (GQL): ответ не разобран ({e})", "Twitch (GQL): response parse failed ({e})"))?;
+    let arr = v
+        .as_array()
+        .ok_or_else(|| tr!("Twitch (GQL): неожиданный ответ", "Twitch (GQL): unexpected response"))?;
+    let mut out = Vec::new();
+    for item in arr {
+        let user = &item["data"]["user"];
+        if user.is_null() {
+            continue; // канала с таким логином нет
+        }
+        let stream = &user["stream"];
+        if stream.is_null() {
+            continue; // офлайн
+        }
+        let login = user["login"].as_str().unwrap_or_default();
+        out.push(StreamItem {
+            platform: "twitch".into(),
+            channel: user["displayName"].as_str().unwrap_or(login).into(),
+            title: stream["title"].as_str().unwrap_or_default().into(),
+            game: stream["game"]["displayName"].as_str().unwrap_or_default().into(),
+            viewers: stream["viewersCount"].as_u64().unwrap_or(0),
+            url: format!("https://twitch.tv/{login}"),
+        });
     }
     Ok(out)
 }

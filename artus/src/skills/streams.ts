@@ -156,13 +156,13 @@ export const skill: Skill = {
         return true;
       }
       const jobs: Promise<StreamItem[]>[] = [];
-      const tw = c.twitchLogins.length && c.clientId && c.clientSecret
+      // Client-ID/Secret НЕ обязательны: без них бэкенд идёт через публичный
+      // GQL Twitch; с ними — через официальный Helix API
+      const tw = c.twitchLogins.length
         ? invoke<StreamItem[]>("twitch_streams", {
             clientId: c.clientId, clientSecret: c.clientSecret, logins: c.twitchLogins,
           })
-        : c.twitchLogins.length
-          ? Promise.reject(new Error(L("Для Twitch не заданы Client-ID/Secret (⚙)", "Twitch Client-ID/Secret are missing (⚙)")))
-          : Promise.resolve([]);
+        : Promise.resolve([]);
       if (site !== "youtube") jobs.push(tw);
       if (site !== "twitch" && c.ytChannels.length) {
         jobs.push(invoke<StreamItem[]>("youtube_live", { channels: c.ytChannels }));
@@ -171,8 +171,8 @@ export const skill: Skill = {
       const items: StreamItem[] = [];
       const errs: string[] = [];
       for (const r of settled) {
-        if (r.status === "fulfilled") items.push(...r.value);
-        else errs.push(String(r.reason));
+        if (r.status === "fulfilled" && Array.isArray(r.value)) items.push(...r.value);
+        else if (r.status === "rejected") errs.push(String(r.reason));
       }
       if (!items.length && errs.length) {
         // все источники упали — честная ошибка

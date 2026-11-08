@@ -92,14 +92,6 @@ fn register_slot(app: &tauri::AppHandle, slot: &mut Slot, combo: &str) -> Result
     Ok(())
 }
 
-/// Снять хоткей слота (если зарегистрирован) и очистить слот.
-fn unregister_slot(app: &tauri::AppHandle, slot: &mut Slot) {
-    if let Some(old) = slot.registered.take() {
-        let _ = app.global_shortcut().unregister(old);
-    }
-    slot.combo.clear();
-}
-
 /// Регистрация дефолтов при старте приложения (из lib.rs setup).
 /// Фолбэк мьюта: ctrl+alt+m занят → пробуем ctrl+alt+shift+m. Пользователь
 /// может задать своё сочетание в ⚙ — hotkeys_register перекроет.
@@ -154,44 +146,118 @@ pub fn boot(app: &tauri::AppHandle) {
 /// не теряются из-за одной опечатки.
 #[tauri::command]
 pub fn hotkeys_register(app: tauri::AppHandle, combos: HashMap<String, String>) -> Result<Vec<[String; 2]>, String> {
-    let mut results: Vec<[String; 2]> = Vec::new();
-    let mut slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
+    // ТРИ ФАЗЫ. Plugin-вызовы register/unregister уходят в главный поток
+    // (run_main_thread + ожидание), поэтому НЕЛЬЗЯ держать SLOTS.lock() во время
+    // этих вызовов: нажатие клавиши в тот же миг → with_handler → dispatch →
+    // SLOTS.lock() → взаимоблокировка. План собираем под замком, применяем без
+    // него, результат фиксируем снова под замком.
+    struct Change {
+        index: usize,
+        id: &'static str,
+        old_shortcut: Option<Shortcut>,
+        old_combo: String,
+        new_combo: String, // "" — выключить
+    }
 
-    for (i, id) in IDS.iter().enumerate() {
-        let Some(raw) = combos.get(*id) else { continue };
-        let new_combo = raw.trim().to_lowercase();
-        let app2 = app.clone();
-        let slot = &mut slots[i];
-        if slot.combo == canonical(&new_combo) {
-            continue; // не менялся — не трогаем (не отбираем занятые хуки)
+    // ── Фаза 1: план изменений ──
+    let mut plan: Vec<Change> = Vec::new();
+    {
+        let slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
+        for (i, id) in IDS.iter().enumerate() {
+            let Some(raw) = combos.get(*id) else { continue };
+            let new_combo = raw.trim().to_lowercase();
+            let slot = &slots[i];
+            if slot.combo == canonical(&new_combo) {
+                continue; // не менялся — не трогаем (не отбираем занятые хуки)
+            }
+            if slot.fallback && canonical(&new_combo) == canonical(DEFAULTS[i]) {
+                continue; // фронт при старте попросил дефолт — фолбэк жив, конфликта нет
+            }
+            plan.push(Change {
+                index: i,
+                id,
+                old_shortcut: slot.registered,
+                old_combo: slot.combo.clone(),
+                new_combo,
+            });
         }
-        if slot.fallback && canonical(&new_combo) == canonical(DEFAULTS[i]) {
-            continue; // фронт при старте попросил дефолт — фолбэк жив, конфликта нет
+    } // замок отпущен ДО plugin-вызовов
+
+    // ── Фаза 2: OS-регистрация/снятие (без замка) + откат при ошибке ──
+    struct Applied {
+        index: usize,
+        combo: String,
+        registered: Option<Shortcut>,
+        fallback: bool,
+    }
+    let mut results: Vec<[String; 2]> = Vec::new();
+    let mut applied: Vec<Applied> = Vec::new();
+    for ch in &plan {
+        if let Some(old) = ch.old_shortcut {
+            let _ = app.global_shortcut().unregister(old);
         }
-        // прежний слот — на случай отката
-        let prev_combo = slot.combo.clone();
-        let prev_shortcut = slot.registered.take();
-        unregister_slot(&app2, slot);
-        if new_combo.is_empty() {
-            results.push([(*id).into(), String::new()]);
+        if ch.new_combo.is_empty() {
+            results.push([ch.id.into(), String::new()]);
+            applied.push(Applied { index: ch.index, combo: String::new(), registered: None, fallback: false });
             continue;
         }
-        if let Err(e) = register_slot(&app2, slot, &new_combo) {
-            // откат: возвращаем прежнее сочетание, чтобы хоткей не пропал
-            if let Some(old) = prev_shortcut {
-                if app2.global_shortcut().register(old).is_ok() {
-                    slot.registered = Some(old);
-                    slot.combo = prev_combo;
-                }
+        let sc: Shortcut = match ch.new_combo.parse() {
+            Ok(sc) => sc,
+            Err(e) => {
+                rollback_shortcut(&app, ch.old_shortcut);
+                results.push([ch.id.into(), trf!("не разобрать сочетание «{}» ({e})", "cannot parse the combination “{}” ({e})", ch.new_combo)]);
+                applied.push(Applied { index: ch.index, combo: String::new(), registered: None, fallback: false });
+                continue;
             }
-            results.push([(*id).into(), e]);
+        };
+        match app.global_shortcut().register(sc) {
+            Ok(()) => applied.push(Applied {
+                index: ch.index,
+                combo: sc.into_string().to_lowercase(), // канон плагина: "control+alt+a"
+                registered: Some(sc),
+                fallback: false,
+            }),
+            Err(e) => {
+                // откат: возвращаем прежнее сочетание, чтобы хоткей не пропал
+                rollback_shortcut(&app, ch.old_shortcut);
+                let raw = e.to_string();
+                let msg = if raw.contains("already registered") {
+                    tr!("сочетание уже занято другой программой", "the combination is already taken by another program")
+                } else {
+                    trf!("{}: {e}", "{}: {e}", ch.new_combo)
+                };
+                let (c, r) = match ch.old_shortcut {
+                    Some(old) => (ch.old_combo.clone(), Some(old)),
+                    None => (String::new(), None),
+                };
+                applied.push(Applied { index: ch.index, combo: c, registered: r, fallback: false });
+                results.push([ch.id.into(), msg]);
+            }
         }
     }
-    update_mouse_active_locked(&slots); // замок ещё наш — без повторного захвата
+
+    // ── Фаза 3: коммит состояний слотов ──
+    {
+        let mut slots = SLOTS.lock().map_err(|_| tr!("хоткеи заняты", "hotkeys are locked"))?;
+        for a in applied {
+            let slot = &mut slots[a.index];
+            slot.combo = a.combo;
+            slot.registered = a.registered;
+            slot.fallback = a.fallback;
+        }
+        update_mouse_active_locked(&slots);
+    }
     if let Some(a) = HOOK_APP.get() {
         crate::meta::debug_trace(a.clone(), "hotkeys_register: applied".into());
     }
     Ok(results)
+}
+
+/// Вернуть прежний хоткей после неудачной регистрации нового (без замка).
+fn rollback_shortcut(app: &tauri::AppHandle, old: Option<Shortcut>) {
+    if let Some(old) = old {
+        let _ = app.global_shortcut().register(old);
+    }
 }
 
 /// Приостановить ВСЕ хоткеи (капчер в ⚙: поле в фокусе — иначе собственный
@@ -262,7 +328,7 @@ mod mouse_raw {
             thread_id: u32,
         ) -> HHOOK;
         pub fn CallNextHookEx(hhk: HHOOK, code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
-        pub fn GetMessageW(msg: *mut core::ffi::c_void, hwnd: *mut core::ffi::c_void, min: u32, max: u32) -> isize;
+        pub fn GetMessageW(msg: *mut core::ffi::c_void, hwnd: *mut core::ffi::c_void, min: u32, max: u32) -> i32;
         pub fn GetAsyncKeyState(vkey: i32) -> i16;
     }
 }
@@ -273,9 +339,14 @@ struct MsgBuf([u8; 64]); // MSG x64 (~48 байт) с выравниванием
 static MOUSE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HOOK_SUSPENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HOOK_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+/// Кнопка, чей DOWN мы проглотили как свой хоткей: парный UP тоже глотаем,
+/// иначе чужое приложение получит «отпускание без нажатия».
+static SWALLOWED_BTN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_MBUTTONUP: u32 = 0x0208;
 const WM_XBUTTONDOWN: u32 = 0x020B;
+const WM_XBUTTONUP: u32 = 0x020C;
 const WH_MOUSE_LL: i32 = 14;
 
 /// Поддерживать флаг «есть живые мышиные хоткеи»: колбэк хука срабатывает на
@@ -295,7 +366,26 @@ fn update_mouse_active_locked(slots: &[Slot; 5]) {
 unsafe extern "system" fn mouse_proc(code: i32, wparam: mouse_raw::WPARAM, lparam: mouse_raw::LPARAM) -> mouse_raw::LRESULT {
     if code >= 0 && MOUSE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
         let data = &*(lparam as *const mouse_raw::MSLLHOOKSTRUCT);
-        let btn: Option<u8> = match wparam as u32 {
+        let msg = wparam as u32;
+        // парный UP проглоченного DOWN: сиротское «отпускание без нажатия»
+        // чужим приложениям не отправляем
+        if matches!(msg, WM_MBUTTONUP | WM_XBUTTONUP) {
+            let up_btn = match msg {
+                WM_MBUTTONUP => Some(3u8),
+                WM_XBUTTONUP => match (data.mouse_data >> 16) & 0xFFFF {
+                    1 => Some(4u8),
+                    2 => Some(5u8),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(b) = up_btn {
+                if SWALLOWED_BTN.swap(0, std::sync::atomic::Ordering::Relaxed) == b {
+                    return 1;
+                }
+            }
+        }
+        let btn: Option<u8> = match msg {
             WM_MBUTTONDOWN => Some(3),
             WM_XBUTTONDOWN => match (data.mouse_data >> 16) & 0xFFFF {
                 1 => Some(4), // XBUTTON1 — боковая «назад»
@@ -327,6 +417,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: mouse_raw::WPARAM, lpara
             if let (Some(combo2), Some(app)) = (hit, HOOK_APP.get()) {
                 // действие ВНЕ колбэка: синхронный вызов окна отсюда (is_visible/
                 // hide) блокирует главный поток, ждущий доставки этого же ввода
+                SWALLOWED_BTN.store(n, std::sync::atomic::Ordering::Relaxed);
                 let app2 = app.clone();
                 tauri::async_runtime::spawn(async move {
                     dispatch(&app2, &combo2);
