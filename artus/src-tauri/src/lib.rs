@@ -1,3 +1,8 @@
+// MSVC-линкер печатает «Создается библиотека artus_lib.dll.lib» для
+// cdylib-таргета — rustc пересылает это как предупреждение linker_messages.
+// Сообщение безобидное (стандартный вывод link.exe), глушим точечно.
+#![allow(linker_messages)]
+
 mod apps;
 mod audio;
 mod browser;
@@ -266,18 +271,49 @@ pub fn run() {
             // демон Silero, piper) убьются ядром Windows автоматически
             let trace = |app: &tauri::AppHandle, m: &str| meta::debug_trace(app.clone(), m.to_string());
             trace(app.handle(), "setup: begin");
+            // origin главного окна — для адресов picker/settings/help: снимаем
+            // здесь, на главном потоке (кросс-поточный url() из команд гонкой
+            // теряет сообщение и зависает — см. meta.rs::cache_main_origin)
+            meta::cache_main_origin(app.handle());
             job::init();
             trace(app.handle(), "setup: job ok");
             // брошенный Firefox с отладочным портом прошлой сессии сбивает
             // BiDi и фокус окна — гасим до первого «разверни видео»
             trace(app.handle(), "setup: firefox cleaned");
-            // отладка: ARTUS_DEBUG_SETTINGS=1 — открыть окно настроек при старте
+            // отладка: ARTUS_DEBUG_SETTINGS=1 — открыть окно настроек при старте.
+            // async fn без .await — future выбрасывается и НЕ выполняется, поэтому
+            // отдельный поток + block_on (builder.build() ждёт главный поток)
             if std::env::var("ARTUS_DEBUG_SETTINGS").as_deref() == Ok("1") {
-                let _ = meta::open_settings(app.handle().clone());
+                let app2 = app.handle().clone();
+                std::thread::spawn(move || {
+                    tauri::async_runtime::block_on(async move {
+                        let _ = meta::open_settings(app2).await;
+                    });
+                });
             }
             // все хоткеи (window/mute/dictation/settings/chat) — единый реестр;
             // после загрузки фронта их перекроют пользовательские из ⚙
             hotkeys::boot(app.handle());
+            // отладка окна выбора: ARTUS_DEBUG_PICKER=1 — показать при старте
+            trace(app.handle(), &format!("setup: picker debug env={:?}", std::env::var("ARTUS_DEBUG_PICKER")));
+            if std::env::var("ARTUS_DEBUG_PICKER").as_deref() == Ok("1") {
+                // async fn вызывается ТОЛЬКО с .await: без него future
+                // выбрасывается и не выполняется (окно молча не открывалось).
+                // builder.build() ждёт главный поток — поэтому не из setup,
+                // а из отдельного потока через block_on.
+                let app2 = app.handle().clone();
+                std::thread::spawn(move || {
+                    meta::debug_trace(app2.clone(), "picker: debug thread running".into());
+                    tauri::async_runtime::block_on(async move {
+                        let _ = meta::open_picker(
+                            app2,
+                            "АРТУС — выбор".into(),
+                            vec!["первый".into(), "второй".into(), "третий".into()],
+                        )
+                        .await;
+                    });
+                });
+            }
             trace(app.handle(), "setup: hotkeys booted, event loop starting");
             Ok(())
         })

@@ -1156,6 +1156,15 @@ async function handleOptionSelection(text: string): Promise<boolean> {
   return false;
 }
 
+// Клик или цифра в окне выбора: выбор приходит событием picker-choice
+// (см. picker.ts). Слушает ТОЛЬКО главное окно — оно хранит pendingOptions
+// и исполняет выбранный интент; launchOption сама закроет окно выбора.
+if (!IS_SETTINGS) {
+  void listen<{ index: number }>("picker-choice", (e) => {
+    void launchOption(e.payload.index);
+  });
+}
+
 async function handleUserText(text: string): Promise<void> {
   text = text.trim();
   if (!text) return;

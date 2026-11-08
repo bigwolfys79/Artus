@@ -1,9 +1,36 @@
 use serde::Serialize;
+use std::sync::OnceLock;
 use tauri::AppHandle;
 use tauri::Manager;
 
 use crate::util::data_dir;
 use crate::{tr, trf};
+
+/// Origin главного окна, снятый ОДИН РАЗ в setup на главном потоке.
+/// Кросс-потоковый getter `WebviewWindow::url()` из async-команд идёт через
+/// event-proxy цикла событий и на старте приложения гонкой теряет сообщение —
+/// команда зависает навсегда в ожидании ответа (окно выбора не открывалось).
+/// Поэтому все builder-окна берут базу отсюда.
+static MAIN_ORIGIN: OnceLock<String> = OnceLock::new();
+
+/// Запомнить origin главного окна (вызывать из setup — главный поток,
+/// там url() выполняется напрямую, без proxy).
+pub fn cache_main_origin(app: &AppHandle) {
+    if let Some(m) = app.get_webview_window("main") {
+        if let Ok(u) = m.url() {
+            let _ = MAIN_ORIGIN.set(u.origin().ascii_serialization());
+        }
+    }
+}
+
+/// База для адресов дополнительных окон: кеш, а при пустом кеше —
+/// стандартный origin встроенных ассетов.
+fn main_base() -> tauri::Url {
+    MAIN_ORIGIN
+        .get()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| "http://tauri.localhost/".parse().expect("static url"))
+}
 
 /// Отладочная диагностика — в отдельный файл, НЕ в пользовательские заметки
 /// (notes.md читается командой «прочитай заметки» и показывается пользователю).
@@ -40,16 +67,15 @@ pub fn picker_close(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 pub async fn open_picker(app: tauri::AppHandle, title: String, items: Vec<String>) -> Result<(), String> {
     let log = |msg: &str| debug_log(&app, msg);
+    log("picker: open_picker called");
     if let Some(w) = app.get_webview_window("picker") {
         let _ = w.close(); // перерисовываем заново с новым списком
     }
-    let base = app
-        .get_webview_window("main")
-        .and_then(|m| m.url().ok())
-        .unwrap_or_else(|| "http://tauri.localhost/".parse().expect("static url"));
+    let base = main_base();
     let url = base
         .join("picker.html")
         .map_err(|e| trf!("не собрать адрес окна выбора: {e}", "failed to build the picker URL: {e}"))?;
+    log(&format!("picker url: {url}"));
     // позиция: рядом с окном АРТУСА
     let mut pos: Option<(f64, f64)> = None;
     if let Some(m) = app.get_webview_window("main") {
@@ -69,21 +95,49 @@ pub async fn open_picker(app: tauri::AppHandle, title: String, items: Vec<String
             pos = Some((x, y));
         }
     }
+    // ВАЖНО: additional_browser_args должны совпадать со всеми окнами —
+    // WebView2 создаёт ОДНУ среду браузера; разные аргументы = конфликт
+    // (0x8007139F / «localhost отказано», ломало и главное окно при старте)
     let mut builder =
         tauri::WebviewWindowBuilder::new(&app, "picker", tauri::WebviewUrl::External(url))
             .title(if title.is_empty() { "АРТУС — выбор".into() } else { title })
             .inner_size(380.0, 100.0 + 52.0 * items.len().min(6) as f64)
-            .resizable(false)
-            .always_on_top(true)
-            .focused(true);
+            .additional_browser_args("--autoplay-policy=no-user-gesture-required");
     if let Some((x, y)) = pos {
         builder = builder.position(x, y);
     }
-    builder.build().map_err(|e| {
+    let res = builder.build().map_err(|e| {
         log(&format!("picker build: {e}"));
         trf!("не открыть окно выбора: {e}", "failed to open the picker window: {e}")
-    })?;
-    Ok(())
+    });
+    log(&format!("picker build: {}", if res.is_ok() { "OK" } else { "FAILED" }));
+    if let Ok(w) = &res {
+        log(&format!(
+            "picker state: visible={:?} title={:?} pos={:?}",
+            w.is_visible(),
+            w.title(),
+            w.outer_position()
+        ));
+        // диагностика: кто закрывает окно выбора сразу после создания
+        let app2 = app.clone();
+        w.on_window_event(move |e| {
+            let msg = match e {
+                tauri::WindowEvent::CloseRequested { .. } => "picker event: CloseRequested",
+                tauri::WindowEvent::Destroyed => "picker event: Destroyed",
+                tauri::WindowEvent::Focused(false) => "picker event: unfocused",
+                _ => return,
+            };
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(crate::util::data_dir(&app2).join("debug.log"))
+            {
+                use std::io::Write;
+                let _ = writeln!(f, "[picker] {msg}");
+            }
+        });
+    }
+    res.map(|_| ())
 }
 
 /// Открыть настройки отдельным окном (или поднять уже открытое).
@@ -103,10 +157,7 @@ pub async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
     }
     // ВАЖНО: WebviewUrl::App у builder-окон резолвится в about:blank (квирк
     // Tauri 2.12) — поэтому строим полный URL из origin главного окна.
-    let base = app
-        .get_webview_window("main")
-        .and_then(|m| m.url().ok())
-        .unwrap_or_else(|| "http://tauri.localhost/".parse().expect("static url"));
+    let base = main_base();
     let url = base
         .join("index.html")
         .map_err(|e| trf!("не собрать адрес настроек: {e}", "failed to build the settings URL: {e}"))?;
@@ -163,10 +214,7 @@ pub async fn open_help(app: AppHandle) -> Result<(), String> {
         let _ = w.set_focus();
         return Ok(());
     }
-    let base = app
-        .get_webview_window("main")
-        .and_then(|m| m.url().ok())
-        .unwrap_or_else(|| "http://tauri.localhost/".parse().expect("static url"));
+    let base = main_base();
     let url = base
         .join("index.html")
         .map_err(|e| trf!("не собрать адрес справки: {e}", "failed to build the help URL: {e}"))?;

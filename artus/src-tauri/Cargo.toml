@@ -1,6 +1,6 @@
 [package]
 name = "artus"
-version = "1.2.0"
+version = "1.2.1"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -16,6 +16,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[features]
+# ОБЯЗАТЕЛЬНО для релиза: без неё tauri держит cfg(dev) даже в release-профиле
+# и exe вшивает devUrl (http://localhost:1420) вместо встроенного dist —
+# без запущенного vite главное окно показывает «localhost отказано в
+# подключении». Собирать релиз так:
+#   cargo build --release --features custom-protocol
+custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 tauri = { version = "2", features = [] }

@@ -1,7 +1,11 @@
 import { defineConfig } from "vite";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+// import.meta.dirname вместо __dirname: нативный config-loader Vite
+// не поддерживает __dirname (предупреждение при `tauri build`)
+const here = import.meta.dirname ?? dirname(fileURLToPath(import.meta.url));
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
@@ -9,8 +13,8 @@ export default defineConfig(() => ({
   build: {
     rollupOptions: {
       input: {
-        main: resolve(__dirname, "index.html"),
-        picker: resolve(__dirname, "picker.html"),
+        main: resolve(here, "index.html"),
+        picker: resolve(here, "picker.html"),
       },
     },
   },

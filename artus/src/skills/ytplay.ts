@@ -112,7 +112,7 @@ export const skill: Skill = {
           { query: q },
         );
         if (!cands.length) {
-          ctx.reply(L("На Twitch такого канала не нашла.", "No such channel found on Twitch."), "");
+          ctx.reply(L("На Twitch такого канала не нашёл.", "No such channel found on Twitch."), "");
           return true;
         }
         const exact = cands.find((c) => norm(c.login) === norm(q));
@@ -132,9 +132,9 @@ export const skill: Skill = {
           "ok",
         );
         ctx.reply(
-          L("Нашла несколько каналов — назовите номер или выберите в окне.", "I found several channels — say the number or pick one in the window."),
+          L("Нашёл несколько каналов — назовите номер или выберите в окне.", "I found several channels — say the number or pick one in the window."),
           "",
-          L("Нашла несколько каналов, назовите номер", "Several channels found, say the number"),
+          L("Нашёл несколько каналов, назовите номер", "Several channels found, say the number"),
         );
         // окно выбора + голосовые номера: intents[i] исполняется при выборе i
         ctx.offerOptions?.(

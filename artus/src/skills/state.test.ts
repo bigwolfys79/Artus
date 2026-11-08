@@ -492,7 +492,7 @@ describe("twitchPick — кандидаты каналов", () => {
     invokeMock.mockImplementation(async (cmd: string) => (cmd === "twitch_search_candidates" ? [] : null));
     const ctx = makeTwitchCtx();
     await ytplay.exec?.({ kind: "twitchPick", params: { query: "nonexistent" }, reply: "" }, ctx);
-    expect(ctx.replies[0]).toContain("не нашла");
+    expect(ctx.replies[0]).toContain("не нашёл");
     expect(ctx.offeredIntents.length).toBe(0);
   });
 });
