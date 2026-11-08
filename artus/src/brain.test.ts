@@ -42,6 +42,25 @@ describe("parse — поиск (браузер) и погода", () => {
 });
 
 describe("fixLayout — раскладка клавиатуры", () => {
+  it("«открой на twitch samoylov нижнее подчеркивание» → ytPlay, служебные слова вырезаны, латиница", () => {
+    const i = parse("открой на twitch samoylov нижнее подчеркивание");
+    expect(i.kind).toBe("ytPlay");
+    expect(i.params.site).toBe("Twitch");
+    expect(i.params.query).toBe("samoylov"); // «нижнее подчеркивание» вырезано, транслит
+  });
+
+  it("«открой на твиче самойлов» → ytPlay с транслитерацией (samoylov)", () => {
+    const i = parse("открой на твиче самойлов");
+    expect(i.kind).toBe("ytPlay");
+    expect(i.params.query).toBe("samoylov");
+  });
+
+  it("«включи музыку на twitch» (латинский twitch) → ytPlay с дефолтным запросом", () => {
+    const i = parse("включи музыку на twitch");
+    expect(i.kind).toBe("ytPlay");
+    expect(i.params.site).toBe("Twitch");
+  });
+
   it("латиница, набранная в ru-раскладке, конвертируется («ghbdtn» → «привет»)", () => {
     expect(fixLayout("ghbdtn")).toBe("привет");
   });

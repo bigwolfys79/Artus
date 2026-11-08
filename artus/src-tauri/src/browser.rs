@@ -108,51 +108,6 @@ fn firefox_running() -> bool {
         .unwrap_or(false)
 }
 
-/// Брошенный Firefox с отладочным портом от прошлой сессии АРТУСА — источник
-/// «призраков»: BiDi слал клавиши в его пустые вкладки, а focus_window
-/// находил его окно вместо окна пользователя с видео. При старте приложения
-/// (наш PID ещё неизвестен, порт занят не нами) убиваем слушателя порта 9222 —
-/// это гарантированно экземпляр АРТУСА со специальным профилем, не пользователя.
-pub fn kill_stale_debug_firefox() {
-    if !port_open() {
-        return; // порт свободен — бросенца нет
-    }
-    let Ok(out) = std::process::Command::new("netstat")
-        .args(["-ano", "-p", "TCP"])
-        .creation_flags(0x08000000)
-        .output()
-    else {
-        return;
-    };
-    let mut killed = false;
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if !(line.contains(":9222") && line.contains("LISTENING")) {
-            continue;
-        }
-        if let Some(pid) = line.split_whitespace().last() {
-            // kill только по проверке: PID должен быть firefox.exe — на порту 9222
-            // может слушать и чужой процесс (DevTools другого приложения, сервис)
-            let is_firefox = std::process::Command::new("tasklist")
-                .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-                .creation_flags(0x08000000)
-                .output()
-                .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("firefox"))
-                .unwrap_or(false);
-            if !is_firefox {
-                continue;
-            }
-            let _ = std::process::Command::new("taskkill")
-                .args(["/F", "/PID", pid])
-                .creation_flags(0x08000000)
-                .output();
-            killed = true;
-        }
-    }
-    if killed {
-        eprintln!("browser: убит брошенный Firefox с отладочным портом прошлой сессии");
-    }
-}
-
 /// Папка ОСНОВНОГО профиля Firefox (с закладками/паролями пользователя):
 /// [InstallXXX] Default=Profiles/xxx.default-release из %APPDATA%\Mozilla\Firefox\profiles.ini.
 fn default_profile_dir() -> Option<PathBuf> {
@@ -195,10 +150,10 @@ fn default_profile_dir() -> Option<PathBuf> {
     Some(if p.is_absolute() { p } else { root.join(p) })
 }
 
-/// Запустить Firefox с ОСНОВНЫМ профилем пользователя и отладочным портом.
-/// Если Firefox уже открыт без порта — мягко закрываем (как крестиком;
-/// вкладки Firefox восстановит при старте) и запускаем заново. Принудительно
-/// не убиваем: у пользователя могут быть несохранённые формы.
+/// Запустить Firefox с ОСНОВНЫМ профилем пользователя и отладочным портом —
+/// ТОЛЬКО если Firefox сейчас закрыт (договорённость: работающий Firefox
+/// под управление не берём и не перезапускаем — у пользователя свои вкладки
+/// и несохранённые формы; закрыт = нечего терять).
 async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
     if port_open() {
         return Ok(());
@@ -208,24 +163,10 @@ async fn ensure_firefox(_app: &tauri::AppHandle) -> Result<(), String> {
         format!("[no-firefox] {}", tr!("Firefox не найден. Установите Firefox (https://www.mozilla.org/firefox) — после этого я смогу управлять вкладками.", "Firefox not found. Install Firefox (https://www.mozilla.org/firefox) — then I will be able to manage tabs.")),
     )?;
     if firefox_running() {
-        // мягкое закрытие: WM_CLOSE всем окнам Firefox
-        let _ = std::process::Command::new("taskkill")
-            .args(["/IM", "firefox.exe"])
-            .creation_flags(0x08000000)
-            .output();
-        for _ in 0..30 {
-            if !firefox_running() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        if firefox_running() {
-            return Err(
-                tr!("Firefox открыт без режима управления, но не закрылся сам (возможно, ждёт подтверждения закрытия). Закройте его полностью — вкладки восстановятся — и попросите снова.", "Firefox is open without remote control mode and did not close by itself (it may be waiting for a close confirmation). Close it fully — tabs will be restored — and ask me again.").into(),
-            );
-        }
-        // даём Firefox время дописать профиль на диск
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // [firefox-unmanaged] — код для фронта: не перезапускаем чужую сессию
+        return Err(
+            format!("[firefox-unmanaged] {}", tr!("Firefox открыт без режима управления — ваш браузер я не перезапускаю. Читать и нажимать в нём не могу; открыть нужную вкладку обычным способом — могу.", "Firefox is open without remote control mode — I no longer restart your browser. I cannot read or click in it, but I can open the tab the usual way.")).into(),
+        );
     }
     let profile = default_profile_dir().ok_or(
         tr!("Не нашла основной профиль Firefox (%APPDATA%\\Mozilla\\Firefox\\profiles.ini).", "Could not find the main Firefox profile (%APPDATA%\\Mozilla\\Firefox\\profiles.ini)."),
@@ -552,35 +493,33 @@ async fn video_state(client: &mut Bidi, ctx: &str) -> String {
 
 /// Открыть URL в новой вкладке (и переключиться на неё).
 #[tauri::command]
-pub async fn browser_open(app: tauri::AppHandle, url: String) -> Result<String, String> {
+/// Открыть вкладку БЕЗ управляемого режима (договорённость: Firefox не
+/// перезапускаем и не берём под управление ради открытия страницы):
+/// • Firefox работает → `firefox.exe -new-tab <url>` — новая вкладка в
+///   РАБОТАЮЩЕМ экземпляре, без рестарта и без отладочного порта;
+/// • Firefox закрыт → запускаем его сразу с этим адресом.
+/// Управляемый путь (BiDi) остался только для чтения/кликов/вкладок.
+pub async fn browser_open(_app: tauri::AppHandle, url: String) -> Result<String, String> {
     let url = if url.contains("://") || url.starts_with("about:") || url.starts_with("data:") {
         url
     } else {
         format!("https://{url}")
     };
-    let url_clone = url.clone();
-    let result: String = with_bidi(&app, move |client| {
-        Box::pin(async move {
-            let res = client
-                .call(
-                    "browsingContext.create",
-                    json!({ "type": "tab", "url": url_clone }),
-                )
-                .await?;
-            let ctx = res["context"].as_str().unwrap_or("").to_string();
-            if !ctx.is_empty() {
-                let _ = client
-                    .call("browsingContext.activate", json!({ "context": ctx }))
-                    .await;
-                *LAST_ACTIVE.lock().await = Some(ctx.clone());
-            }
-            let title = eval_string(client, &ctx, "document.title").await.unwrap_or_default();
-            Ok(if title.is_empty() { url } else { title })
-        })
-    })
-    .await?;
-    raise_window().await;
-    Ok(result)
+    // схема обязательна: URL уходит аргументом в firefox.exe
+    if !url.starts_with("http://") && !url.starts_with("https://") && !url.starts_with("about:") {
+        return Err(tr!("открываю только http/https-адреса", "only http/https addresses can be opened"));
+    }
+    let exe = firefox_exe().ok_or(
+        format!("[no-firefox] {}", tr!("Firefox не найден. Установите Firefox (https://www.mozilla.org/firefox) — после этого я смогу открывать вкладки.", "Firefox not found. Install Firefox (https://www.mozilla.org/firefox) — then I will be able to open tabs.")),
+    )?;
+    let mut cmd = std::process::Command::new(&exe);
+    if firefox_running() {
+        cmd.arg("-new-tab");
+    }
+    cmd.arg(&url).creation_flags(0x08000000);
+    cmd.spawn()
+        .map_err(|e| trf!("не открыть вкладку в Firefox: {e}", "failed to open the tab in Firefox: {e}"))?;
+    Ok(url)
 }
 /// Список вкладок: [{index, title, url}] (index — 1-based для голосовых команд).
 #[tauri::command]

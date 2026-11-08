@@ -267,7 +267,6 @@ pub fn run() {
             trace(app.handle(), "setup: job ok");
             // брошенный Firefox с отладочным портом прошлой сессии сбивает
             // BiDi и фокус окна — гасим до первого «разверни видео»
-            browser::kill_stale_debug_firefox();
             trace(app.handle(), "setup: firefox cleaned");
             // отладка: ARTUS_DEBUG_SETTINGS=1 — открыть окно настроек при старте
             if std::env::var("ARTUS_DEBUG_SETTINGS").as_deref() == Ok("1") {

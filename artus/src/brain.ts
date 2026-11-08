@@ -183,8 +183,8 @@ const CHANNEL_SITES: {
   play?: boolean;
 }[] = [
   {
-    tail: /на\s+твич[е]?\s+([a-zа-яё0-9]+(?:\s+[a-zа-яё0-9]+){0,2})$/,
-    head: /^(.+?)\s+на\s+твич[е]?$/,
+    tail: /на\s+(?:твич[е]?|twitch)\s+([a-zа-яё0-9]+(?:\s+[a-zа-яё0-9]+){0,2})$/,
+    head: /^(.+?)\s+на\s+(?:твич[е]?|twitch)$/,
     url: (ch) => `https://www.twitch.tv/${ch}`,
     search: (q) => `https://www.twitch.tv/search?term=${encodeURIComponent(q)}`,
     label: "Twitch", squeeze: true, defaultQuery: "музыка",
@@ -399,6 +399,27 @@ export function parse(raw: string): Intent {
         kind: "openUrl",
         params: { url: site.search(query) },
         reply: L(`Ищу «${query}» на ${site.label}`, `Searching «${query}» on ${site.label}`),
+      };
+    }
+    // Twitch — особый случай: число «нижних подчёркиваний» голосом не
+    // передать (STT пишет сколько угодно), а каналы различаются ими
+    // («samoylov», «samoylov_», «samoylov___»). Служебные слова вырезаем,
+    // логин транслитерируем, а точный канал находит twitch_play
+    // (сопоставление логинов без учёта «_» в yt.rs).
+    if (site.label === "Twitch") {
+      if (/^(открой|запусти|включи|покажи|зайди)$/i.test(name)) return null; // канал не назван
+      const q = translit(
+        name
+          .replace(/нижн[еия][а-яё]*\s+подчерк[а-яё]*/gi, " ")
+          .replace(/(?<![а-яё])подчерк[а-яё]*/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim(),
+      );
+      if (!q) return null;
+      return {
+        kind: "ytPlay",
+        params: { query: q, site: site.label, fallback: site.search(q) },
+        reply: L(`Открываю «${q}» на Twitch`, `Opening «${q}» on Twitch`),
       };
     }
     const ch = site.squeeze ? translit(name.replace(/\s+/g, "")) : translit(name);
