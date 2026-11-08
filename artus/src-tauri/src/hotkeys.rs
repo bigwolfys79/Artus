@@ -365,7 +365,7 @@ fn update_mouse_active_locked(slots: &[Slot; 5]) {
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: mouse_raw::WPARAM, lparam: mouse_raw::LPARAM) -> mouse_raw::LRESULT {
     if code >= 0 && MOUSE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
-        let data = &*(lparam as *const mouse_raw::MSLLHOOKSTRUCT);
+        let data = unsafe { &*(lparam as *const mouse_raw::MSLLHOOKSTRUCT) };
         let msg = wparam as u32;
         // парный UP проглоченного DOWN: сиротское «отпускание без нажатия»
         // чужим приложениям не отправляем
@@ -396,9 +396,9 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: mouse_raw::WPARAM, lpara
         };
         if let Some(n) = btn {
             let mut parts: Vec<&str> = Vec::new();
-            if mouse_raw::GetAsyncKeyState(0x11) as u16 & 0x8000 != 0 { parts.push("ctrl"); }
-            if mouse_raw::GetAsyncKeyState(0x12) as u16 & 0x8000 != 0 { parts.push("alt"); }
-            if mouse_raw::GetAsyncKeyState(0x10) as u16 & 0x8000 != 0 { parts.push("shift"); }
+            if unsafe { mouse_raw::GetAsyncKeyState(0x11) } as u16 & 0x8000 != 0 { parts.push("ctrl"); }
+            if unsafe { mouse_raw::GetAsyncKeyState(0x12) } as u16 & 0x8000 != 0 { parts.push("alt"); }
+            if unsafe { mouse_raw::GetAsyncKeyState(0x10) } as u16 & 0x8000 != 0 { parts.push("shift"); }
             let combo = if parts.is_empty() {
                 format!("mouse{n}")
             } else {
@@ -426,7 +426,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: mouse_raw::WPARAM, lpara
             }
         }
     }
-    mouse_raw::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    unsafe { mouse_raw::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
 /// Поток хука: ставится один раз на всё время жизни приложения. Пока нет

@@ -97,8 +97,57 @@ pub async fn yt_play(query: String, skip: Option<u32>) -> Result<String, String>
 
 const TWITCH_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
 
+/// Нормализация логина для сопоставления БЕЗ подчёркиваний: голосом число
+/// «нижних подчёркиваний» не передать — STT пишет сколько угодно, а каналы
+/// «samoylov», «samoylov_» и «samoylov___» с точки зрения пользователя одно
+/// и то же имя. Сравниваем в нижнем регистре без «_».
+fn norm_login(s: &str) -> String {
+    s.to_lowercase().replace('_', "")
+}
+
 /// Первый канал Twitch по запросу, начиная с позиции `skip` («следующий» = 1).
+/// Приоритет: точное совпадение логина без учёта «_» (при skip=0), затем
+/// порядок выдачи поиска. Если поиск пуст и в запросе есть «_» — повторяем
+/// без них: Twitch поиск по «samoylov_» может ничего не найти, а по
+/// «samoylov» находит и канал «samoylov___».
 fn first_twitch_channel(query: &str, skip: u32) -> Result<(String, String), String> {
+    let mut items = twitch_search_channels(query).unwrap_or_default();
+    // поиск по «samoylov_» может не найти канал «samoylov___» — повторяем
+    // без подчёркиваний, если первый заход дал пустоту
+    if items.is_empty() && query.contains('_') {
+        if let Some(items2) = twitch_search_channels(&query.replace('_', "")) {
+            items = items2;
+        }
+    }
+    if items.is_empty() {
+        return Err(format!(
+            "[no-more] {}",
+            tr!("на twitch не нашлось такого канала", "no such channel found on twitch")
+        ));
+    }
+
+    // точное совпадение без учёта подчёркиваний — сильнее порядка выдачи
+    if skip == 0 {
+        let q = norm_login(query);
+        for it in &items {
+            if let Some(l) = it["login"].as_str() {
+                if norm_login(l) == q && !q.is_empty() {
+                    let name = it["displayName"].as_str().unwrap_or(l);
+                    return Ok((l.to_string(), name.to_string()));
+                }
+            }
+        }
+    }
+
+    let first = items
+        .get(skip as usize)
+        .ok_or_else(|| format!("[no-more] {}", tr!("на twitch больше нечего включать", "nothing more to play on twitch")))?;
+    let login = first["login"].as_str().ok_or_else(|| tr!("у канала нет логина", "the channel has no login"))?;
+    let name = first["displayName"].as_str().unwrap_or(login);
+    Ok((login.to_string(), name.to_string()))
+}
+
+fn twitch_search_channels(query: &str) -> Option<Vec<serde_json::Value>> {
     let gql = format!(
         "{{ searchFor(userQuery: {}, platform: \"all\") {{ channels {{ items {{ login displayName }} }} }} }}",
         serde_json::to_string(query).unwrap_or_else(|_| "\"\"".into())
@@ -108,17 +157,13 @@ fn first_twitch_channel(query: &str, skip: u32) -> Result<(String, String), Stri
         .set("client-id", TWITCH_CLIENT_ID)
         .timeout(Duration::from_secs(15))
         .send_json(body)
-        .map_err(|e| trf!("twitch не ответил: {e}", "twitch did not respond: {e}"))?;
-    let v: serde_json::Value = resp.into_json().map_err(|e| trf!("ответ twitch: {e}", "twitch response: {e}"))?;
-    let items = v["data"]["searchFor"]["channels"]["items"]
-        .as_array()
-        .ok_or_else(|| tr!("twitch вернул неожиданный ответ", "twitch returned an unexpected response"))?;
-    let first = items
-        .get(skip as usize)
-        .ok_or_else(|| format!("[no-more] {}", tr!("на twitch больше нечего включать", "nothing more to play on twitch")))?;
-    let login = first["login"].as_str().ok_or_else(|| tr!("у канала нет логина", "the channel has no login"))?;
-    let name = first["displayName"].as_str().unwrap_or(login);
-    Ok((login.to_string(), name.to_string()))
+        .ok()?;
+    let v: serde_json::Value = resp.into_json().ok()?;
+    Some(
+        v["data"]["searchFor"]["channels"]["items"]
+            .as_array()?
+            .clone(),
+    )
 }
 
 /// «Включи … на твиче»: открыть канал с номером `skip` — трансляция заиграет сама.
@@ -141,4 +186,19 @@ pub async fn twitch_play(query: String, skip: Option<u32>) -> Result<String, Str
     })
     .await
     .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::norm_login;
+
+    #[test]
+    fn norm_login_ignores_underscores_and_case() {
+        // «самойлов_» голосом даёт непредсказуемое число «_» — все варианты
+        // должны сводиться к одному каналу
+        assert_eq!(norm_login("samoylov___"), norm_login("samoylov_"));
+        assert_eq!(norm_login("Samoylov"), norm_login("samoylov"));
+        assert_eq!(norm_login("__a__b__"), "ab");
+        assert_ne!(norm_login("samoylov"), norm_login("samoylova"));
+    }
 }
