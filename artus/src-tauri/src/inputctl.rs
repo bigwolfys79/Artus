@@ -39,6 +39,7 @@ fn regex_escape(s: &str) -> String {
 fn window_rect(
     process: Option<String>,
     title: Option<String>,
+    prefer_title: bool,
 ) -> Result<(String, i32, i32, i32, i32), String> {
     // значения подставляются в PS-строку в одинарных кавычках — экранируем ';
     // заголовок идёт в regex (-match) — экранируем и метасимволы
@@ -130,12 +131,17 @@ public class ArtusFocus {
 }
 '@
 $p = $null
-# 1) приоритет — окно в фокусе: «разверни видео» = видео, которое смотрят сейчас
-$fg = [ArtusFocus]::GetForegroundWindow()
-if ($fg -ne [IntPtr]::Zero) {
-  $fp = Get-Process -Id ([ArtusFocus]::FgPid($fg)) -ErrorAction SilentlyContinue
-  if ($fp -and $fp.ProcessName -ne 'artus' -and $fp.MainWindowHandle -ne 0) {
-    $p = $fp
+# 1) приоритет — окно в фокусе: «разверни видео» = видео, которое смотрят
+# сейчас. Для siteClose (prefer_title=1) приоритета фокуса НЕТ: закрытие
+# вкладки обязано пойти в окно по заголовку, иначе Ctrl+W уйдёт в чужое
+# сфокусированное окно (редактор, чат) и закроет ЕГО вкладку
+if ('%PREFER%' -ne '1') {
+  $fg = [ArtusFocus]::GetForegroundWindow()
+  if ($fg -ne [IntPtr]::Zero) {
+    $fp = Get-Process -Id ([ArtusFocus]::FgPid($fg)) -ErrorAction SilentlyContinue
+    if ($fp -and $fp.ProcessName -ne 'artus' -and $fp.MainWindowHandle -ne 0) {
+      $p = $fp
+    }
   }
 }
 # 2) иначе — поиск по заголовку/процессу (браузер с видео, плеер в фоне)
@@ -171,7 +177,8 @@ if ($res -ne 'denied') {
 }
 "#
     .replace("%PROCESS%", &process)
-    .replace("%TITLE%", &title);
+    .replace("%TITLE%", &title)
+    .replace("%PREFER%", if prefer_title { "1" } else { "0" });
     let out = ps(&script)?;
     let mut parts = out.split('\t');
     match parts.next() {
@@ -205,16 +212,41 @@ if ($res -ne 'denied') {
 }
 
 /// Вывести окно на передний план: по подстроке заголовка («YouTube») или
-/// имени процесса («firefox»). Возвращает заголовок сфокусированного окна —
-/// фронтенд пишет его в журнал.
+/// имени процесса («firefox»). prefer_title=true — НЕ отдавать приоритет
+/// сфокусированному окну (siteClose: Ctrl+W обязан уйти в окно по заголовку).
+/// Возвращает заголовок сфокусированного окна — фронтенд пишет его в журнал.
 #[tauri::command(async)]
 pub async fn focus_window(
     process: Option<String>,
     title: Option<String>,
+    prefer_title: Option<bool>,
 ) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || window_rect(process, title).map(|(t, ..)| t))
+    let prefer = prefer_title.unwrap_or(false);
+    tokio::task::spawn_blocking(move || window_rect(process, title, prefer).map(|(t, ..)| t))
         .await
         .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
+}
+
+/// Заголовки главных окон процесса («firefox») — для siteClose без
+/// управляемого Firefox: заголовок окна = заголовок активной вкладки,
+/// по нему находим окно со стримом/видео и закрываем вкладку Ctrl+W.
+#[tauri::command(async)]
+pub async fn windows_titles(process: String) -> Result<Vec<String>, String> {
+    if process.is_empty() || !process.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(tr!("укажите имя процесса (буквы/цифры)", "specify a process name (letters/digits)"));
+    }
+    tokio::task::spawn_blocking(move || {
+        let script = format!(
+            r#"Get-Process -Name '{}' -ErrorAction SilentlyContinue |
+  Where-Object {{ $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne '' }} |
+  ForEach-Object {{ $_.MainWindowTitle }}"#,
+            process
+        );
+        let out = ps(&script)?;
+        Ok(out.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+    })
+    .await
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
 }
 
 /// Вывести окно с видео на передний план и кликнуть по его центру.
@@ -229,7 +261,7 @@ pub async fn video_click_focus(
     double_click: Option<bool>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let (win_title, left, top, right, bottom) = window_rect(process, title)?;
+        let (win_title, left, top, right, bottom) = window_rect(process, title, false)?;
         let cx = (left + right) / 2;
         // 40% высоты: у VK Видео/YouTube/страниц с iframe плеер занимает
         // верхнюю часть страницы — центр окна попадает в комментарии ниже
@@ -338,6 +370,10 @@ pub fn window_action(action: String) -> Result<String, String> {
         "minimize" => combo(&mut en, &[meta], Key::DownArrow),
         "maximize" => combo(&mut en, &[meta], Key::UpArrow),
         "close" => combo(&mut en, &[alt], Key::F4),
+        // Ctrl+W — закрыть активную вкладку браузера (siteClose без
+        // управляемого Firefox: заголовок окна = заголовок активной вкладки;
+        // 0x57 = VK_W — Unicode('w') падает на русской раскладке)
+        "closeTab" => combo(&mut en, &[Key::Control], Key::Other(0x57)),
         "next" => combo(&mut en, &[alt], Key::Tab),
         _ => return Err(trf!("неизвестное действие с окном: {action}", "unknown window action: {action}")),
     };

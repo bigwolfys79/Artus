@@ -200,6 +200,7 @@ pub fn run() {
             skills::skills_create_sample,
             // Этап 12: окна и мышь
             inputctl::window_action,
+            inputctl::windows_titles,
             inputctl::focus_window,
             inputctl::video_click_focus,
             inputctl::mouse_click,

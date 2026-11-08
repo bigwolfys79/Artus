@@ -24,6 +24,37 @@ export function setLastPlayForTest(v: typeof lastPlay): void {
 const NEXT_RE =
   /^(следующий|следующее|дальше|другой|другое|следующий трек|следующее видео|следующий ролик|пропусти|пропустить|не это|следующая|ещё|еще)$/;
 
+/** Закрытие вкладок БЕЗ управляемого Firefox: заголовок окна Firefox равен
+ * заголовку его активной вкладки («Reccrent - Twitch — Mozilla Firefox»).
+ * Отыскиваем окно по слову сайта/канала в заголовке, выводим на передний
+ * план (focus_window) и закрываем активную вкладку Ctrl+W — ровно так же,
+ * как работает открытие вкладки обычным способом, без перезапуска браузера.
+ * Цикл до 5: «закрой все вкладки» может закрыть по одной в каждом окне. */
+async function closeUnmanagedTabs(
+  titleWords: string[],
+): Promise<{ closed: number; active: string; firefoxRunning: boolean }> {
+  let closed = 0;
+  let active = "";
+  for (let i = 0; i < 5; i++) {
+    const titles = await invoke<string[]>("windows_titles", { process: "firefox" });
+    if (!titles.length) return { closed, active, firefoxRunning: false };
+    active = titles[0] ?? "";
+    const target = titles.find((t) => {
+      const lt = t.toLowerCase();
+      return titleWords.some((w) => lt.includes(w));
+    });
+    if (!target) break;
+    // prefer_title: НЕ отдавать приоритет сфокусированному окну — иначе
+    // Ctrl+W закрыл бы вкладку того окна, что в фокусе сейчас (не Firefox)
+    await invoke("focus_window", { process: "firefox", title: target, preferTitle: true });
+    await invoke("window_action", { action: "closeTab" });
+    closed += 1;
+    // вкладка (и, возможно, окно) закрываются асинхронно — даём Firefox время
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  return { closed, active, firefoxRunning: true };
+}
+
 async function play(
   ctx: SkillContext,
   play: { query: string; site: string; fallback: string },
@@ -111,6 +142,7 @@ export const skill: Skill = {
       const siteLabel = isTwitch ? "Twitch" : "YouTube";
       const channel = String(intent.params.channel ?? "").trim();
       const raw = String(intent.params.raw ?? "").trim();
+      const rawName = raw || channel; // имя, как его назвал пользователь
       const closeAll = intent.params.all === true;
       const exactUrl = String(intent.params.url ?? "").trim(); // выбор из окна
       const norm = (x: string): string => x.toLowerCase().replace(/_/g, "");
@@ -188,7 +220,48 @@ export const skill: Skill = {
         }
         return true;
       } catch (e) {
-        ctx.reply(String(e), "error");
+        const err = String(e);
+        // Управляемого Firefox нет ([firefox-unmanaged] — чужая сессия,
+        // [no-firefox] — браузер закрыт): BiDi-списка вкладок нет, но закрыть
+        // активную вкладку можно по заголовку ОКНА (он равен заголовку
+        // активной вкладки): focus_window → Ctrl+W. Открытие работает точно
+        // так же — обычным способом, без перезапуска браузера.
+        if (err.includes("[firefox-unmanaged]") || err.includes("[no-firefox]")) {
+          try {
+            const titleWords = names.length ? names : [isTwitch ? "twitch" : "youtube"];
+            const r = await closeUnmanagedTabs(titleWords);
+            if (r.closed > 0) {
+              if (names.length) {
+                ctx.reply(
+                  L(`На ${siteLabel} «${rawName}» закрыла.`, `Closed “${rawName}” on ${siteLabel}.`),
+                  "",
+                  L("Стрим закрыла", "Stream closed"),
+                );
+              } else if (r.closed === 1) {
+                ctx.reply(L(`Вкладку ${siteLabel} закрыла.`, `Closed the ${siteLabel} tab.`), "", L("Вкладку закрыла", "Tab closed"));
+              } else {
+                ctx.reply(L(`Закрыла вкладок ${siteLabel}: ${r.closed}.`, `Closed ${r.closed} ${siteLabel} tabs.`), "", L("Вкладки закрыла", "Tabs closed"));
+              }
+            } else if (!r.firefoxRunning) {
+              ctx.reply(L("Firefox не запущен.", "Firefox is not running."), "");
+            } else if (names.length) {
+              ctx.reply(
+                L(`Вкладка «${rawName}» сейчас не активна в Firefox (активная: «${r.active}»). Откройте её и скажите ещё раз.`, `The “${rawName}” tab is not active in Firefox (active: “${r.active}”). Open it and ask again.`),
+                "",
+              );
+            } else {
+              ctx.reply(
+                L(`Активная вкладка Firefox — «${r.active}», это не ${siteLabel}. Откройте вкладку ${siteLabel} и повторите.`, `The active Firefox tab is “${r.active}”, not ${siteLabel}. Open a ${siteLabel} tab and try again.`),
+                "",
+              );
+            }
+            return true;
+          } catch (e2) {
+            ctx.reply(String(e2), "error");
+            return true;
+          }
+        }
+        ctx.reply(err, "error");
         return true;
       } finally {
         ctx.typing(false);
