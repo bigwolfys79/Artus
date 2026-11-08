@@ -4,7 +4,7 @@
  * чей-то командный маршрут. Новые маршруты brain добавляются сюда (ru и en).
  */
 import { describe, expect, it } from "vitest";
-import { fixLayout, parse } from "./brain";
+import { fixLayout, parse, parseSiteClose } from "./brain";
 
 describe("parse — приложения и сайты", () => {
   const cases: [string, string][] = [
@@ -52,6 +52,87 @@ describe("fixLayout — раскладка клавиатуры", () => {
     const i = parse("открой на твиче самойлов")!;
     expect(i.kind).toBe("twitchPick");
     expect(i.params.query).toBe("samoylov");
+  });
+
+  it("«закрой канал самойлов на твиче» → siteClose Twitch (не поиск канала!)", () => {
+    const i = parse("закрой канал самойлов на твиче")!;
+    expect(i.kind).toBe("siteClose");
+    expect(i.params.site).toBe("Twitch");
+    expect(i.params.channel).toBe("samoylov");
+    expect(i.params.all).toBeUndefined();
+  });
+
+  it("«закрой стрим арвен93 на твиче» → siteClose с транслитерацией", () => {
+    const i = parse("закрой стрим арвен93 на твиче")!;
+    expect(i.kind).toBe("siteClose");
+    expect(i.params.site).toBe("Twitch");
+    expect(i.params.channel).toBe("arven93");
+  });
+
+  it("«закрой видео на ютубе» → siteClose YouTube (не поиск)", () => {
+    const i = parse("закрой видео на ютубе")!;
+    expect(i.kind).toBe("siteClose");
+    expect(i.params.site).toBe("YouTube");
+    expect(i.params.channel).toBeUndefined();
+  });
+
+  it("«закрой канал академии на ютубе» → siteClose YouTube с raw (кириллица в заголовке)", () => {
+    const i = parse("закрой канал академии на ютубе")!;
+    expect(i.kind).toBe("siteClose");
+    expect(i.params.site).toBe("YouTube");
+    expect(i.params.channel).toBe("akademii");
+    expect(i.params.raw).toBe("академии");
+  });
+});
+
+describe("parseSiteClose — вариации закрытия вкладок Twitch/YouTube", () => {
+  it("«закрой твич» → без канала и без all", () => {
+    const i = parseSiteClose("закрой твич")!;
+    expect(i.kind).toBe("siteClose");
+    expect(i.params.site).toBe("Twitch");
+    expect(i.params.channel).toBeUndefined();
+    expect(i.params.all).toBeUndefined();
+  });
+  it("«закрой вкладку твич» (кириллица) → siteClose Twitch", () => {
+    expect(parseSiteClose("закрой вкладку твич")!.params.site).toBe("Twitch");
+  });
+  it("«закрой вкладку twitch» (латиница) → siteClose Twitch", () => {
+    expect(parseSiteClose("закрой вкладку twitch")!.params.site).toBe("Twitch");
+  });
+  it("«закрой вкладку ютуба» → siteClose YouTube", () => {
+    expect(parseSiteClose("закрой вкладку ютуба")!.params.site).toBe("YouTube");
+  });
+  it("«закрой вкладку youtube» → siteClose YouTube", () => {
+    expect(parseSiteClose("закрой вкладку youtube")!.params.site).toBe("YouTube");
+  });
+  it("«закрой все вкладки твича» → all", () => {
+    const i = parseSiteClose("закрой все вкладки твича")!;
+    expect(i.kind).toBe("siteClose");
+    expect(i.params.all).toBe(true);
+    expect(i.params.channel).toBeUndefined();
+  });
+  it("«закрой обе вкладки на твиче» → all", () => {
+    expect(parseSiteClose("закрой обе вкладки на твиче")!.params.all).toBe(true);
+  });
+  it("«закрой все вкладки ютуба» → all, YouTube", () => {
+    const i = parseSiteClose("закрой все вкладки ютуба")!;
+    expect(i.params.all).toBe(true);
+    expect(i.params.site).toBe("YouTube");
+  });
+  it("«закрой вкладку с каналом самойлов на твиче» → канал samoylov", () => {
+    expect(parseSiteClose("закрой вкладку с каналом самойлов на твиче")!.params.channel).toBe("samoylov");
+  });
+  it("«закрой на твиче самойлов» (хвост-порядок) → канал samoylov", () => {
+    expect(parseSiteClose("закрой на твиче самойлов")!.params.channel).toBe("samoylov");
+  });
+  it("не-закрытие («открой вкладку твич») → null", () => {
+    expect(parseSiteClose("открой вкладку твич")).toBeNull();
+  });
+  it("сайт не назван («закрой вкладку») → null", () => {
+    expect(parseSiteClose("закрой вкладку")).toBeNull();
+  });
+  it("оба сайта сразу — неоднозначно → null", () => {
+    expect(parseSiteClose("закрой вкладки твича и ютуба")).toBeNull();
   });
 
   it("«включи музыку на twitch» (латинский twitch) → ytPlay с дефолтным запросом", () => {

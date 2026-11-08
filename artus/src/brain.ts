@@ -21,6 +21,7 @@ export type Kind =
   | "listApps" | "rescanApps" | "nextApps" | "clearLog"
   | "log" | "clear" | "chat" | "forget" | "like" | "dislike" | "exit"
   | "ytPlay" | "ytNext" | "twitchPick"            // «включи музыку на ютубе» + «следующий» + выбор канала Twitch
+  | "siteClose"                                   // «закрой вкладку/стрим/канал на твиче/ютубе»
   | "excelWrite" | "excelRead" | "excelSheets" | "excelSave"  // Excel через COM
   // Этапы 5–13 (модули/skills)
   | "remember" | "recall" | "forgetFacts"       // 5: постоянная память
@@ -208,6 +209,59 @@ const CHANNEL_SITES: {
   },
 ];
 
+/** «закрой вкладку/стрим/канал/видео [имя] на твиче/ютубе» → интент закрытия
+ *  вкладок сайта (НЕ поиск канала — раньше «закрой канал самойлов на твиче»
+ *  уходило в GQL-поиск и отвечало «канала не нашёл»). Сайты: Twitch, YouTube.
+ *  Разбирает вариации: «закрой твич», «закрой вкладку твич/twitch»,
+ *  «закрой все вкладки твича/ютуба», «закрой канал самойлов на твиче»,
+ *  «закрой видео X на ютубе», «закрой на твиче самойлов». channel — имя
+ *  канала транслитом (логины латиницей, «_» голосом не передать), raw —
+ *  как сказано (для заголовков вкладок на кириллице), all — «все/обе».
+ *  Возвращает null, если фраза не про закрытие. */
+export function parseSiteClose(text: string): Intent | null {
+  const t = text.replace(/ё/g, "е").trim();
+  if (!/^закр[а-яё]*(\s|$)/.test(t)) return null; // закрой/закройте/закрывай
+  const isTwitch = /(?:твич|twitch)/.test(t);
+  const isYouTube = /(?:ютуб|ютюб|youtube)/.test(t);
+  if (isTwitch === isYouTube) return null; // сайт не назван или названы оба
+  const site = isTwitch ? "Twitch" : "YouTube";
+  let rest = t.replace(/^закр[а-яё]*\s+/, "");
+  const all = /^(?:все|обе|обеих)\s+/.test(rest);
+  if (all) rest = rest.replace(/^(?:все|обе|обеих)\s+/, "");
+  rest = rest
+    .replace(/вкладк[а-яё]*/g, " ")
+    .replace(/трансляци[а-яё]*/g, " ")
+    .replace(/стрим[а-яё]*/g, " ")
+    .replace(/канал[а-яё]*/g, " ")
+    .replace(/видео/g, " ")
+    .replace(/ролик[а-яё]*/g, " ")
+    .replace(/(?:на\s+)?твич[а-яё]*/g, " ")
+    .replace(/(?:на\s+)?ютуб[а-яё]*/g, " ")
+    .replace(/(?:на\s+)?ютюб[а-яё]*/g, " ")
+    .replace(/twitch/g, " ")
+    .replace(/youtube/g, " ")
+    .replace(/(?:^|\s)(?:с|со)\s+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  // подчёркивания голосом не передать — вырезаем, как в поиске каналов
+  const clean = rest
+    .replace(/нижн[еия][а-яё]*\s+подчерк[а-яё]*/gi, " ")
+    .replace(/(?<![а-яё])подчерк[а-яё]*/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const channel = clean ? translit(clean) : "";
+  return {
+    kind: "siteClose",
+    params: {
+      site,
+      ...(channel ? { channel } : {}),
+      ...(clean && clean !== channel ? { raw: clean } : {}),
+      ...(all ? { all: true } : {}),
+    },
+    reply: "",
+  };
+}
+
 export function parse(raw: string): Intent | null {
   const text = raw.trim().toLowerCase().replace(/[!.,?]+$/, "");
 
@@ -380,6 +434,13 @@ export function parse(raw: string): Intent | null {
     // \b с кириллицей не работает, мусорные имена отсеиваем после матча:
     // «что на твиче» — вопрос; «включи музыку на ютубе» — команда, не канал
     if (/^(что|кто|как|где|когда|почему|какой|какая)(\s|$)/.test(name)) continue;
+    // «закрой канал/стрим/видео <имя> на твиче/ютубе» — закрытие вкладки,
+    // а не поиск канала: проверяем ДО ветки медиа-слов, иначе «стрим»/«видео»
+    // уводят в ytPlay
+    if (site.label === "Twitch" || site.label === "YouTube") {
+      const close = parseSiteClose(text);
+      if (close) return close;
+    }
     if (IMP_TEST.test(name) || MEDIA_WORDS.test(name)) {
       // поиск по платформе: убираем глаголы-команды, оставляем контент
       let query = name.replace(IMP_STRIP, " ").replace(/\s+/g, " ").trim();

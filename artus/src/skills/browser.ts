@@ -12,6 +12,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
+import { parseSiteClose } from "../brain";
 import { L, getLang } from "../i18n";
 import { loadSettings } from "../settings";
 import { registerSkill } from "./registry";
@@ -132,6 +133,14 @@ export const skill: Skill = {
     // закрыть браузер / вкладку (номер до или после слова «вкладку»)
     let m = t.match(/^закрой\s+(браузер|firefox|фаерфокс|файрфокс)$/);
     if (m) return { kind: "browserCloseBrowser", params: {}, reply: L("Закрываю браузер", "Closing the browser") };
+    // «закрой вкладку твич/twitch/ютуб/youtube», «закрой все вкладки твича»,
+    // «закрой канал X на твиче/ютубе» — маршрут сайтов: в resolve_tab запрос
+    // «твич»/«ютуб» кириллицей twitch.tv/youtube.com не находит, а несколько
+    // вкладок требуют выбора (дизамбигуация — в siteClose модуля ytplay)
+    if (/^закр/.test(t) && /(?:твич|twitch|ютуб|ютюб|youtube)/.test(t)) {
+      const close = parseSiteClose(t);
+      if (close) return close;
+    }
     m = t.match(/^закрой\s+(?:вкладку|таб)\s*(.*)$/);
     if (m) {
       const n = tabNumber(m[1] ?? "");

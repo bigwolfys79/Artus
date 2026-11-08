@@ -70,7 +70,7 @@ export const skill: Skill = {
     );
   },
 
-  kinds: ["ytPlay", "ytNext", "twitchPick"],
+  kinds: ["ytPlay", "ytNext", "twitchPick", "siteClose"],
 
   tools: [
     {
@@ -98,6 +98,101 @@ export const skill: Skill = {
       skipIndex += 1;
       await play(ctx, lastPlay, skipIndex);
       return true;
+    }
+    // «закрой вкладку твич/ютуб», «закрой канал/стрим/видео <имя> на твиче/
+    // ютубе», «закрой все вкладки твича»: закрытие вкладок сайта в управляемом
+    // Firefox. Без имени и с несколькими вкладками — окно выбора (тот же
+    // механизм, что у каналов); «все» закрывает все вкладки сайта. Реплики в
+    // женском роде — gender.ts сам подставит мужской под выбранный голос.
+    if (intent.kind === "siteClose") {
+      const site = String(intent.params.site ?? "Twitch");
+      const isTwitch = site === "Twitch";
+      const siteRe = isTwitch ? /twitch\.tv/i : /(?:youtube\.com|youtu\.be)/i;
+      const siteLabel = isTwitch ? "Twitch" : "YouTube";
+      const channel = String(intent.params.channel ?? "").trim();
+      const raw = String(intent.params.raw ?? "").trim();
+      const closeAll = intent.params.all === true;
+      const exactUrl = String(intent.params.url ?? "").trim(); // выбор из окна
+      const norm = (x: string): string => x.toLowerCase().replace(/_/g, "");
+      const names = [channel, raw].filter((s) => s).map((s) => s.toLowerCase());
+      ctx.typing(true);
+      try {
+        const tabs = await invoke<{ index: number; title: string; url: string }[]>("browser_tabs");
+        const siteTabs = tabs.filter((t) => siteRe.test(t.url));
+        if (exactUrl) {
+          const tab = siteTabs.find((t) => t.url === exactUrl);
+          if (!tab) {
+            ctx.reply(L("Эта вкладка уже закрыта.", "That tab is already closed."), "");
+            return true;
+          }
+          await invoke("browser_close_tab", { query: tab.url });
+          ctx.reply(L(`Вкладку ${siteLabel} закрыла.`, `Closed the ${siteLabel} tab.`), "");
+          return true;
+        }
+        let targets = siteTabs;
+        if (names.length) {
+          targets = siteTabs.filter((t) => {
+            // канал: сегмент адреса (twitch.tv/<login>, youtube.com/@<handle>)
+            const m = t.url.match(/(?:twitch\.tv|youtube\.com)\/(?:@|c\/|user\/|channel\/)?([A-Za-z0-9_]+)/i);
+            const byUrl = m !== null && m !== undefined && names.some((n) => norm(m[1]) === norm(n));
+            const byTitle = names.some((n) => t.title.toLowerCase().includes(n));
+            return byUrl || byTitle;
+          });
+          if (!targets.length) {
+            ctx.reply(
+              L(
+                `На ${isTwitch ? "Twitch" : "YouTube"} «${raw || channel}» сейчас не открыт.`,
+                `Nothing for “${raw || channel}” is open on ${siteLabel}.`,
+              ),
+              "",
+            );
+            return true;
+          }
+        }
+        if (!targets.length) {
+          ctx.reply(L(`Открытых вкладок ${siteLabel} нет.`, `There are no open ${siteLabel} tabs.`), "");
+          return true;
+        }
+        if (!names.length && !closeAll && targets.length > 1) {
+          // несколько вкладок сайта без имени — переспрашиваем окном выбора
+          ctx.addMsg(
+            "artus",
+            targets.map((t, i) => `${i + 1}. ${t.title || t.url}`).join("\n"),
+            "ok",
+          );
+          ctx.reply(
+            L(`Вкладок ${siteLabel} несколько — назовите номер или выберите в окне.`, `Several ${siteLabel} tabs are open — say the number or pick one in the window.`),
+            "",
+            L(`Вкладок ${siteLabel} несколько, назовите номер`, `Several ${siteLabel} tabs, say the number`),
+          );
+          ctx.offerOptions?.(
+            targets.map((t) => t.title || t.url),
+            targets.map((t) => ({ kind: "siteClose", params: { site, url: t.url }, reply: "" })),
+          );
+          return true;
+        }
+        for (const t of targets) {
+          await invoke("browser_close_tab", { query: t.url });
+        }
+        const n = targets.length;
+        if (names.length) {
+          ctx.reply(
+            L(`На ${siteLabel} «${raw || channel}» закрыла.`, `Closed “${raw || channel}” on ${siteLabel}.`),
+            "",
+            L("Стрим закрыла", "Stream closed"),
+          );
+        } else if (n === 1) {
+          ctx.reply(L(`Вкладку ${siteLabel} закрыла.`, `Closed the ${siteLabel} tab.`), "", L("Вкладку закрыла", "Tab closed"));
+        } else {
+          ctx.reply(L(`Закрыла вкладок ${siteLabel}: ${n}.`, `Closed ${n} ${siteLabel} tabs.`), "", L("Вкладки закрыла", "Tabs closed"));
+        }
+        return true;
+      } catch (e) {
+        ctx.reply(String(e), "error");
+        return true;
+      } finally {
+        ctx.typing(false);
+      }
     }
     // «открой канал на твиче самойлов»: кандидаты → окно выбора с номерами.
     // Единственный/точный кандидат (сопоставление без учёта «_») — сразу играем.

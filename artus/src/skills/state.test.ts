@@ -496,3 +496,93 @@ describe("twitchPick — кандидаты каналов", () => {
     expect(ctx.offeredIntents.length).toBe(0);
   });
 });
+
+// ── siteClose: «закрой вкладку твич/ютуб / канал X на твиче» ─────────────────
+
+describe("siteClose — закрытие вкладок Twitch/YouTube", () => {
+  const TABS = [
+    { index: 1, title: "Reccrent - Twitch", url: "https://www.twitch.tv/samoylov___" },
+    { index: 2, title: "Arven93 - Twitch", url: "https://www.twitch.tv/arven93" },
+    { index: 3, title: "Прогноз погоды — YouTube", url: "https://www.youtube.com/watch?v=abc123" },
+    { index: 4, title: "Новости", url: "https://news.ru" },
+  ];
+
+  it("одна вкладка Twitch без имени — закрывается сразу, без окна выбора", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? [TABS[0], TABS[3]] : null));
+    const ctx = makeCtx();
+    const handled = await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch" }, reply: "" }, ctx);
+    expect(handled).toBe(true);
+    expect(ctx.offeredIntents.length).toBe(0);
+    expect(invokeMock.mock.calls.some((c) => c[0] === "browser_close_tab" && (c[1] as { query?: string })?.query === TABS[0].url)).toBe(true);
+    expect(ctx.replies[0]).toContain("закрыла");
+  });
+
+  it("несколько вкладок Twitch без имени — окно выбора, ничего не закрывается", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? TABS : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch" }, reply: "" }, ctx);
+    expect(ctx.offeredLabels).toEqual([TABS[0].title, TABS[1].title]);
+    expect(ctx.offeredIntents.map((i) => i.params.url)).toEqual([TABS[0].url, TABS[1].url]);
+    expect(ctx.offeredIntents.every((i) => i.kind === "siteClose" && i.params.site === "Twitch")).toBe(true);
+    expect(invokeMock.mock.calls.some((c) => c[0] === "browser_close_tab")).toBe(false);
+  });
+
+  it("«закрой все вкладки твича» (all) — закрывает все вкладки Twitch и только их", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? TABS : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch", all: true }, reply: "" }, ctx);
+    const closed = invokeMock.mock.calls.filter((c) => c[0] === "browser_close_tab").map((c) => (c[1] as { query?: string })?.query);
+    expect(closed).toEqual([TABS[0].url, TABS[1].url]);
+    expect(ctx.replies[0]).toContain("2");
+  });
+
+  it("канал с «_» матчится без учёта подчёркиваний (samoylov → samoylov___)", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? TABS : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch", channel: "samoylov" }, reply: "" }, ctx);
+    const closed = invokeMock.mock.calls.filter((c) => c[0] === "browser_close_tab").map((c) => (c[1] as { query?: string })?.query);
+    expect(closed).toEqual([TABS[0].url]);
+    expect(ctx.replies[0]).toContain("samoylov");
+  });
+
+  it("YouTube: канал по кириллице в заголовке вкладки (raw)", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? TABS : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "YouTube", channel: "pogoda", raw: "погоды" }, reply: "" }, ctx);
+    const closed = invokeMock.mock.calls.filter((c) => c[0] === "browser_close_tab").map((c) => (c[1] as { query?: string })?.query);
+    expect(closed).toEqual([TABS[2].url]);
+  });
+
+  it("YouTube: канал по сегменту адреса (@handle)", async () => {
+    const tabs = [{ index: 1, title: "Видео", url: "https://www.youtube.com/@samoylov/videos" }];
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? tabs : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "YouTube", channel: "samoylov" }, reply: "" }, ctx);
+    const closed = invokeMock.mock.calls.filter((c) => c[0] === "browser_close_tab").map((c) => (c[1] as { query?: string })?.query);
+    expect(closed).toEqual([tabs[0].url]);
+  });
+
+  it("канал не открыт — честный ответ, ничего не закрывается", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? TABS : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch", channel: "nonexistent" }, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("не открыт");
+    expect(invokeMock.mock.calls.some((c) => c[0] === "browser_close_tab")).toBe(false);
+  });
+
+  it("нет вкладок сайта — сообщение без ошибки и без закрытий", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? [TABS[3]] : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch" }, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("нет");
+    expect(invokeMock.mock.calls.some((c) => c[0] === "browser_close_tab")).toBe(false);
+  });
+
+  it("выбор из окна (url) — закрывается именно выбранная вкладка", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "browser_tabs" ? TABS : null));
+    const ctx = makeCtx();
+    await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch", url: TABS[1].url }, reply: "" }, ctx);
+    const closed = invokeMock.mock.calls.filter((c) => c[0] === "browser_close_tab").map((c) => (c[1] as { query?: string })?.query);
+    expect(closed).toEqual([TABS[1].url]);
+  });
+});
