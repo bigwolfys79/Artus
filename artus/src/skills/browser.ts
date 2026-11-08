@@ -120,6 +120,13 @@ export const skill: Skill = {
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е").replace(/[!.?]+$/g, "").trim();
+    // «открой на твиче/twitch <канал>» — маршрут brain→ytplay (выбор канала
+    // с нормализацией «_»), НЕ вкладка управляемого Firefox: раньше эта фраза
+    // перехватывалась общим «открой …» и открывала корень twitch.tv
+    // с перезапуском Firefox под управление
+    if (/^(открой|зайди|создай)/.test(t) && /на\s+(?:твич[е]?|twitch)\s+\S/.test(t)) {
+      return null;
+    }
     const browserWord = /(вкладк|браузер|firefox|фаерфокс|файрфокс)/.test(t);
 
     // закрыть браузер / вкладку (номер до или после слова «вкладку»)

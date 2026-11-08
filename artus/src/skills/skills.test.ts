@@ -189,6 +189,10 @@ describe("sysmon — контроль системы", () => {
 });
 
 describe("browser — firefox/вкладки", () => {
+  it("«открой на твиче самойлов» НЕ перехватывается браузером — маршрут brain→ytplay (выбор канала)", () => {
+    expect(m(browser, "открой на твиче самойлов")).toBeNull();
+    expect(m(browser, "открой на twitch samoylov нижнее подчеркивание")).toBeNull();
+  });
   it("ru: закрой браузер → browserCloseBrowser", () => {
     expect(m(browser, "закрой браузер")?.kind).toBe("browserCloseBrowser");
   });
