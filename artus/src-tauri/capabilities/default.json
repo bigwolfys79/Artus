@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Возможности главного окна, окна настроек и окна справки",
-  "windows": ["main", "settings", "help"],
+  "windows": ["main", "settings", "help", "picker"],
   "permissions": [
     "core:default",
     "core:window:allow-close",

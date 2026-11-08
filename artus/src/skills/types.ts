@@ -24,6 +24,8 @@ export interface SkillContext {
   runIntent(intent: Intent): Promise<void>;
   /** Запись в журнал. */
   logChat(kind: "user" | "artus", text: string, ok: boolean, detail?: string): void;
+  /** Окно выбора с нумерованным списком + выбор голосом; intents[i] исполняется при выборе i. */
+  offerOptions?(labels: string[], intents: Intent[]): void;
   /** Текущие настройки. */
   settings: Settings;
 }

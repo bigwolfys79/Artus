@@ -118,6 +118,8 @@ pub fn run() {
             hass::hass_states,
             hass::hass_call,
             meta::debug_trace,
+            meta::open_picker,
+            meta::picker_close,
             hotkeys::hotkeys_register,
             hotkeys::hotkeys_suspend,
             hotkeys::hotkeys_resume,
@@ -136,6 +138,7 @@ pub fn run() {
             // «Включи музыку на ютубе/на твиче» — сразу играет первый результат
             yt::yt_play,
             yt::twitch_play,
+            yt::twitch_search_candidates,
             // Локальный голос Piper
             piper::piper_speak,
             piper::piper_available,

@@ -20,7 +20,7 @@ export type Kind =
   | "clipboardWrite" | "clipboardRead"
   | "listApps" | "rescanApps" | "nextApps" | "clearLog"
   | "log" | "clear" | "chat" | "forget" | "like" | "dislike" | "exit"
-  | "ytPlay" | "ytNext"                          // «включи музыку на ютубе» + «следующий»
+  | "ytPlay" | "ytNext" | "twitchPick"            // «включи музыку на ютубе» + «следующий» + выбор канала Twitch
   | "excelWrite" | "excelRead" | "excelSheets" | "excelSave"  // Excel через COM
   // Этапы 5–13 (модули/skills)
   | "remember" | "recall" | "forgetFacts"       // 5: постоянная память
@@ -208,7 +208,7 @@ const CHANNEL_SITES: {
   },
 ];
 
-export function parse(raw: string): Intent {
+export function parse(raw: string): Intent | null {
   const text = raw.trim().toLowerCase().replace(/[!.,?]+$/, "");
 
   if (/^(привет|здравствуй|здарова|хай|добр(ый|ое)\s(утро|день|вечер))/.test(text)) {
@@ -417,9 +417,9 @@ export function parse(raw: string): Intent {
       );
       if (!q) return null;
       return {
-        kind: "ytPlay",
-        params: { query: q, site: site.label, fallback: site.search(q) },
-        reply: L(`Открываю «${q}» на Twitch`, `Opening «${q}» on Twitch`),
+        kind: "twitchPick",
+        params: { query: q },
+        reply: L(`Ищу канал «${q}» на Twitch`, `Looking for the channel «${q}» on Twitch`),
       };
     }
     const ch = site.squeeze ? translit(name.replace(/\s+/g, "")) : translit(name);

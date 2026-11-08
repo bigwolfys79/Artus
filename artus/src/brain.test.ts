@@ -15,48 +15,47 @@ describe("parse — приложения и сайты", () => {
   ];
   for (const [text, kind] of cases) {
     it(`«${text}» → ${kind}`, () => {
-      expect(parse(text).kind).toBe(kind);
+      expect(parse(text)!.kind).toBe(kind);
     });
   }
 });
 
 describe("parse — поиск (браузер) и погода", () => {
   it("«найди котиков» → search", () => {
-    expect(parse("найди котиков").kind).toBe("search");
+    expect(parse("найди котиков")!.kind).toBe("search");
   });
   it("«найди в интернете новости» НЕ должен уйти в браузерный search — его перехватывает webanswer", () => {
     // этот кейс документирует приоритет: skillMatch(webanswer) стоит раньше parse
-    expect(parse("найди в интернете новости").kind).toBe("search");
+    expect(parse("найди в интернете новости")!.kind).toBe("search");
   });
   it("«погода в москве» → weather", () => {
-    expect(parse("погода в москве").kind).toBe("weather");
+    expect(parse("погода в москве")!.kind).toBe("weather");
   });
   it("«погода завтра» — флаг tomorrow", () => {
-    expect(parse("погода завтра").params.tomorrow).toBe(true);
-    expect(parse("погода сегодня").params.tomorrow).toBe(false);
+    expect(parse("погода завтра")!.params.tomorrow).toBe(true);
+    expect(parse("погода сегодня")!.params.tomorrow).toBe(false);
   });
   it("«открой погоду» в parse уходит в openApp — спец-случай «открой погоду» (brain.ts:436) стоит ПОСЛЕ openApp и в parse недостижим; перехватывает скилл/browser до parse", () => {
     // характеризационный: если поменяешь порядок матчеров в brain.ts — тест напомнит
-    expect(parse("открой погоду").kind).toBe("openApp");
+    expect(parse("открой погоду")!.kind).toBe("openApp");
   });
 });
 
 describe("fixLayout — раскладка клавиатуры", () => {
-  it("«открой на twitch samoylov нижнее подчеркивание» → ytPlay, служебные слова вырезаны, латиница", () => {
-    const i = parse("открой на twitch samoylov нижнее подчеркивание");
-    expect(i.kind).toBe("ytPlay");
-    expect(i.params.site).toBe("Twitch");
+  it("«открой на twitch samoylov нижнее подчеркивание» → twitchPick, служебные слова вырезаны, латиница", () => {
+    const i = parse("открой на twitch samoylov нижнее подчеркивание")!;
+    expect(i.kind).toBe("twitchPick");
     expect(i.params.query).toBe("samoylov"); // «нижнее подчеркивание» вырезано, транслит
   });
 
-  it("«открой на твиче самойлов» → ytPlay с транслитерацией (samoylov)", () => {
-    const i = parse("открой на твиче самойлов");
-    expect(i.kind).toBe("ytPlay");
+  it("«открой на твиче самойлов» → twitchPick с транслитерацией (samoylov)", () => {
+    const i = parse("открой на твиче самойлов")!;
+    expect(i.kind).toBe("twitchPick");
     expect(i.params.query).toBe("samoylov");
   });
 
   it("«включи музыку на twitch» (латинский twitch) → ytPlay с дефолтным запросом", () => {
-    const i = parse("включи музыку на twitch");
+    const i = parse("включи музыку на twitch")!;
     expect(i.kind).toBe("ytPlay");
     expect(i.params.site).toBe("Twitch");
   });

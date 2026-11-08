@@ -25,6 +25,67 @@ pub fn debug_trace(app: AppHandle, msg: String) {
     debug_log(&app, &msg);
 }
 
+/// Окно выбора с нумерованным списком (тема АРТУСА): «открой канал на твиче
+/// самойлов» → список кандидатов, клик или голосовой номер → выбор уходит
+/// в главное окно событием picker-choice. Списокitems рендерит picker.html
+/// (данные — через localStorage: он общий для всех окон приложения).
+#[tauri::command]
+pub fn picker_close(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("picker") {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub async fn open_picker(app: tauri::AppHandle, title: String, items: Vec<String>) -> Result<(), String> {
+    let log = |msg: &str| debug_log(&app, msg);
+    if let Some(w) = app.get_webview_window("picker") {
+        let _ = w.close(); // перерисовываем заново с новым списком
+    }
+    let base = app
+        .get_webview_window("main")
+        .and_then(|m| m.url().ok())
+        .unwrap_or_else(|| "http://tauri.localhost/".parse().expect("static url"));
+    let url = base
+        .join("picker.html")
+        .map_err(|e| trf!("не собрать адрес окна выбора: {e}", "failed to build the picker URL: {e}"))?;
+    // позиция: рядом с окном АРТУСА
+    let mut pos: Option<(f64, f64)> = None;
+    if let Some(m) = app.get_webview_window("main") {
+        if let (Ok(p), Ok(s)) = (m.outer_position(), m.outer_size()) {
+            let scale = m.scale_factor().unwrap_or(1.0);
+            let gap = 16.0 * scale;
+            let sw = 380.0 * scale;
+            let mut px = p.x as f64 + s.width as f64 + gap;
+            if let Ok(Some(mon)) = m.current_monitor() {
+                let right = mon.position().x as f64 + mon.size().width as f64;
+                if px + sw > right {
+                    px = p.x as f64 - sw - gap;
+                }
+            }
+            let x = (px.max(0.0)) / scale;
+            let y = (p.y as f64).max(0.0) / scale;
+            pos = Some((x, y));
+        }
+    }
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(&app, "picker", tauri::WebviewUrl::External(url))
+            .title(if title.is_empty() { "АРТУС — выбор".into() } else { title })
+            .inner_size(380.0, 100.0 + 52.0 * items.len().min(6) as f64)
+            .resizable(false)
+            .always_on_top(true)
+            .focused(true);
+    if let Some((x, y)) = pos {
+        builder = builder.position(x, y);
+    }
+    builder.build().map_err(|e| {
+        log(&format!("picker build: {e}"));
+        trf!("не открыть окно выбора: {e}", "failed to open the picker window: {e}")
+    })?;
+    Ok(())
+}
+
 /// Открыть настройки отдельным окном (или поднять уже открытое).
 /// ВАЖНО: async — синхронная команда выполняется в главном потоке, и
 /// WebviewWindowBuilder::build() блокирует цикл событий: окно создаётся белым,

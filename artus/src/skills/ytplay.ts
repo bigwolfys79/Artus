@@ -70,7 +70,7 @@ export const skill: Skill = {
     );
   },
 
-  kinds: ["ytPlay", "ytNext"],
+  kinds: ["ytPlay", "ytNext", "twitchPick"],
 
   tools: [
     {
@@ -98,6 +98,56 @@ export const skill: Skill = {
       skipIndex += 1;
       await play(ctx, lastPlay, skipIndex);
       return true;
+    }
+    // «открой канал на твиче самойлов»: кандидаты → окно выбора с номерами.
+    // Единственный/точный кандидат (сопоставление без учёта «_») — сразу играем.
+    if (intent.kind === "twitchPick") {
+      const q = String(intent.params.query ?? "").trim();
+      if (!q) return false;
+      const norm = (x: string): string => x.toLowerCase().replace(/_/g, "");
+      ctx.typing(true);
+      try {
+        const cands = await invoke<{ login: string; name: string; live: boolean; viewers: number }[]>(
+          "twitch_search_candidates",
+          { query: q },
+        );
+        if (!cands.length) {
+          ctx.reply(L("На Twitch такого канала не нашла.", "No such channel found on Twitch."), "");
+          return true;
+        }
+        const exact = cands.find((c) => norm(c.login) === norm(q));
+        if (cands.length === 1 || exact) {
+          const login = (exact ?? cands[0]).login;
+          lastPlay = { query: login, site: "Twitch", fallback: `https://www.twitch.tv/${login}` };
+          skipIndex = 0;
+          await play(ctx, lastPlay, 0);
+          return true;
+        }
+        const top = cands.slice(0, 6);
+        ctx.addMsg(
+          "artus",
+          top
+            .map((c, i) => `${i + 1}. ${c.name}${c.live ? L(` — в эфире (${c.viewers})`, ` — live (${c.viewers})`) : ""}`)
+            .join("\n"),
+          "ok",
+        );
+        ctx.reply(
+          L("Нашла несколько каналов — назовите номер или выберите в окне.", "I found several channels — say the number or pick one in the window."),
+          "",
+          L("Нашла несколько каналов, назовите номер", "Several channels found, say the number"),
+        );
+        // окно выбора + голосовые номера: intents[i] исполняется при выборе i
+        ctx.offerOptions?.(
+          top.map((c) => c.login),
+          top.map((c) => ({ kind: "twitchPick", params: { query: c.login }, reply: "" })),
+        );
+        return true;
+      } catch (e) {
+        ctx.reply(String(e), "error");
+        return true;
+      } finally {
+        ctx.typing(false);
+      }
     }
     // ytPlay
     const query = String(intent.params.query ?? "").trim();

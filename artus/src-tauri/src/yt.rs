@@ -166,6 +166,55 @@ fn twitch_search_channels(query: &str) -> Option<Vec<serde_json::Value>> {
     )
 }
 
+/// Кандидат канала для окна выбора (имя, логин, живость).
+#[derive(serde::Serialize)]
+pub struct TwitchCandidate {
+    pub login: String,
+    pub name: String,
+    pub live: bool,
+    pub viewers: u64,
+}
+
+/// Кандидаты каналов по запросу (до 6) — для нумерованного списка в окне.
+/// Тот же публичный GQL searchFor, но с живостью и зрителями.
+#[tauri::command(async)]
+pub async fn twitch_search_candidates(query: String) -> Result<Vec<TwitchCandidate>, String> {
+    tokio::task::spawn_blocking(move || {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let gql = format!(
+            "{{ searchFor(userQuery: {}, platform: \"all\") {{ channels {{ items {{ login displayName stream {{ viewersCount }} }} }} }} }}",
+            serde_json::to_string(q).unwrap_or_else(|_| "\"\"".into())
+        );
+        let body = json!({ "query": gql });
+        let resp = ureq::post("https://gql.twitch.tv/gql")
+            .set("client-id", TWITCH_CLIENT_ID)
+            .timeout(Duration::from_secs(15))
+            .send_json(body)
+            .map_err(|e| trf!("twitch не ответил: {e}", "twitch did not respond: {e}"))?;
+        let v: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| trf!("ответ twitch: {e}", "twitch response: {e}"))?;
+        let mut out = Vec::new();
+        if let Some(items) = v["data"]["searchFor"]["channels"]["items"].as_array() {
+            for it in items.iter().take(6) {
+                let Some(login) = it["login"].as_str() else { continue };
+                out.push(TwitchCandidate {
+                    login: login.into(),
+                    name: it["displayName"].as_str().unwrap_or(login).into(),
+                    live: !it["stream"].is_null(),
+                    viewers: it["stream"]["viewersCount"].as_u64().unwrap_or(0),
+                });
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))?
+}
+
 /// «Включи … на твиче»: открыть канал с номером `skip` — трансляция заиграет сама.
 #[tauri::command]
 pub async fn twitch_play(query: String, skip: Option<u32>) -> Result<String, String> {

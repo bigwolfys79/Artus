@@ -150,18 +150,35 @@ const skillCtx: skills.SkillContext = {
   get settings() {
     return settings;
   },
+  /** Окно выбора с нумерованным списком + выбор голосом («1», «первый»). */
+  offerOptions(labels: string[], intents: Intent[]): void {
+    setPendingOptions(labels.map((label, i) => ({
+      label,
+      run: async () => {
+        await execute(intents[i]);
+      },
+    })));
+    localStorage.setItem("artus.picker.items", JSON.stringify(labels));
+    localStorage.setItem("artus.picker.title", L("Выберите вариант", "Pick an option"));
+    void invoke("open_picker", { title: L("Выберите вариант", "Pick an option"), items: labels }).catch((e) => {
+      // окно не открылось (занято/запрещено) — выбор остаётся голосовым
+      console.warn("open_picker:", e);
+    });
+  },
 };
 
 // Контекст выбора программы: «плеер» → список вариантов → «2» / «второй» / «Iptvplayer»
 interface AppOption { name: string; kind: string; path: string }
 interface LaunchOutcome { status: "launched" | "options" | "not_found"; message: string; options: AppOption[] }
-let pendingOptions: AppOption[] | null = null;
+/** Вариант нумерованного выбора: подпись для окна/голоса + действие. */
+interface PendingOption { label: string; run: () => Promise<void> }
+let pendingOptions: PendingOption[] | null = null;
 let pendingOptionsTimer = 0;
 let appsOffset = 0;
 
 /** Запомнить варианты программ на 60 секунд: живущий вечно список ловил
  *  случайные совпадения по подстроке из любых поздних фраз. */
-function setPendingOptions(opts: AppOption[]): void {
+function setPendingOptions(opts: PendingOption[]): void {
   pendingOptions = opts;
   window.clearTimeout(pendingOptionsTimer);
   pendingOptionsTimer = window.setTimeout(() => {
@@ -509,7 +526,13 @@ async function execute(intent: Intent): Promise<void> {
             return null;
           }
           if (outcome.status === "options" && outcome.options.length > 0) {
-            setPendingOptions(outcome.options);
+            setPendingOptions(outcome.options.map((o) => ({
+              label: o.name,
+              run: async () => {
+                const msg = await invoke<string>("launch_app", { kind: o.kind, path: o.path, name: o.name });
+                reply(msg, "ok");
+              },
+            })));
             const lines = outcome.options.map((o, i) => `${i + 1}. ${o.name}`);
             const msg = `${outcome.message}\n\n${lines.join("\n")}\n\n${L("Скажите номер или название.", "Say the number or the name.")}`;
             addMsg("artus", msg);
@@ -1098,13 +1121,13 @@ async function launchOption(idx: number): Promise<void> {
   const opts = pendingOptions;
   pendingOptions = null;
   window.clearTimeout(pendingOptionsTimer);
+  void invoke("picker_close").catch(() => {}); // окно выбора закрывается в любом случае
   if (!opts || idx < 0 || idx >= opts.length) return;
   const opt = opts[idx];
   typing(true);
   try {
-    const msg = await invoke<string>("launch_app", { kind: opt.kind, path: opt.path, name: opt.name });
-    reply(msg, "ok");
-    logChat("artus", msg, true, L(`выбор ${idx + 1} из вариантов`, `choice ${idx + 1} of the options`));
+    await opt.run();
+    logChat("artus", L(`выбор ${idx + 1} из вариантов`, `choice ${idx + 1} of the options`), true, opt.label);
   } catch (e) {
     reply(String(e), "error");
   } finally { typing(false); }
@@ -1122,7 +1145,7 @@ async function handleOptionSelection(text: string): Promise<boolean> {
   }
   // название совпало с одним из вариантов
   const chosen = pendingOptions.findIndex(
-    (o) => o.name.toLowerCase() === lower || o.name.toLowerCase().includes(lower),
+    (o) => o.label.toLowerCase() === lower || o.label.toLowerCase().includes(lower),
   );
   if (chosen >= 0 && lower.length >= 3) {
     await launchOption(chosen);
@@ -1156,12 +1179,12 @@ async function handleUserText(text: string): Promise<void> {
 
   // Матчеры модулей — ДО системных регулярок: пользовательские триггеры
   // («работа», «диктуй») главнее однословных захватов ядра.
-  let intent = skills.skillMatch(text) ?? parse(text);
+  let intent = skills.skillMatch(text) ?? parse(text) ?? { kind: "unknown", params: {}, reply: "" };
   if (intent.kind === "unknown") {
     // возможно, фразу набрали не в той раскладке — пробуем ещё раз
     const fixed = fixLayout(text);
     if (fixed) {
-      const retry = skills.skillMatch(fixed) ?? parse(fixed);
+      const retry = skills.skillMatch(fixed) ?? parse(fixed) ?? { kind: "unknown", params: {}, reply: "" };
       if (retry.kind !== "unknown") {
         intent = retry;
         addMsg("artus", L(`Понял как: «${fixed}»`, `Understood as: «${fixed}»`), "progress");

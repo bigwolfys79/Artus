@@ -45,6 +45,8 @@ function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillCont
   runCalls: Intent[];
   askCount: number;
   logs: string[];
+  offeredLabels: string[];
+  offeredIntents: Intent[];
 } {
   const s = {
     replies: [] as string[],
@@ -53,6 +55,8 @@ function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillCont
     runCalls: [] as Intent[],
     askCount: 0,
     logs: [] as string[],
+    offeredLabels: [] as string[],
+    offeredIntents: [] as Intent[],
   };
   return {
     replies: s.replies,
@@ -62,6 +66,8 @@ function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillCont
     // askCount — число: без getter тест увидит замороженный ноль вместо счётчика
     get askCount() { return s.askCount; },
     logs: s.logs,
+    offeredLabels: s.offeredLabels,
+    offeredIntents: s.offeredIntents,
     // третий аргумент reply() — озвучка: mailUnread кладёт список в неё при пустом тексте
     reply(text: string, _cls?: string, spoken?: string) {
       s.replies.push(text);
@@ -75,6 +81,11 @@ function makeCtx(opts: { confirm?: boolean; failRun?: boolean } = {}): SkillCont
       if (opts.failRun) throw new Error("бэкенд недоступен");
     },
     logChat(_kind: "user" | "artus", text: string) { s.logs.push(text); },
+    offerOptions(labels: string[], intents: Intent[]) {
+      // push, а не присваивание: наружу торчит ссылка на исходный массив
+      s.offeredLabels.push(...labels);
+      s.offeredIntents.push(...intents);
+    },
     settings: {} as Settings,
   };
 }
@@ -425,5 +436,63 @@ describe("streams — exec", () => {
     await streams.exec?.({ kind: "streamsCheck", params: { name: "papich" }, reply: "" }, ctx);
     expect(invokeMock).toHaveBeenCalledWith("twitch_streams", expect.objectContaining({ logins: ["papich"] }));
     expect(ctx.replies[0]).toContain("не в эфире");
+  });
+});
+
+
+// ── twitchPick (этап 38): кандидаты каналов → окно выбора ───────────────────
+
+describe("twitchPick — кандидаты каналов", () => {
+  function makeTwitchCtx(): ReturnType<typeof makeCtx> & { offeredLabels: string[]; offeredIntents: Intent[] } {
+    const ctx = makeCtx() as ReturnType<typeof makeCtx> & { offeredLabels: string[]; offeredIntents: Intent[] };
+    return ctx;
+  }
+
+  it("несколько кандидатов → offerOptions со списком логинов, twitch_play НЕ вызывается", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "twitch_search_candidates") {
+        return [
+          // ни один не совпадает с запросом «samoylov» по norm_login —
+          // иначе (точное совпадение) по дизайну играем сразу без списка
+          { login: "samoylovtv", name: "SamoylovTV", live: false, viewers: 0 },
+          { login: "samoylov_live", name: "samoylov_live", live: true, viewers: 10 },
+          { login: "samoylov123", name: "Samoylov123", live: false, viewers: 0 },
+        ];
+      }
+      return null;
+    });
+    const ctx = makeTwitchCtx();
+    const handled = await ytplay.exec?.({ kind: "twitchPick", params: { query: "samoylov" }, reply: "" }, ctx);
+    expect(handled).toBe(true);
+    expect(ctx.offeredLabels).toEqual(["samoylovtv", "samoylov_live", "samoylov123"]);
+    expect(ctx.offeredIntents[0].kind).toBe("twitchPick");
+    // интент варианта несёт ЛОГИН конкретного кандидата — выбор «1» играет его
+    expect(ctx.offeredIntents[0].params.query).toBe("samoylovtv");
+    expect(invokeMock.mock.calls.some((c) => c[0] === "twitch_play")).toBe(false);
+  });
+
+  it("точное совпадение без учёта «_» → играем сразу, список не показываем", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "twitch_search_candidates") {
+        return [
+          { login: "samoylov", name: "Samoylov", live: false, viewers: 0 },
+          { login: "samoylov___", name: "samoylov___", live: true, viewers: 5 },
+        ];
+      }
+      return null;
+    });
+    const ctx = makeTwitchCtx();
+    await ytplay.exec?.({ kind: "twitchPick", params: { query: "samoylov_" }, reply: "" }, ctx);
+    // norm_login: «samoylov_» == «samoylov___» — точное совпадение, играем
+    expect(ctx.offeredIntents.length).toBe(0);
+    expect(invokeMock.mock.calls.some((c) => c[0] === "twitch_play")).toBe(true);
+  });
+
+  it("пустой ответ → честная ошибка, вариантов нет", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "twitch_search_candidates" ? [] : null));
+    const ctx = makeTwitchCtx();
+    await ytplay.exec?.({ kind: "twitchPick", params: { query: "nonexistent" }, reply: "" }, ctx);
+    expect(ctx.replies[0]).toContain("не нашла");
+    expect(ctx.offeredIntents.length).toBe(0);
   });
 });
