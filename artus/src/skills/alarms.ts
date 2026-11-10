@@ -164,7 +164,7 @@ export const skill: Skill = {
 
   match(text: string): Intent | null {
     const t = text.toLowerCase().replace(/ё/g, "е");
-    let m = t.match(/^(?:разбуди(?: меня)?|будильник)(?:\s+(?:в|на))?\s+(\d{1,2})[:.](\d{2})(?:\s+(.*))?$/);
+    let m = t.match(/^(?:сделай |поставь |добавь |установи )?(?:разбуди(?: меня)?|будильник)(?:\s+(?:в|на))?\s+(\d{1,2})[:.](\d{2})(?:\s+(.*))?$/);
     if (m) {
       const hm = parseHm(m[1], m[2]);
       if (hm) return { kind: "alarm", params: { h: hm.h, m: hm.m, text: (m[3] ?? "").trim() }, reply: "" };
@@ -200,6 +200,11 @@ export const skill: Skill = {
     if (m) {
       const hm = parseHm(m[2], m[3]);
       if (hm) return { kind: "alarm", params: { h: hm.h, m: hm.m, text: (m[4] ?? "").trim() }, reply: "" };
+    }
+    m = t.match(/^(?:set|add)(?:\s+an)?\s+alarm(?:\s+(?:for|at|on))?\s+(\d{1,2})[:.](\d{2})(?:\s+(.*))?$/);
+    if (m) {
+      const hm = parseHm(m[1], m[2]);
+      if (hm) return { kind: "alarm", params: { h: hm.h, m: hm.m, text: (m[3] ?? "").trim() }, reply: "" };
     }
     if (/^(my alarms|list alarms|what alarms( do i have)?)$/.test(t)) {
       return { kind: "myAlarms", params: {}, reply: "" };

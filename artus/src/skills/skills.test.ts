@@ -81,6 +81,12 @@ describe("alarms — будильники и рутины", () => {
   it("ru: будильник на 6:45 → alarm", () => {
     expect(m(alarms, "будильник на 6:45")?.params).toMatchObject({ h: 6, m: 45 });
   });
+  it("ru: сделай будильник на 6:45 → alarm (глагол перед «будильник»)", () => {
+    expect(m(alarms, "сделай будильник на 6:45")?.params).toMatchObject({ h: 6, m: 45 });
+  });
+  it("ru: поставь будильник в 7:00 → alarm", () => {
+    expect(m(alarms, "поставь будильник в 7:00")?.params).toMatchObject({ h: 7, m: 0 });
+  });
   it("ru: мои будильники → myAlarms", () => {
     expect(m(alarms, "мои будильники")?.kind).toBe("myAlarms");
   });
@@ -92,6 +98,9 @@ describe("alarms — будильники и рутины", () => {
   });
   it("en: wake me at 7:30 → alarm", () => {
     expect(m(alarms, "wake me at 7:30")?.kind).toBe("alarm");
+  });
+  it("en: set an alarm for 6:45 → alarm", () => {
+    expect(m(alarms, "set an alarm for 6:45")?.params).toMatchObject({ h: 6, m: 45 });
   });
   it("en: cancel the alarm at 7:30 → delAlarm", () => {
     expect(m(alarms, "cancel the alarm at 7:30")?.kind).toBe("delAlarm");
@@ -173,6 +182,16 @@ describe("sysmon — контроль системы", () => {
       action: "shutdown",
       minutes: 30,
     });
+  });
+  it("ru: напоминание с «выключить …» — НЕ выключение ПК (кейс 2026-11-10 «выключить курицу»)", () => {
+    expect(m(sysmon, "сделай напоминание выключить курицу через 10 минут")).toBeNull();
+    expect(m(sysmon, "через 10 минут сделай напоминание выключить курицу")).toBeNull();
+  });
+  it("ru: выключить курицу через 10 минут — объект не ПК, НЕ delayedPower", () => {
+    expect(m(sysmon, "выключить курицу через 10 минут")).toBeNull();
+  });
+  it("ru: выключи через полчаса (эллипсис без объекта) → delayedPower 30", () => {
+    expect(m(sysmon, "выключи через полчаса")?.params).toMatchObject({ action: "shutdown", minutes: 30 });
   });
   it("ru: сколько места на дисках → sysDisk", () => {
     expect(m(sysmon, "сколько места на дисках")?.kind).toBe("sysDisk");

@@ -148,3 +148,41 @@ describe("parseSiteClose — вариации закрытия вкладок Tw
     expect(fixLayout("привет")).toBe("");
   });
 });
+
+describe("parse — напоминания «сделай напоминание …» (кейс 2026-11-10)", () => {
+  it("текст до времени: «сделай напоминание выключить курицу через 10 минут»", () => {
+    const i = parse("сделай напоминание выключить курицу через 10 минут")!;
+    expect(i.kind).toBe("reminder");
+    expect(i.params.text).toBe("выключить курицу");
+  });
+  it("время до текста: «через 10 минут сделай напоминание выключить курицу»", () => {
+    const i = parse("через 10 минут сделай напоминание выключить курицу")!;
+    expect(i.kind).toBe("reminder");
+    expect(i.params.text).toBe("выключить курицу");
+  });
+  it("время в середине: «сделай напоминание через 10 минут выключить курицу»", () => {
+    const i = parse("сделай напоминание через 10 минут выключить курицу")!;
+    expect(i.kind).toBe("reminder");
+    expect(i.params.text).toBe("выключить курицу");
+  });
+  it("поставь напоминание + словесное число: «поставь напоминание позвонить маме через час»", () => {
+    const i = parse("поставь напоминание позвонить маме через час")!;
+    expect(i.kind).toBe("reminder");
+    expect(i.params.text).toBe("позвонить маме");
+  });
+  it("en: «set a reminder to turn off the stove in 10 minutes»", () => {
+    const i = parse("set a reminder to turn off the stove in 10 minutes")!;
+    expect(i.kind).toBe("reminder");
+    expect(i.params.text).toBe("turn off the stove");
+  });
+  it("en: «remind me to call mom in 20 minutes»", () => {
+    const i = parse("remind me to call mom in 20 minutes")!;
+    expect(i.kind).toBe("reminder");
+    expect(i.params.text).toBe("call mom");
+  });
+  it("старый формат жив: «напомни через 10 минут выключить плиту»", () => {
+    const i = parse("напомни через 10 минут выключить плиту")!;
+    expect(i.kind).toBe("reminder");
+    expect(i.params.text).toBe("выключить плиту");
+  });
+});

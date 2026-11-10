@@ -683,6 +683,51 @@ export function parse(raw: string): Intent | null {
       };
     }
   }
+  // «сделай напоминание выключить курицу через 10 минут», «через 10 минут
+  // сделай напоминание выключить курицу» — время может стоять до или после
+  // текста напоминания (кейс 2026-11-10: уходило в отложенный shutdown)
+  if (/напоминани/i.test(text)) {
+    // «через полчаса» отдельно: «пол» иначе глотается как число перед «часа»
+    const hm = text.match(/через\s+полчаса/i);
+    const dm = hm ? null : text.match(/через\s+(\d+|[а-яё]+(?:\s+[а-яё]+)?)?\s*(секунд[а-яё]*|минут[а-яё]*|час[а-яё]*)/i);
+    const stamp = hm ? hm[0] : dm?.[0];
+    const delay = hm ? 30 * 60_000 : dm ? parseDuration(`${dm[1] ?? "1"} ${dm[2]}`) : null;
+    if (stamp && delay !== null) {
+      const noteText = text
+        .replace(stamp, " ")
+        .replace(/(?:сделай|поставь|добавь|установи)\s+/gi, " ")
+        .replace(/напоминание/gi, " ")
+        .replace(/\s+/g, " ")
+        .replace(/^(?:мне\s+|что\s+|о\s+)+/i, "")
+        .trim();
+      return {
+        kind: "reminder",
+        params: { at: Date.now() + delay, text: noteText || L("Напоминание", "Reminder") },
+        reply: "",
+      };
+    }
+  }
+  // «set a reminder to turn off the stove in 10 minutes», «remind me to call
+  // mom in 20 minutes» — время в конце, глагол в начале (en)
+  if (/reminder|remind me/i.test(text)) {
+    const dm = text.match(/in\s+(\d+)\s*(seconds?|minutes?|hours?)/i);
+    if (dm) {
+      const n = parseInt(dm[1], 10);
+      const unit = dm[2].toLowerCase();
+      const delay = unit.startsWith("sec") ? n * 1000 : unit.startsWith("min") ? n * 60_000 : n * 3_600_000;
+      const noteText = text
+        .replace(dm[0], " ")
+        .replace(/^\s*(?:please\s+|can you\s+)?(?:set|create|make)\s+(?:a\s+|an\s+)?reminder\s+(?:to\s+|that\s+|about\s+)?/i, "")
+        .replace(/^\s*remind\s+me\s+(?:to\s+|about\s+)?/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return {
+        kind: "reminder",
+        params: { at: Date.now() + delay, text: noteText || L("Напоминание", "Reminder") },
+        reply: "",
+      };
+    }
+  }
   m = text.match(/^таймер(?:\s+на)?\s+(.+)$/);
   if (m) {
     const delay = parseDuration(m[1]);
