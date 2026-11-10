@@ -85,6 +85,23 @@ describe("fixLayout — раскладка клавиатуры", () => {
   });
 });
 
+describe("parse — открытие YouTube-канала (кейс 2026-11-10: уходило в корень ютуба)", () => {
+  it("латиница → прямой @handle", () => {
+    const i = parse("открой на youtube arvin93")!;
+    expect(i.kind).toBe("openUrl");
+    expect(i.params.url).toBe("https://www.youtube.com/@arvin93");
+  });
+  it("«канал шумора» — слово «канал» срезается, кириллица → поиск по каналам", () => {
+    const i = parse("открой на youtube канал шумора")!;
+    expect(i.kind).toBe("openUrl");
+    expect(String(i.params.url)).toContain("search_query=");
+    expect(String(i.params.url)).toContain("sp=EgIQAg%3D%3D");
+  });
+  it("«@handle» в начале срезается", () => {
+    expect(parse("открой на youtube @lofigirl")!.params.url).toBe("https://www.youtube.com/@lofigirl");
+  });
+});
+
 describe("parseSiteClose — вариации закрытия вкладок Twitch/YouTube", () => {
   it("«закрой твич» → без канала и без all", () => {
     const i = parseSiteClose("закрой твич")!;

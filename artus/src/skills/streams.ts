@@ -262,8 +262,10 @@ const LAT_SINGLE: Record<string, string> = {
 
 /** c → с перед e/i/y (ice → айс), иначе к; j → дж, x → кс; y — позиционная. */
 export function translitForSpeech(name: string): string {
-  if (!/[a-z]/i.test(name)) return name;
-  const low = name.toLowerCase();
+  // «@» в начале ника («@handle») не озвучивается: Silero прочтёт «собака»
+  const clean = name.replace(/^@+/, "");
+  if (!/[a-z]/i.test(clean)) return clean;
+  const low = clean.toLowerCase();
   // магическое e и немая конечная e — по каждому слову (пробел/дефис режут слово)
   const prepped = low
     .split(/([\s\-_0-9]+)/)

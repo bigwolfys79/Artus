@@ -192,7 +192,7 @@ const CHANNEL_SITES: {
     play: true,
   },
   {
-    tail: /на\s+(?:ютуб[е]|ютюб[е]?|youtube)\s+([a-zа-яё0-9]+(?:\s+[a-zа-яё0-9]+){0,2})$/,
+    tail: /на\s+(?:ютуб[е]|ютюб[е]?|youtube)\s+([@a-zа-яё0-9]+(?:\s+[@a-zа-яё0-9]+){0,2})$/,
     head: /^(.+?)\s+на\s+(?:ютуб[е]|ютюб[е]?|youtube)$/,
     url: (ch) => `https://www.youtube.com/@${ch}`,
     search: (q) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
@@ -481,6 +481,27 @@ export function parse(raw: string): Intent | null {
         kind: "twitchPick",
         params: { query: q },
         reply: L(`Ищу канал «${q}» на Twitch`, `Looking for the channel «${q}» on Twitch`),
+      };
+    }
+    if (site.label === "YouTube") {
+      // «открой канал шумора на ютубе»: слово «канал» — не часть имени
+      // (кейс 2026-11-10: «каналшумора» склеивалось в @kanalshumora)
+      const chan = name.replace(/^канал[а-яё]*\s+/i, "").replace(/^@/, "").trim();
+      if (!chan) return null;
+      // латиница → похоже на @handle, открываем напрямую; кириллица →
+      // хэндл латиницей не угадать, открываем поиск по каналам YouTube
+      if (/^[a-z0-9._-]+$/i.test(chan)) {
+        return {
+          kind: "openUrl",
+          params: { url: `https://www.youtube.com/@${chan}` },
+          reply: L(`Открываю YouTube-канал: ${chan}`, `Opening YouTube channel: ${chan}`),
+        };
+      }
+      // sp=EgIQAg%3D%3D — фильтр «Каналы» в поиске YouTube
+      return {
+        kind: "openUrl",
+        params: { url: `https://www.youtube.com/results?search_query=${encodeURIComponent(chan)}&sp=EgIQAg%3D%3D` },
+        reply: L(`Ищу канал «${chan}» на YouTube`, `Looking for the channel «${chan}» on YouTube`),
       };
     }
     const ch = site.squeeze ? translit(name.replace(/\s+/g, "")) : translit(name);

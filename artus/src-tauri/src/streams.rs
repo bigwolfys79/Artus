@@ -191,6 +191,20 @@ fn urlencode(s: &str) -> String {
     out
 }
 
+/// Кодирование ПУТИ YouTube-URL: как urlencode, но сохраняет «@» и «/»
+/// (channel/UC…, @handle), иначе ureq споткнётся о кириллицу в нике.
+fn yt_path_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'@'
+            | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 // ── YouTube ──────────────────────────────────────────────────────────────────
 
 /// Кто из каналов YouTube сейчас в эфире. Адрес: UC…-ID или @handle / кастомный путь.
@@ -218,7 +232,7 @@ fn youtube_live_blocking(channels: Vec<String>) -> Result<Vec<StreamItem>, Strin
         } else {
             format!("@{ch}")
         };
-        let url = format!("https://www.youtube.com/{path}/live");
+        let url = format!("https://www.youtube.com/{}/live", yt_path_encode(&path));
         let resp = match ureq::get(&url)
             .timeout(std::time::Duration::from_secs(20))
             .set(
@@ -230,20 +244,26 @@ fn youtube_live_blocking(channels: Vec<String>) -> Result<Vec<StreamItem>, Strin
             Ok(r) => r,
             Err(ureq::Error::Status(404, _)) => continue, // канала нет — пропускаем молча
             Err(e) => {
-                // один упавший канал не должен убивать весь опрос:
+                // один упавший канал не должен убить весь опрос:
                 // остальные каналы всё равно проверены — логируем и идём дальше
                 eprintln!("youtube_live({ch}): {e}");
                 continue;
             }
         };
-        // финальный URL после редиректов: watch?v=<id> = в эфире
-        let final_url = resp.get_url().to_string();
-        let Some(video_id) = final_url
-            .split("watch?v=")
-            .nth(1)
-            .map(|rest| rest.split('&').next().unwrap_or("").to_string())
-            .filter(|id| !id.is_empty())
-        else {
+        // YouTube больше не редиректит /live → watch?v= (проверено 2026-11-10:
+        // @lofigirl/live отвечает 200 на самой странице). Эфир определяется
+        // по разметке страницы: маркер "isLive":true и рядом videoId.
+        // У офлайн-канала страница /live есть, но маркера isLive нет.
+        let body = resp.into_string().unwrap_or_default();
+        let video_id = if body.contains("\"isLive\":true") {
+            body.split("\"videoId\":\"")
+                .nth(1)
+                .map(|rest| rest.split('"').next().unwrap_or("").to_string())
+                .filter(|id| id.len() == 11)
+        } else {
+            None // офлайн: страница есть, маркера эфира нет
+        };
+        let Some(video_id) = video_id else {
             continue; // не в эфире
         };
         // название + автор — oEmbed без API-ключа

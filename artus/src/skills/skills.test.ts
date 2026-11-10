@@ -212,6 +212,10 @@ describe("browser — firefox/вкладки", () => {
     expect(m(browser, "открой на твиче самойлов")).toBeNull();
     expect(m(browser, "открой на twitch samoylov нижнее подчеркивание")).toBeNull();
   });
+  it("«открой на youtube канал шумора» НЕ перехватывается браузером — маршрут brain→CHANNEL_SITES (кейс 2026-11-10)", () => {
+    expect(m(browser, "открой на youtube канал шумора")).toBeNull();
+    expect(m(browser, "открой на ютубе arvin93")).toBeNull();
+  });
   it("ru: закрой браузер → browserCloseBrowser", () => {
     expect(m(browser, "закрой браузер")?.kind).toBe("browserCloseBrowser");
   });
@@ -539,6 +543,10 @@ describe("streams — кто стримит (этап 36)", () => {
   it("translitForSpeech: кириллица и пустые не трогает", () => {
     expect(translitForSpeech("Папич")).toBe("Папич");
     expect(translitForSpeech("123")).toBe("123");
+  });
+  it("translitForSpeech: «@» в начале ника не озвучивается", () => {
+    expect(translitForSpeech("@shumora")).toBe("Шумора");
+    expect(translitForSpeech("@lofigirl")).toBe("Лофигерл");
   });
   it("en: who is streaming → streamsWho", () => {
     expect(m(streams, "who is streaming")?.kind).toBe("streamsWho");
