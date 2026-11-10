@@ -216,6 +216,17 @@ describe("browser — firefox/вкладки", () => {
     expect(m(browser, "открой на youtube канал шумора")).toBeNull();
     expect(m(browser, "открой на ютубе arvin93")).toBeNull();
   });
+  it("мьют вкладок без фокусировки (кейс 2026-11-10: два стрима)", () => {
+    expect(m(browser, "выключи звук твича")).toMatchObject({ kind: "tabMute", params: { mode: "mute", site: "twitch", name: "" } });
+    expect(m(browser, "включи звук арвен93 на твиче")?.params).toMatchObject({ mode: "unmute", site: "twitch", name: "арвен93" });
+    expect(m(browser, "переключи звук ютуба")?.params).toMatchObject({ mode: "toggle", site: "youtube" });
+    expect(m(browser, "выключи звук на вкладке")?.kind).toBe("tabMute");
+    expect(m(browser, "mute the sound on twitch")).toMatchObject({ kind: "tabMute", params: { mode: "mute", site: "twitch" } });
+  });
+  it("«выключи звук» без сайта — НЕ мьют вкладки (свой звук, parse)", () => {
+    expect(m(browser, "выключи звук")).toBeNull();
+    expect(m(browser, "убери звук")).toBeNull();
+  });
   it("ru: закрой браузер → browserCloseBrowser", () => {
     expect(m(browser, "закрой браузер")?.kind).toBe("browserCloseBrowser");
   });

@@ -231,6 +231,7 @@ pub fn run() {
             browser::browser_tabs,
             browser::browser_close_tab,
             browser::browser_switch_tab,
+            browser::browser_mute_tab,
             browser::browser_read_page,
             browser::browser_type,
             browser::browser_press_key,

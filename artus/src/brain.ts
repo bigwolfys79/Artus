@@ -146,7 +146,8 @@ const RU_LAT: Record<string, string> = {
   "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
 };
 
-function translit(s: string): string {
+/** Русская → латиница (ники каналов); латиница и цифры проходят как есть. */
+export function translit(s: string): string {
   return s.split("").map((c) => RU_LAT[c] ?? c).join("");
 }
 
@@ -596,7 +597,9 @@ export function parse(raw: string): Intent | null {
   if (/потише|тише|громкость (вниз|ниже|меньше)/.test(text)) {
     return { kind: "volumeDelta", params: { delta: -10 }, reply: L("Делаю тише", "Turning the volume down") };
   }
-  if (/выключи звук|без звука|убери звук|мьют/.test(text) || /^включи звук$/.test(text)) {
+  // «выключи звук твича» — это вкладка браузера (browser.ts, tabMute), а не свой звук
+  if ((/выключи звук|без звука|убери звук|мьют/.test(text) || /^включи звук$/.test(text))
+      && !/(твич|twitch|ютуб|youtube|вкладк)/.test(text)) {
     return { kind: "volume", params: { action: "mute" }, reply: L("Переключаю звук", "Toggling the sound") };
   }
   m = text.match(/яркость\s+(?:на\s+)?(\d+)/);

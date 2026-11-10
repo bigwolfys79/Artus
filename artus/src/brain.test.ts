@@ -85,6 +85,18 @@ describe("fixLayout — раскладка клавиатуры", () => {
   });
 });
 
+describe("parse — свой звук vs звук вкладки (кейс 2026-11-10)", () => {
+  it("«выключи звук» → volume (свой звук)", () => {
+    expect(parse("выключи звук")!.kind).toBe("volume");
+    expect(parse("убери звук")!.kind).toBe("volume");
+  });
+  it("«выключи звук твича» — volume-матчер пропускает (перехватит browser.ts tabMute раньше parse)", () => {
+    // характеризация guard'а: важно, что это НЕ volume; что вернёт parse дальше
+    // (openApp) — неважно, в реальном конвейере phrase уходит в tabMute до parse
+    expect(parse("выключи звук твича")!.kind).not.toBe("volume");
+  });
+});
+
 describe("parse — открытие YouTube-канала (кейс 2026-11-10: уходило в корень ютуба)", () => {
   it("латиница → прямой @handle", () => {
     const i = parse("открой на youtube arvin93")!;

@@ -587,6 +587,85 @@ pub async fn browser_switch_tab(
     Ok(result)
 }
 
+/// Мьют/анмьют звука вкладки БЕЗ её фокусировки (кейс 2026-11-10: смотрят
+/// два стрима в разных вкладках — «выключи звук твича» не должен вырывать
+/// окно на передний план). BiDi script.evaluate работает с фоновыми
+/// вкладками: ставим muted у <video>/<audio> в целевой вкладке.
+/// mode: "mute" | "unmute" | "toggle". query — сайт/канал: совпадение по URL
+/// и заголовку без учёта «_» и пробелов (ники Twitch с подчёркиваниями
+/// голосом не передать, как в twitch_play); без query — активная вкладка.
+#[tauri::command]
+pub async fn browser_mute_tab(
+    app: tauri::AppHandle,
+    query: Option<String>,
+    index: Option<u32>,
+    mode: String,
+) -> Result<Value, String> {
+    with_bidi(&app, move |client| {
+        Box::pin(async move {
+            let mode = mode.as_str();
+            if !matches!(mode, "mute" | "unmute" | "toggle") {
+                return Err(tr!("режим звука: mute/unmute/toggle", "sound mode: mute/unmute/toggle"));
+            }
+            let tabs = list_tabs(client).await?;
+            if tabs.is_empty() {
+                return Err(tr!("в Firefox нет открытых вкладок", "no open tabs in Firefox"));
+            }
+            // нормализация: «_» и пробелы не влияют на совпадение
+            let norm = |s: &str| s.to_lowercase().replace(['_', ' '], "");
+            let targets: Vec<usize> = if let Some(i) = index {
+                let i = i as usize;
+                if !(1..=tabs.len()).contains(&i) {
+                    let n = tabs.len();
+                    return Err(trf!("вкладки №{i} нет (всего вкладок: {n})", "there is no tab #{i} ({n} tabs open)"));
+                }
+                vec![i - 1]
+            } else {
+                match query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(q) => {
+                        let ql = norm(q);
+                        tabs.iter()
+                            .enumerate()
+                            .filter(|(_, (_c, title, url))| norm(url).contains(&ql) || norm(title).contains(&ql))
+                            .map(|(i, _)| i)
+                            .collect()
+                    }
+                    None => {
+                        let (ctx, _, _) = pick_ctx(client).await?;
+                        vec![tabs.iter().position(|(c, _, _)| *c == ctx).unwrap_or(0)]
+                    }
+                }
+            };
+            if targets.is_empty() {
+                let q = query.as_deref().unwrap_or("");
+                return Err(trf!(
+                    "вкладка с «{q}» не найдена — скажите «какие вкладки», покажу список",
+                    "no tab matching “{q}” — say “what tabs are open” and I will show the list"
+                ));
+            }
+            let mode_js = match mode { "mute" => "mute", "unmute" => "unmute", _ => "toggle" };
+            let mut results = Vec::new();
+            for i in targets {
+                let (ctx, title, url) = &tabs[i];
+                // muted у самих элементов: YouTube/Twitch плееры уважают,
+                // текущее состояние читается из элементов — точный toggle
+                let expr = format!(
+                    "(() => {{ const els = Array.from(document.querySelectorAll('video, audio')); \
+                     if (!els.length) return 'no-media'; \
+                     const allMuted = els.every(e => e.muted); \
+                     const target = {mode_js} === 'toggle' ? !allMuted : {mode_js} === 'mute'; \
+                     els.forEach(e => {{ e.muted = target; }}); \
+                     return target ? 'muted' : 'unmuted'; }})()"
+                );
+                let state = eval_string(client, ctx, &expr).await.unwrap_or_else(|_| "error".into());
+                results.push(json!({ "title": title, "url": url, "state": state }));
+            }
+            Ok(json!({ "results": results }))
+        })
+    })
+    .await
+}
+
 /// Найти вкладку: index (1-based) → позиция; иначе query — первое вхождение
 /// подстроки (без регистра) в заголовке или адресе.
 fn resolve_tab(

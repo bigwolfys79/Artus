@@ -12,7 +12,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
-import { parseSiteClose } from "../brain";
+import { parseSiteClose, translit } from "../brain";
 import { L, getLang } from "../i18n";
 import { loadSettings } from "../settings";
 import { registerSkill } from "./registry";
@@ -133,6 +133,38 @@ export const skill: Skill = {
     // (кейс 2026-11-10: «открой на youtube канал шумора» → корень ютуба)
     if (/^(открой|зайди|создай)/.test(t) && /на\s+(?:ютуб[е]|ютюб[е]?|youtube)\s+\S/.test(t)) {
       return null;
+    }
+    // мьют вкладок БЕЗ фокусировки (кейс 2026-11-10: смотрят два стрима —
+    // «выключи звук твича» не должен вырывать окно на передний план):
+    // «выключи/включи/переключи звук [X] на твиче/ютубе», «выключи звук твича»
+    let mm = t.match(/^(выключи|убери|включи|верни|переключи)\s+(?:звук|мьют)\s+(.+)$/);
+    if (mm && /(твич|twitch|ютуб|youtube|вкладк|текущ)/.test(mm[2])) {
+      const mode = /^(выключи|убери)/.test(mm[1]) ? "mute" : /^(включи|верни)/.test(mm[1]) ? "unmute" : "toggle";
+      const site = /твич|twitch/i.test(mm[2]) ? "twitch" : /ютуб|ютюб|youtube/i.test(mm[2]) ? "youtube" : "";
+      const name = mm[2]
+        .replace(/^(?:на\s+)?(?:твич[а-яё]*|twitch)\s+/i, "")
+        .replace(/^(?:на\s+)?(?:ютуб[а-яё]*|ютюб[а-яё]*|youtube)\s+/i, "")
+        .replace(/^(?:на\s+)?(?:твич[а-яё]*|twitch)$/i, "")
+        .replace(/\s+(?:на\s+)?(?:твич[а-яё]*|twitch)$/i, "")
+        .replace(/\s+(?:на\s+)?(?:ютуб[а-яё]*|ютюб[а-яё]*|youtube)$/i, "")
+        .replace(/^(?:вкладк[а-яё]*|текущ[а-яё]*)\s+/i, "")
+        .replace(/\s+(?:вкладк[а-яё]*)$/i, "")
+        .trim();
+      return {
+        kind: "tabMute",
+        params: { mode, site, name },
+        reply: L("Переключаю звук вкладки", "Switching the tab sound"),
+      };
+    }
+    // en: mute/unmute/toggle (the) sound (on twitch|youtube) (tab) (name)
+    mm = t.match(/^(mute|unmute|toggle)\s+(?:the\s+)?(?:sound|audio)(?:\s+on\s+(twitch|youtube))?(?:\s+tab)?(?:\s+(.+))?$/);
+    if (mm) {
+      const site = mm[2] ?? "";
+      return {
+        kind: "tabMute",
+        params: { mode: mm[1], site, name: (mm[3] ?? "").trim() },
+        reply: L("Переключаю звук вкладки", "Switching the tab sound"),
+      };
     }
     const browserWord = /(вкладк|браузер|firefox|фаерфокс|файрфокс)/.test(t);
 
@@ -302,6 +334,15 @@ export const skill: Skill = {
       },
     },
     {
+      sig: "tabMute {query?, mode}",
+      get desc() {
+        return L(
+          "выключить/включить звук вкладки Firefox БЕЗ её фокусировки: mode — \"mute\"|\"unmute\"|\"toggle\"; query — сайт или канал (\"twitch.tv\", \"youtube.com\", имя канала), не указано — активная вкладка",
+          "mute/unmute a Firefox tab WITHOUT focusing it: mode — \"mute\"|\"unmute\"|\"toggle\"; query — site or channel (\"twitch.tv\", \"youtube.com\", channel name), omitted — active tab",
+        );
+      },
+    },
+    {
       sig: "browserReadPage {index?}",
       get desc() {
         return L(
@@ -349,6 +390,7 @@ export const skill: Skill = {
     },
   ],
   kinds: [
+    "tabMute",
     "browserOpen", "browserTabs", "browserCloseTab", "browserSwitchTab",
     "browserReadPage", "browserSummarize", "browserReadAloud", "browserType",
     "browserPressKey", "browserVideo", "browserCloseBrowser",
@@ -389,6 +431,41 @@ export const skill: Skill = {
           const msg = await invoke<string>("browser_close_tab", { index });
           ctx.reply(msg, "ok", L("Вкладку закрыла", "Tab closed"));
           return true;
+        }
+        case "tabMute": {
+          const mode = String(intent.params.mode ?? "toggle");
+          const name = String(intent.params.name ?? "").trim();
+          const site = String(intent.params.site ?? "");
+          // без имени — все вкладки сайта; сайта нет — активная вкладка (query=null)
+          const query = name
+            ? translit(name)
+            : site === "twitch" ? "twitch.tv" : site === "youtube" ? "youtube.com" : "";
+          ctx.typing(true);
+          try {
+            const res = await invoke<{ results: { title: string; url: string; state: string }[] }>(
+              "browser_mute_tab",
+              { query: query || null, mode },
+            );
+            const rs = res.results ?? [];
+            if (!rs.length) {
+              ctx.reply(L("Такую вкладку не нашла — скажите «какие вкладки», покажу список.", "Couldn't find such a tab — say “what tabs are open” and I will show the list."), "error");
+              return true;
+            }
+            const lines = rs.map((r) => {
+              const t = r.title || r.url;
+              if (r.state === "muted") return L(`«${t}» — звук выключила`, `“${t}” — muted`);
+              if (r.state === "unmuted") return L(`«${t}» — звук включила`, `“${t}” — unmuted`);
+              if (r.state === "no-media") return L(`«${t}» — видео/аудио на вкладке нет`, `“${t}” — no media on the tab`);
+              return L(`«${t}» — не получилось`, `“${t}” — failed`);
+            });
+            ctx.reply(lines.join("\n"), "ok", L("Звук вкладки переключила", "Tab sound switched"));
+            return true;
+          } catch (e) {
+            ctx.reply(String(e), "error");
+            return true;
+          } finally {
+            ctx.typing(false);
+          }
         }
         case "browserSwitchTab": {
           const index = Number(intent.params.index ?? intent.params.tabIndex ?? 0);
