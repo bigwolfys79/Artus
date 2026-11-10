@@ -43,6 +43,7 @@ export type Kind =
   | "browserSwitchTab" | "browserReadPage" | "browserSummarize"
   | "browserReadAloud" | "browserType" | "browserPressKey"
   | "browserVideo" | "browserCloseBrowser"
+  | "tabMute"                                     // звук вкладки без фокусировки
   | "webAnswer" | "currencyRate"                 // ответы из интернета голосом
   | "briefing"                                   // 14: проактивная сводка
   | "voiceVolume"                                // 18: громкость голоса (шёпот)
