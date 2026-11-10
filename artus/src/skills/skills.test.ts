@@ -33,7 +33,7 @@ import { skill as translator } from "./translator";
 import { skill as ytplay } from "./ytplay";
 import { skill as excel } from "./excel";
 import { skill as mail } from "./mail";
-import { skill as streams } from "./streams";
+import { skill as streams, translitForSpeech } from "./streams";
 
 /** match() скилла → { kind, params } (без reply-строк — они тестируются приёмкой вслух). */
 function m(sk: typeof hass, text: string): { kind: string; params: Record<string, unknown> } | null {
@@ -518,6 +518,17 @@ describe("streams — кто стримит (этап 36)", () => {
   });
   it("ru: стримит ли канал papich — «канал» срезается", () => {
     expect(m(streams, "стримит ли канал papich")?.params.name).toBe("papich");
+  });
+  it("translitForSpeech: латиница → кириллица для Silero-ru (кейс 2026-11-10: Piper-EN читал слишком быстро)", () => {
+    expect(translitForSpeech("Papich")).toBe("Папич");
+    expect(translitForSpeech("Golovtime")).toBe("Головтиме");
+    expect(translitForSpeech("tommyk").startsWith("Томмик")).toBe(true);
+    expect(translitForSpeech("shroud")).toBe("Шроуд");
+    expect(translitForSpeech(" checkpoint ")).toContain("чекпоинт");
+  });
+  it("translitForSpeech: кириллица и пустые не трогает", () => {
+    expect(translitForSpeech("Папич")).toBe("Папич");
+    expect(translitForSpeech("123")).toBe("123");
   });
   it("en: who is streaming → streamsWho", () => {
     expect(m(streams, "who is streaming")?.kind).toBe("streamsWho");

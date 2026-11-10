@@ -218,6 +218,47 @@ function spokenOne(s: StreamItem): string {
   return L(`В эфире на YouTube: ${s.title || s.channel}.`, `Live on YouTube: ${s.title || s.channel}.`);
 }
 
+// Латиница → кириллица для ОЗВУЧКИ: чистая латиница уходит в Piper-EN
+// (быстрый английский голос без внятных пауз — кейс 2026-11-10), а Silero-ru
+// латинские ники читает плохо. Приблизительная транслитерация: разборчивость
+// важнее точности; в чате имена остаются как есть.
+const LAT_DIGRAPHS: [string, string][] = [
+  ["sch", "щ"], ["sh", "ш"], ["ch", "ч"], ["zh", "ж"], ["ph", "ф"],
+  ["th", "т"], ["kh", "х"], ["ck", "к"], ["ts", "ц"], ["oo", "у"],
+  ["ee", "и"], ["ya", "я"], ["yu", "ю"], ["yo", "ё"], ["ja", "я"],
+  ["ju", "ю"], ["qu", "кв"],
+];
+const LAT_SINGLE: Record<string, string> = {
+  a: "а", b: "б", c: "к", d: "д", e: "е", f: "ф", g: "г", h: "х", i: "и",
+  j: "дж", k: "к", l: "л", m: "м", n: "н", o: "о", p: "п", q: "к", r: "р",
+  s: "с", t: "т", u: "у", v: "в", w: "в", x: "кс", z: "з",
+};
+
+/** y — позиционная: в начале слова «й», дальше «и» (tommy → томми). */
+export function translitForSpeech(name: string): string {
+  if (!/[a-z]/i.test(name)) return name;
+  let out = "";
+  let i = 0;
+  const low = name.toLowerCase();
+  while (i < low.length) {
+    let hit = false;
+    for (const [dg, ru] of LAT_DIGRAPHS) {
+      if (low.startsWith(dg, i)) {
+        out += ru;
+        i += dg.length;
+        hit = true;
+        break;
+      }
+    }
+    if (hit) continue;
+    const ch = low[i]!;
+    if (ch === "y") out += i === 0 ? "й" : "и";
+    else out += LAT_SINGLE[ch] ?? ch;
+    i++;
+  }
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
 function report(ctx: SkillContext, items: StreamItem[]): void {
   if (!items.length) {
     ctx.reply(L("Из отслеживаемых сейчас никто не стримит.", "None of the tracked channels are live right now."), "ok", L("Сейчас никто не стримит", "Nobody is streaming right now"));
@@ -225,8 +266,10 @@ function report(ctx: SkillContext, items: StreamItem[]): void {
   }
   const chat = L(`Сейчас в эфире (${items.length}):\n`, `Live now (${items.length}):\n`) + items.map(streamLine).join("\n");
   // голосом — только названия каналов; многоточие после каждого даёт
-  // техническую паузу: splitForSpeech режет по «…» на отдельные куски
-  const spoken = items.map((s) => `${s.channel}…`).join(" ");
+  // техническую паузу, а кириллица уводит синтез в Silero-ru с нормальным
+  // темпом (ru-локаль; для en-ответа латиница остаётся как есть)
+  const ru = String(ctx.settings.answerLang ?? "ru").startsWith("ru");
+  const spoken = items.map((s) => `${ru ? translitForSpeech(s.channel) : s.channel}…`).join(" ");
   ctx.addMsg("artus", chat, "ok");
   ctx.reply("", "ok", spoken);
 }
