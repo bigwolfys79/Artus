@@ -69,8 +69,8 @@ export const skill: Skill = {
   get name() { return L("Кто стримит (Twitch/YouTube)", "Who is streaming (Twitch/YouTube)"); },
   get desc() {
     return L(
-      "«кто стримит?», «стримит ли papich» — статус отслеживаемых каналов: игра, зрители; каналы задаются в ⚙",
-      "«who is streaming?», «is papich live» — status of tracked channels: game, viewers; channels are set in ⚙",
+      "«кто стримит?», «стримит ли papich» — статус отслеживаемых каналов: голосом — названия каналов с паузами, в чате — детали; каналы задаются в ⚙",
+      "«who is streaming?», «is papich live» — status of tracked channels: spoken answer is channel names with pauses, details in chat; channels are set in ⚙",
     );
   },
 
@@ -224,8 +224,9 @@ function report(ctx: SkillContext, items: StreamItem[]): void {
     return;
   }
   const chat = L(`Сейчас в эфире (${items.length}):\n`, `Live now (${items.length}):\n`) + items.map(streamLine).join("\n");
-  // голосом — первые три, как в почте
-  const spoken = items.slice(0, 3).map(spokenOne).join(" ");
+  // голосом — только названия каналов; многоточие после каждого даёт
+  // техническую паузу: splitForSpeech режет по «…» на отдельные куски
+  const spoken = items.map((s) => `${s.channel}…`).join(" ");
   ctx.addMsg("artus", chat, "ok");
   ctx.reply("", "ok", spoken);
 }
