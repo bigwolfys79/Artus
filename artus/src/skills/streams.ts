@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
 import { L } from "../i18n";
 import { getSecret } from "../secrets";
+import { isNonRu } from "../tts";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -311,8 +312,10 @@ function report(ctx: SkillContext, items: StreamItem[]): void {
   const chat = L(`Сейчас в эфире (${items.length}):\n`, `Live now (${items.length}):\n`) + items.map(streamLine).join("\n");
   // голосом — только названия каналов; многоточие после каждого даёт
   // техническую паузу, а кириллица уводит синтез в Silero-ru с нормальным
-  // темпом (ru-локаль; для en-ответа латиница остаётся как есть)
-  const ru = String(ctx.settings.answerLang ?? "ru").startsWith("ru");
+  // темпом (ru-локаль; для en-ответа латиница остаётся как есть).
+  // ВАЖНО: answerLang по умолчанию "" — пустая строка значит «русский»,
+  // иначе транслитерация молча отключалась (кейс 2026-11-10, 1.2.6)
+  const ru = !isNonRu(String(ctx.settings.answerLang ?? ""));
   const spoken = items.map((s) => `${ru ? translitForSpeech(s.channel) : s.channel}…`).join(" ");
   ctx.addMsg("artus", chat, "ok");
   ctx.reply("", "ok", spoken);

@@ -38,7 +38,7 @@ export const LANG_CODES: Record<string, string> = {
 
 /** Язык ответов не русский → синтез цепочкой (silero/piper только ru)
  *  не годится: говорим системным голосом соответствующего языка. */
-function isNonRu(lang: string): boolean {
+export function isNonRu(lang: string): boolean {
   return Boolean(lang) && lang !== "Russian" && lang !== "ru" && lang !== "ru-RU";
 }
 
