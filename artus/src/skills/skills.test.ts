@@ -519,12 +519,22 @@ describe("streams — кто стримит (этап 36)", () => {
   it("ru: стримит ли канал papich — «канал» срезается", () => {
     expect(m(streams, "стримит ли канал papich")?.params.name).toBe("papich");
   });
-  it("translitForSpeech: латиница → кириллица для Silero-ru (кейс 2026-11-10: Piper-EN читал слишком быстро)", () => {
+  it("translitForSpeech: практическая транскрипция (кейс 2026-11-10: Piper-EN читал слишком быстро)", () => {
     expect(translitForSpeech("Papich")).toBe("Папич");
-    expect(translitForSpeech("Golovtime")).toBe("Головтиме");
+    expect(translitForSpeech("Golovtime")).toBe("Головтайм"); // магическое e: time → тайм
     expect(translitForSpeech("tommyk").startsWith("Томмик")).toBe(true);
-    expect(translitForSpeech("shroud")).toBe("Шроуд");
-    expect(translitForSpeech(" checkpoint ")).toContain("чекпоинт");
+    expect(translitForSpeech("shroud")).toBe("Шрауд"); // ou → ау
+    expect(translitForSpeech(" checkpoint ")).toContain("чекпойнт");
+  });
+  it("translitForSpeech: правила практической транскрипции (по Ермоловичу)", () => {
+    expect(translitForSpeech("stream")).toBe("Стрим"); // ea → и
+    expect(translitForSpeech("streamer")).toBe("Стример"); // er → ер
+    expect(translitForSpeech("game")).toBe("Гейм"); // a…e → эй
+    expect(translitForSpeech("ninja")).toBe("Нинджа"); // j → дж
+    expect(translitForSpeech("google")).toBe("Гугл"); // oo → у, немая e
+    expect(translitForSpeech("Gibson")).toBe("Гибсон"); // g → г (не дж)
+    expect(translitForSpeech("ice")).toBe("Айс"); // c перед e → с
+    expect(translitForSpeech("kenny")).toBe("Кенни"); // финальный y → и
   });
   it("translitForSpeech: кириллица и пустые не трогает", () => {
     expect(translitForSpeech("Папич")).toBe("Папич");

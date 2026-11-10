@@ -220,39 +220,83 @@ function spokenOne(s: StreamItem): string {
 
 // Латиница → кириллица для ОЗВУЧКИ: чистая латиница уходит в Piper-EN
 // (быстрый английский голос без внятных пауз — кейс 2026-11-10), а Silero-ru
-// латинские ники читает плохо. Приблизительная транслитерация: разборчивость
-// важнее точности; в чате имена остаются как есть.
-const LAT_DIGRAPHS: [string, string][] = [
-  ["sch", "щ"], ["sh", "ш"], ["ch", "ч"], ["zh", "ж"], ["ph", "ф"],
-  ["th", "т"], ["kh", "х"], ["ck", "к"], ["ts", "ц"], ["oo", "у"],
-  ["ee", "и"], ["ya", "я"], ["yu", "ю"], ["yo", "ё"], ["ja", "я"],
-  ["ju", "ю"], ["qu", "кв"],
+// латинские ники читает плохо. Практическая транскрипция по правилам
+// англо-русской передачи (ru.wikipedia.org «Англо-русская практическая
+// транскрипция», по Ермоловичу): магическое e (time → тайм, game → гейм),
+// диграфы гласных (ea → и, ou → ау, oo → у), r-сочетания (er → ер),
+// немая конечная e, c перед e/i/y → с. Приблизительно: разборчивость важнее
+// точности; в чате имена остаются как есть.
+const MAGIC_E: [RegExp, string][] = [
+  [/i([bcdfgklmnprstvz])e(?![a-z])/g, "ай"], // time → тайм, like → лайк
+  [/a([bcdfgklmnprstvz])e(?![a-z])/g, "ей"], // game → гейм, name → нейм
+  [/o([bcdfgklmnprstvz])e(?![a-z])/g, "оу"], // home → хоум
+  [/u([bcdfgklmnprstvz])e(?![a-z])/g, "ью"], // cube → кьюб
+  [/e([bcdfgklmnprstvz])e(?![a-z])/g, "и"], // pete → пит
 ];
+
+// Порядок важен: длинные сочетания раньше коротких. Значения — базовые;
+// EI_AY (ai/ay/ei/ey/eigh) после согласных читается «ей», в начале слова
+// и после гласных — «эй» (правило практической транскрипции).
+const EI_AY = new Set(["eigh", "ai", "ay", "ei", "ey"]);
+const LAT_PATTERNS: [string, string][] = [
+  ["tion", "шен"],
+  ["eigh", "эй"], ["igh", "ай"],
+  ["air", "эр"], ["ear", "ир"], ["eer", "ир"], ["our", "ор"],
+  ["ai", "эй"], ["ay", "эй"], ["ei", "эй"], ["ey", "эй"],
+  ["oi", "ой"], ["oy", "ой"],
+  ["ou", "ау"], ["ow", "ау"], ["au", "оу"], ["aw", "оу"],
+  ["oa", "оу"], ["oo", "у"], ["ee", "и"], ["ea", "и"], ["ie", "и"],
+  ["eu", "ю"], ["ew", "ью"],
+  ["ar", "ар"], ["er", "ер"], ["ir", "ер"], ["ur", "ер"], ["yr", "ер"], ["or", "ор"],
+  ["sh", "ш"], ["ch", "ч"], ["th", "т"], ["ph", "ф"], ["ck", "к"],
+  ["ng", "нг"], ["nk", "нк"], ["gh", "г"], ["wh", "в"], ["qu", "кв"],
+];
+// r-сочетание перед гласной не читается как /ɜː/: spirit → спирит, а не «сперит»
+const R_COMBOS = new Set(["ar", "er", "ir", "ur", "yr", "or", "air", "ear", "eer", "our"]);
 const LAT_SINGLE: Record<string, string> = {
-  a: "а", b: "б", c: "к", d: "д", e: "е", f: "ф", g: "г", h: "х", i: "и",
-  j: "дж", k: "к", l: "л", m: "м", n: "н", o: "о", p: "п", q: "к", r: "р",
-  s: "с", t: "т", u: "у", v: "в", w: "в", x: "кс", z: "з",
+  a: "а", b: "б", d: "д", e: "е", f: "ф", g: "г", h: "х", i: "и",
+  k: "к", l: "л", m: "м", n: "н", o: "о", p: "п", q: "к", r: "р",
+  s: "с", t: "т", u: "у", v: "в", w: "в", z: "з",
 };
 
-/** y — позиционная: в начале слова «й», дальше «и» (tommy → томми). */
+/** c → с перед e/i/y (ice → айс), иначе к; j → дж, x → кс; y — позиционная. */
 export function translitForSpeech(name: string): string {
   if (!/[a-z]/i.test(name)) return name;
+  const low = name.toLowerCase();
+  // магическое e и немая конечная e — по каждому слову (пробел/дефис режут слово)
+  const prepped = low
+    .split(/([\s\-_0-9]+)/)
+    .map((word) => {
+      if (!/[a-z]/.test(word)) return word;
+      // c перед съедаемым e звучит /s/ (ice → айс, а не «айк»)
+      const magic = MAGIC_E.reduce(
+        (w, [re, ru]) => w.replace(re, (_m, c: string) => ru + (c === "c" ? "s" : c)),
+        word,
+      );
+      return magic.replace(/([bcdfgklmnprstvz])e$/, "$1"); // table → табл
+    })
+    .join("");
   let out = "";
   let i = 0;
-  const low = name.toLowerCase();
-  while (i < low.length) {
+  while (i < prepped.length) {
     let hit = false;
-    for (const [dg, ru] of LAT_DIGRAPHS) {
-      if (low.startsWith(dg, i)) {
-        out += ru;
-        i += dg.length;
+    for (const [pat, ru] of LAT_PATTERNS) {
+      if (prepped.startsWith(pat, i)) {
+        // r-сочетание перед гласной распадается: ir → и+р
+        if (R_COMBOS.has(pat) && /[aeiou]/.test(prepped[i + pat.length] ?? "")) break;
+        // ai/ay/ei/ey: после согласной — «ей», иначе «эй» (game → гейм)
+        out += EI_AY.has(pat) && i > 0 && /[a-z]/.test(prepped[i - 1]!) && !/[aeiou]/.test(prepped[i - 1]!) ? "ей" : ru;
+        i += pat.length;
         hit = true;
         break;
       }
     }
     if (hit) continue;
-    const ch = low[i]!;
-    if (ch === "y") out += i === 0 ? "й" : "и";
+    const ch = prepped[i]!;
+    if (ch === "c") out += /[eiy]/.test(prepped[i + 1] ?? "") ? "с" : "к";
+    else if (ch === "j") out += "дж";
+    else if (ch === "x") out += "кс";
+    else if (ch === "y") out += i === 0 ? "й" : "и";
     else out += LAT_SINGLE[ch] ?? ch;
     i++;
   }
