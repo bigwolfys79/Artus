@@ -15,7 +15,9 @@
 ![Offline](https://img.shields.io/badge/офлайн--first-без%20облаков-success)
 ![i18n](https://img.shields.io/badge/языки-ru%20%7C%20en-informational)
 
-[Установка](#-установка) · [Голосовые команды](#-голосовые-команды) · [Возможности](#-возможности) · [Сборка](#-сборка-из-исходников) · [Архитектура](#-архитектура) · [EN](#artus--personal-voice-assistant-for-windows-english)
+[Установка](#-установка) · [Голосовые команды](#-голосовые-команды) · [Возможности](#-возможности) · [Сборка](#-сборка-из-исходников) · [Архитектура](#-архитектура)
+
+**Русский** | [English](README.en.md)
 
 </div>
 
@@ -174,58 +176,3 @@ artus/
 
 Планы: установщик TOML-навыков, детский режим, распознавание звуковых событий.
 
----
-
-# ARTUS — personal voice assistant for Windows (English)
-
-**ARTUS** is an offline-first voice assistant built with Tauri v2: voice
-control of the PC, Windows maintenance, smart home, email, streams and phone —
-no clouds, your speech never leaves the machine (online services are opt-in).
-
-### Install
-
-Grab an installer from [**Releases**](https://github.com/bigwolfys79/Artus/releases/latest):
-`artus_<version>_x64-setup.exe` (NSIS) or the `.msi` for system-wide deploys.
-Say **«что ты умеешь»** (“what can you do”) for the full command list.
-
-### Highlights
-
-- **Voice control** — launch apps/sites, volume/brightness/media, screenshots
-  with OCR, delayed shutdown, processes, dictation into any window.
-- **Windows maintenance (1.3.0)** — «проверь диск на ошибки» (chkdsk with a
-  real verdict), «исправь ошибки» (scan-confirm-repair dialogue), sfc, DISM,
-  defrag, disk cleanup, memory check, «удали программу …» — app uninstall via
-  winget/MSI/native uninstaller. Dangerous ops are whitelist-only and always
-  confirmed by the user.
-- **Smart mode** — free-form phrases via a local LLM (built-in llama.cpp or
-  Ollama), ~30 tools, structured outputs, fully offline.
-- **Voice stack** — wake word «Артус», whisper.cpp STT, Silero → Piper → Edge
-  → system TTS chain, night whisper mode.
-- **Integrations** — Home Assistant, email (IMAP/SMTP), Twitch/YouTube “who is
-  streaming”, phone over ADB + Wi-Fi microphone remote, Word/Excel by voice,
-  document library RAG, browser tab control.
-- **Memory & routines** — long-term facts, custom multi-step commands, alarms,
-  scheduled routines; bilingual UI (ru/en) switchable at runtime.
-
-### Build from source
-
-Prerequisites: **Windows 10/11**, **Node.js 18+**, **Rust** (stable, MSVC).
-
-```bash
-cd artus
-npm install
-npm run tauri dev      # develop
-npm test               # 296 frontend tests (vitest)
-npm run tauri build    # NSIS + MSI installers
-```
-
-Rust backend tests: `cargo test` inside `artus/src-tauri`.
-
-### Privacy
-
-Speech recognition, TTS and the LLM run locally; your voice never leaves the
-machine. Secrets live in Windows DPAPI storage (`secrets.rs`) — never in
-localStorage or logs. Online services (weather, Twitch/YouTube, mail, Home
-Assistant) are opt-in. The phone remote uses HTTPS with a self-signed
-certificate and a 128-bit token. Every command is journaled; dangerous ones
-require explicit confirmation.
