@@ -29,6 +29,7 @@ import { skill as ytplay, setLastPlayForTest } from "./ytplay";
 import { skill as sysmon } from "./sysmon";
 import { skill as mail } from "./mail";
 import { skill as streams, resetStreamsCacheForTest } from "./streams";
+import { skill as maint, setPollDelayForTest } from "./maint";
 
 const KEY = "artus.userCommands";
 
@@ -584,5 +585,324 @@ describe("siteClose — закрытие вкладок Twitch/YouTube", () => {
     await ytplay.exec?.({ kind: "siteClose", params: { site: "Twitch", url: TABS[1].url }, reply: "" }, ctx);
     const closed = invokeMock.mock.calls.filter((c) => c[0] === "browser_close_tab").map((c) => (c[1] as { query?: string })?.query);
     expect(closed).toEqual([TABS[1].url]);
+  });
+});
+
+// ── maint (этап 39): exec-ветки с моком invoke ───────────────────────────────
+describe("maint exec — обслуживание и удаление (этап 39)", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    setPollDelayForTest(1);
+  });
+
+  const intent = (params: Record<string, unknown>, kind = "runShell") => ({ kind, params, reply: "" } as Intent);
+
+  it("disk_scan: запуск + итог в чат, журнал полон (maint:run и maint:done)", async () => {
+    let polls = 0;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_run") return { token: "t1", mode: "async" };
+      if (cmd === "maint_status") {
+        polls++;
+        if (polls < 2) return { running: true, done: false, ok: false, exit: 0, output: "", marker: "", elapsed_sec: 5, op: "disk_scan" };
+        return { running: false, done: true, ok: true, exit: 0, output: "Ошибок не найдено", marker: "", elapsed_sec: 120, op: "disk_scan" };
+      }
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx();
+    await maint.exec?.(intent({ op: "disk_scan", drive: "C" }), ctx);
+    expect(ctx.replies[0]).toContain("проверку");
+    const run = invokeMock.mock.calls.find((c) => c[0] === "maint_run");
+    expect((run?.[1] as { op?: string; drive?: string })).toMatchObject({ op: "disk_scan", drive: "C" });
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(2));
+    // вердикт вместо «готово»: «Ошибок не найдено» распознан как чистый диск
+    expect(ctx.replies[1]).toContain("диск C в норме");
+    expect(ctx.spoken[1]).toContain("диск в норме");
+    expect(ctx.logs.length).toBeGreaterThanOrEqual(2); // запуск + итог: тишина в журнале = баг
+  });
+
+  it("disk_fix: сначала скан; ошибок нет — «чинить нечего», фикс не запускается", async () => {
+    const ops: string[] = [];
+    invokeMock.mockImplementation(async (cmd: string, args?: { op?: string; token?: string }) => {
+      if (cmd === "maint_run") { ops.push(args?.op ?? "?"); return { token: "sc", mode: "async" }; }
+      if (cmd === "maint_status") return {
+        running: false, done: true, ok: true, exit: 0, marker: "", elapsed_sec: 20, op: "disk_scan",
+        output: "Windows has scanned the file system and found no problems.",
+      };
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: false });
+    await maint.exec?.(intent({ op: "disk_fix", drive: "C" }), ctx);
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(3));
+    expect(ctx.replies[0]).toContain("Сначала проверю");
+    expect(ctx.replies[1]).toContain("диск C в норме"); // вердикт скана
+    expect(ctx.replies[2]).toContain("чинить нечего");
+    expect(ops).toEqual(["disk_scan"]); // исправление без подтверждённых ошибок не запускается
+    expect(ctx.askCount).toBe(0);
+  });
+
+  it("disk_fix: скан нашёл ошибки → вопрос → «нет» — фикс не запускается", async () => {
+    const ops: string[] = [];
+    invokeMock.mockImplementation(async (cmd: string, args?: { op?: string; token?: string }) => {
+      if (cmd === "maint_run") { ops.push(args?.op ?? "?"); return { token: "sc", mode: "async" }; }
+      if (cmd === "maint_status") return {
+        running: false, done: true, ok: true, exit: 3, marker: "", elapsed_sec: 30, op: "disk_scan",
+        output: "Errors found in file system.\nRun CHKDSK with the /F (fix) option.",
+      };
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: false });
+    await maint.exec?.(intent({ op: "disk_fix", drive: "C" }), ctx);
+    await vi.waitFor(() => expect(ctx.askCount).toBe(1)); // вопрос «устранить?»
+    expect(ctx.replies.some((r) => r.includes("есть ошибки"))).toBe(true);
+    await vi.waitFor(() => expect(ops).toEqual(["disk_scan"]));
+  });
+
+  it("disk_fix: UAC отклонён на предварительном скане — вежливая ошибка, фикс не запускается", async () => {
+    const ops: string[] = [];
+    invokeMock.mockImplementation(async (cmd: string, args?: { op?: string }) => {
+      if (cmd === "maint_run") { ops.push(args?.op ?? "?"); return { token: "sc", mode: "async" }; }
+      if (cmd === "maint_status") return { running: false, done: true, ok: false, exit: -2, output: "", marker: "uac_declined", elapsed_sec: 3, op: "disk_scan" };
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ op: "disk_fix", drive: "C" }), ctx);
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(2));
+    expect(ctx.replies[1]).toContain("прав Windows отклонён");
+    expect(ops).toEqual(["disk_scan"]);
+  });
+
+  it("неизвестный op — честная ошибка без вызова бэкенда", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => { throw new Error("unexpected " + cmd); });
+    const ctx = makeCtx();
+    await maint.exec?.(intent({ op: "format_c", drive: "C" }), ctx);
+    expect(ctx.replies[0]).toContain("не знаю");
+    expect(invokeMock.mock.calls.length).toBe(0);
+    expect(ctx.logs.some((l) => l.includes("maint:badop") || l.includes("неизвестная операция"))).toBe(true);
+  });
+
+  it("uninstall: несколько кандидатов — offerOptions, без подтверждений и удалений", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_apps_installed") return [
+        { name: "Скайп 8", kind: "exe", key: "k1", ustr: "C:/uninst/u1.exe", qstr: "", machine: false, blocked: false },
+        { name: "Скайп Бизнес", kind: "msi", key: "{AAA}", ustr: "MsiExec.exe /I{AAA}", qstr: "", machine: true, blocked: false },
+      ];
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ name: "скайп" }, "uninstallApp"), ctx);
+    expect(ctx.offeredLabels.length).toBe(2);
+    expect(ctx.offeredIntents[0].params.key).toBe("k1");
+    expect(ctx.askCount).toBe(0);
+    expect(invokeMock.mock.calls.some((c) => c[0] === "maint_uninstall")).toBe(false);
+  });
+
+  it("uninstall: один MSI — confirm → тихое удаление → итог с кодом выхода", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_apps_installed") return [
+        { name: "ТестПрог", kind: "msi", key: "{AC76BA86-0000-0000-0000-000000000000}", ustr: "MsiExec.exe /I{AC76BA86-0000-0000-0000-000000000000}", qstr: "", machine: true, blocked: false },
+      ];
+      if (cmd === "maint_uninstall") return { token: "t3", mode: "quiet" };
+      if (cmd === "maint_status") return { running: false, done: true, ok: true, exit: 0, output: "", marker: "", elapsed_sec: 30, op: "uninstall" };
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ name: "тестпрог" }, "uninstallApp"), ctx);
+    const call = invokeMock.mock.calls.find((c) => c[0] === "maint_uninstall");
+    expect(call?.[1]).toMatchObject({ kind: "msi", mode: "quiet", name: "ТестПрог" });
+    expect(ctx.replies[0]).toContain("Удаляю");
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(2));
+    expect(ctx.replies[1]).toContain("готово");
+  });
+
+  it("uninstall: системный компонент — отказ без удаления", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_apps_installed") return [{ name: "Microsoft Edge", kind: "exe", key: "k", ustr: "x", qstr: "", machine: true, blocked: true }];
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ name: "microsoft edge" }, "uninstallApp"), ctx);
+    expect(ctx.replies[0]).toContain("системный компонент");
+    expect(invokeMock.mock.calls.some((c) => c[0] === "maint_uninstall")).toBe(false);
+  });
+
+  it("uninstall: ключ из LLM-аргументов не подтверждается поиском — отказ (prompt injection)", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_apps_installed") return [];
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ name: "калкулатор", key: "injected" }, "uninstallApp"), ctx);
+    expect(ctx.replies[0]).toContain("не найдена в списке");
+    expect(invokeMock.mock.calls.some((c) => c[0] === "maint_uninstall")).toBe(false);
+  });
+
+  it("uninstall: не найдена — предложение открыть список программ Windows", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_apps_installed") return [];
+      if (cmd === "maint_open_apps_page") return null;
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ name: "nonexistentapp" }, "uninstallApp"), ctx);
+    expect(ctx.askCount).toBe(1);
+    expect(invokeMock.mock.calls.some((c) => c[0] === "maint_open_apps_page")).toBe(true);
+  });
+});
+
+// ── sysmon sysDisk — фильтр по букве диска (этап 39-доп) ─────────────────────
+describe("sysmon sysDisk — фильтр по букве (этап 39-доп)", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  // бэкенд отдаёт буквы с двоеточием («C:») — фиксируем реальную форму
+  const disks = [
+    { drive: "C:", total_gb: 465.5, free_gb: 196.9 },
+    { drive: "D:", total_gb: 447.0, free_gb: 67.9 },
+  ];
+
+  it("с буквой — только названный диск, озвучка про него", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "sys_disk" ? disks : null));
+    const ctx = makeCtx();
+    await sysmon.exec?.({ kind: "sysDisk", params: { drive: "d" }, reply: "" } as Intent, ctx);
+    expect(ctx.replies[0]).toContain("D:");
+    expect(ctx.replies[0]).not.toContain("C:");
+    expect(ctx.spoken[0]).toContain("68"); // 67.9.toFixed(0)
+  });
+
+  it("без буквы — все диски (прежнее поведение)", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "sys_disk" ? disks : null));
+    const ctx = makeCtx();
+    await sysmon.exec?.({ kind: "sysDisk", params: { drive: "" }, reply: "" } as Intent, ctx);
+    expect(ctx.replies[0]).toContain("C:");
+    expect(ctx.replies[0]).toContain("D:");
+  });
+
+  it("несуществующий диск — честная ошибка со списком имеющихся", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => (cmd === "sys_disk" ? disks : null));
+    const ctx = makeCtx();
+    await sysmon.exec?.({ kind: "sysDisk", params: { drive: "Z" }, reply: "" } as Intent, ctx);
+    expect(ctx.replies[0]).toContain("Z");
+    expect(ctx.replies[0]).toContain("C, D");
+    expect(ctx.logs.some((l) => l.includes("нет"))).toBe(true);
+  });
+});
+
+// ── maint: вердикты диска — «диск в норме» / «есть ошибки» (решение 15.11.2026) ──
+describe("maint verdicts — осмысленный итог проверки диска", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    setPollDelayForTest(1);
+  });
+
+  const intent = (params: Record<string, unknown>) => ({ kind: "runShell", params, reply: "" } as Intent);
+
+  it("чистый диск: «проверка произведена — диск в норме», без хвоста вывода", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_run") return { token: "v1", mode: "async" };
+      if (cmd === "maint_status") return {
+        running: false, done: true, ok: true, exit: 0, marker: "", elapsed_sec: 60, op: "disk_scan",
+        output: "The type of the file system is NTFS.\nWindows has scanned the file system and found no problems.\nNo further action is required.\n0 KB in bad sectors.",
+      };
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx();
+    await maint.exec?.(intent({ op: "disk_scan", drive: "D" }), ctx);
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(2));
+    expect(ctx.replies[1]).toContain("диск D в норме");
+    expect(ctx.spoken[1]).toContain("диск в норме");
+    expect(ctx.replies[1]).not.toContain("NTFS"); // чистый вердикт — без дампа
+  });
+
+  it("ошибки найдены (exit 3): предлагает исправление, детали в чате", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "maint_run") return { token: "v2", mode: "async" };
+      if (cmd === "maint_status") return {
+        running: false, done: true, ok: true, exit: 3, marker: "", elapsed_sec: 90, op: "disk_scan",
+        output: "Errors found in file system.\nRun CHKDSK with the /F (fix) option.\n120 KB in bad sectors.",
+      };
+      throw new Error("unexpected " + cmd);
+    });
+    // отказ в панели подтверждения: предложение устранить не запускает фикс
+    const ctx = makeCtx({ confirm: false });
+    await maint.exec?.(intent({ op: "disk_scan", drive: "C" }), ctx);
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(2));
+    expect(ctx.replies[1]).toContain("есть ошибки");
+    expect(ctx.replies[1]).toContain("Повреждённых секторов: 120");
+    expect(ctx.replies[1]).toContain("Run CHKDSK"); // хвост с деталями
+    expect(ctx.spoken[1]).toContain("обнаружены ошибки");
+    await vi.waitFor(() => expect(ctx.askCount).toBe(1)); // вопрос «устранить?» задан
+    const ops = invokeMock.mock.calls.filter((c) => c[0] === "maint_run").map((c) => (c[1] as { op?: string }).op);
+    expect(ops).toEqual(["disk_scan"]); // «нет» — исправление не запускалось
+  });
+
+  it("disk_fix: скан → ошибки → «да» → исправлено — «диск в норме»", async () => {
+    invokeMock.mockImplementation(async (cmd: string, args?: { op?: string; token?: string }) => {
+      if (cmd === "maint_run") return { token: args?.op === "disk_fix" ? "fx" : "sc", mode: "async" };
+      if (cmd === "maint_status") {
+        if (args?.token === "fx") return {
+          running: false, done: true, ok: true, exit: 1, marker: "", elapsed_sec: 120, op: "disk_fix",
+          output: "Windows has made corrections to the file system.\n0 KB in bad sectors.",
+        };
+        return {
+          running: false, done: true, ok: true, exit: 3, marker: "", elapsed_sec: 60, op: "disk_scan",
+          output: "Errors found in file system.\nRun CHKDSK with the /F (fix) option.",
+        };
+      }
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ op: "disk_fix", drive: "D" }), ctx);
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(4));
+    expect(ctx.replies[1]).toContain("есть ошибки");
+    expect(ctx.replies[3]).toContain("исправлены — диск в норме");
+    expect(ctx.spoken[3]).toContain("Ошибки исправлены");
+  });
+
+  it("disk_fix: занятый том → «да» → «поставлена на перезагрузку» + подсказка", async () => {
+    invokeMock.mockImplementation(async (cmd: string, args?: { op?: string; token?: string }) => {
+      if (cmd === "maint_run") return { token: args?.op === "disk_fix" ? "fx" : "sc", mode: "async" };
+      if (cmd === "maint_status") {
+        if (args?.token === "fx") return {
+          running: false, done: true, ok: true, exit: 2, marker: "", elapsed_sec: 10, op: "disk_fix",
+          output: "CHKDSK cannot continue in read-only mode.\nThis volume will be checked the next time the system restarts.",
+        };
+        return {
+          running: false, done: true, ok: true, exit: 3, marker: "", elapsed_sec: 40, op: "disk_scan",
+          output: "Errors found in file system.\nRun CHKDSK with the /F (fix) option.",
+        };
+      }
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ op: "disk_fix", drive: "C" }), ctx);
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(4));
+    expect(ctx.replies[3]).toContain("перезагрузку");
+    expect(ctx.replies[3]).toContain("перезагрузи компьютер");
+  });
+
+  it("скан нашёл ошибки — сам предлагает устранение; «да» запускает disk_fix", async () => {
+    const ops: string[] = [];
+    invokeMock.mockImplementation(async (cmd: string, args?: { op?: string; token?: string }) => {
+      if (cmd === "maint_run") { ops.push(args?.op ?? "?"); return { token: args?.op === "disk_fix" ? "fx" : "sc", mode: "async" }; }
+      if (cmd === "maint_status") {
+        if (args?.token === "fx") return {
+          running: false, done: true, ok: true, exit: 1, marker: "", elapsed_sec: 90, op: "disk_fix",
+          output: "Windows has made corrections to the file system.",
+        };
+        return {
+          running: false, done: true, ok: true, exit: 3, marker: "", elapsed_sec: 40, op: "disk_scan",
+          output: "Errors found in file system.",
+        };
+      }
+      throw new Error("unexpected " + cmd);
+    });
+    const ctx = makeCtx({ confirm: true });
+    await maint.exec?.(intent({ op: "disk_scan", drive: "C" }), ctx);
+    await vi.waitFor(() => expect(ops).toEqual(["disk_scan", "disk_fix"]));
+    expect(ctx.askCount).toBe(1); // вопрос «устранить?» после отчёта
+    await vi.waitFor(() => expect(ctx.replies.length).toBe(4));
+    expect(ctx.replies[2]).toContain("Запустил исправление");
+    expect(ctx.replies[3]).toContain("исправлены — диск в норме");
   });
 });

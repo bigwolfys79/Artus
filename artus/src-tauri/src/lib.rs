@@ -18,6 +18,8 @@ mod inputctl;
 mod job;
 mod llm;
 mod mail;
+// Этап 39: системное обслуживание — whitelist-операции + удаление программ
+mod maint;
 mod memory;
 mod meta;
 mod music;
@@ -248,6 +250,12 @@ pub fn run() {
             // Этап 36: стримы — Twitch Helix (батч) + YouTube /live-трюк
             streams::twitch_streams,
             streams::youtube_live,
+            // Этап 39: системное обслуживание — whitelist-операции и удаление программ
+            maint::maint_run,
+            maint::maint_status,
+            maint::maint_apps_installed,
+            maint::maint_uninstall,
+            maint::maint_open_apps_page,
             // Секреты: ключи вне WebView, шифрование DPAPI
             secrets::secret_get_all,
             secrets::secret_set,

@@ -1174,11 +1174,13 @@ async function handleUserText(text: string): Promise<void> {
   lastInteractionForButtons = null;
 
   const lower = text.toLowerCase();
-  if (/^(да|да, подтвержд|подтверждаю|давай|ок|ага)$/.test(lower) && pending) {
+  // «запусти/запускай/исправляй» как «да» — только при активном вопросе
+  // (этап 39: предложение устранить ошибки диска после скана)
+  if (/^(да|да, подтвержд[а-яё]*|подтверждаю|давай|ну давай|ок|ага|запусти|запускай|исправляй|yes|sure|do it|go ahead)$/.test(lower) && pending) {
     resolveConfirm(true);
     return;
   }
-  if (/^(нет|отмена|отмени|не надо|стоп)$/.test(lower) && pending) {
+  if (/^(нет|отмена|отмени|не надо|не нужно|стоп|no|cancel|stop)$/.test(lower) && pending) {
     resolveConfirm(false);
     return;
   }

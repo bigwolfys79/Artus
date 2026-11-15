@@ -215,3 +215,13 @@ describe("parse — напоминания «сделай напоминание
     expect(i.params.text).toBe("выключить плиту");
   });
 });
+
+describe("exit — мгновенные команды закрытия (кейс «выход» 15.11.2026)", () => {
+  it("«выход» и «выходи» — exit без LLM", () => {
+    expect(parse("выход")?.kind).toBe("exit");
+    expect(parse("выходи")?.kind).toBe("exit");
+    expect(parse("выключись")?.kind).toBe("exit");
+    // не задеваем другие фразы: «выход из чата» не ядро
+    expect(parse("выход из программы")?.kind).not.toBe("exit");
+  });
+});

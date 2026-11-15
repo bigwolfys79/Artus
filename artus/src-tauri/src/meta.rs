@@ -23,9 +23,16 @@ pub fn cache_main_origin(app: &AppHandle) {
     }
 }
 
-/// База для адресов дополнительных окон: кеш, а при пустом кеше —
+/// База для адресов дополнительных окон. В dev — devUrl из конфига: url()
+/// главного окна в setup гонкой может поймать tauri.localhost до завершения
+/// навигации, и окна настроек/справки уходили в asset-протокол без встроенных
+/// ассетов («asset not found: index.html», кейс 15.11.2026). В production
+/// devUrl нет — берём кеш origin главного окна, при пустом кеше —
 /// стандартный origin встроенных ассетов.
-fn main_base() -> tauri::Url {
+fn main_base(app: &tauri::AppHandle) -> tauri::Url {
+    if let Some(dev) = &app.config().build.dev_url {
+        return dev.clone();
+    }
     MAIN_ORIGIN
         .get()
         .and_then(|s| s.parse().ok())
@@ -71,7 +78,7 @@ pub async fn open_picker(app: tauri::AppHandle, title: String, items: Vec<String
     if let Some(w) = app.get_webview_window("picker") {
         let _ = w.close(); // перерисовываем заново с новым списком
     }
-    let base = main_base();
+    let base = main_base(&app);
     let url = base
         .join("picker.html")
         .map_err(|e| trf!("не собрать адрес окна выбора: {e}", "failed to build the picker URL: {e}"))?;
@@ -157,7 +164,7 @@ pub async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
     }
     // ВАЖНО: WebviewUrl::App у builder-окон резолвится в about:blank (квирк
     // Tauri 2.12) — поэтому строим полный URL из origin главного окна.
-    let base = main_base();
+    let base = main_base(&app);
     let url = base
         .join("index.html")
         .map_err(|e| trf!("не собрать адрес настроек: {e}", "failed to build the settings URL: {e}"))?;
@@ -214,7 +221,7 @@ pub async fn open_help(app: AppHandle) -> Result<(), String> {
         let _ = w.set_focus();
         return Ok(());
     }
-    let base = main_base();
+    let base = main_base(&app);
     let url = base
         .join("index.html")
         .map_err(|e| trf!("не собрать адрес справки: {e}", "failed to build the help URL: {e}"))?;

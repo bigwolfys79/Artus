@@ -34,6 +34,7 @@ import { skill as ytplay } from "./ytplay";
 import { skill as excel } from "./excel";
 import { skill as mail } from "./mail";
 import { skill as streams, translitForSpeech } from "./streams";
+import { skill as maint } from "./maint";
 
 /** match() скилла → { kind, params } (без reply-строк — они тестируются приёмкой вслух). */
 function m(sk: typeof hass, text: string): { kind: string; params: Record<string, unknown> } | null {
@@ -568,5 +569,97 @@ describe("streams — кто стримит (этап 36)", () => {
   it("не наш случай: «включи музыку на твиче» (ytplay), «кто выиграл» (webanswer)", () => {
     expect(m(streams, "включи музыку на твиче")).toBeNull();
     expect(m(streams, "кто выиграл")).toBeNull();
+  });
+});
+
+// ── maint (этап 39): обслуживание системы и удаление программ ────────────────
+describe("maint — диск на ошибки, sfc/dism, очистка, память (этап 39)", () => {
+  it("ru: скан диска — вариации фраз и буквы диска", () => {
+    expect(m(maint, "просканируй диск на ошибки")?.params).toMatchObject({ op: "disk_scan", drive: "C" });
+    expect(m(maint, "проверь диск C на ошибки")?.params).toMatchObject({ op: "disk_scan", drive: "C" });
+    expect(m(maint, "проверь диск д на ошибки")?.params).toMatchObject({ op: "disk_scan", drive: "D" });
+    expect(m(maint, "проверь диск си на ошибки")?.params).toMatchObject({ op: "disk_scan", drive: "C" });
+    expect(m(maint, "проверь системный диск на ошибки")?.params).toMatchObject({ op: "disk_scan", drive: "C" });
+    expect(m(maint, "проверка диска")?.params).toMatchObject({ op: "disk_scan" });
+    expect(m(maint, "проверь состояние диска")?.params.op).toBe("disk_scan");
+  });
+  it("ru: fix-глаголы уводят в disk_fix", () => {
+    expect(m(maint, "исправь ошибки на диске C")?.params).toMatchObject({ op: "disk_fix", drive: "C" });
+    expect(m(maint, "восстанови диск д")?.params).toMatchObject({ op: "disk_fix", drive: "D" });
+    expect(m(maint, "почини диск е")?.params).toMatchObject({ op: "disk_fix", drive: "E" });
+  });
+  it("ru: sfc / dism / defrag / cleanup / memtest", () => {
+    expect(m(maint, "проверь системные файлы")?.params.op).toBe("sfc");
+    expect(m(maint, "восстанови системные файлы")?.params.op).toBe("sfc");
+    expect(m(maint, "проверь целостность виндовс")?.params.op).toBe("sfc");
+    expect(m(maint, "восстанови образ виндовс")?.params.op).toBe("dism");
+    expect(m(maint, "проверь хранилище компонентов")?.params.op).toBe("dism");
+    expect(m(maint, "дефрагментируй диск D")?.params).toMatchObject({ op: "defrag", drive: "D" });
+    expect(m(maint, "оптимизируй диск")?.params).toMatchObject({ op: "defrag", drive: "C" });
+    expect(m(maint, "очисти диск от мусора")?.params.op).toBe("cleanup");
+    expect(m(maint, "почисти диск")?.params.op).toBe("cleanup");
+    expect(m(maint, "проверь оперативку на ошибки")?.params.op).toBe("memtest");
+    expect(m(maint, "проверь память на ошибки")?.params.op).toBe("memtest");
+  });
+  it("en: drives, sfc, dism, cleanup, memtest", () => {
+    expect(m(maint, "scan drive c for errors")?.params).toMatchObject({ op: "disk_scan", drive: "C" });
+    expect(m(maint, "check disk for errors")?.params).toMatchObject({ op: "disk_scan", drive: "C" });
+    expect(m(maint, "repair drive d")?.params).toMatchObject({ op: "disk_fix", drive: "D" });
+    expect(m(maint, "check system files")?.params.op).toBe("sfc");
+    expect(m(maint, "repair windows image")?.params.op).toBe("dism");
+    expect(m(maint, "defragment drive d")?.params).toMatchObject({ op: "defrag", drive: "D" });
+    expect(m(maint, "disk cleanup")?.params.op).toBe("cleanup");
+    expect(m(maint, "check my ram")?.params.op).toBe("memtest");
+  });
+  it("ru: удаление программ — вариации фраз", () => {
+    expect(m(maint, "удали программу скайп")?.params.name).toBe("скайп");
+    expect(m(maint, "удали вконтакте с компьютера")?.params.name).toBe("вконтакте");
+    expect(m(maint, "снеси программу стим")?.params.name).toBe("стим");
+    expect(m(maint, "удали игру майнкрафт")?.params.name).toBe("майнкрафт");
+    expect(m(maint, "удали программу скайп с компьютера")?.params.name).toBe("скайп");
+    expect(m(maint, "деинсталлируйте программу нотepad")?.params.name).toBe("нотepad");
+  });
+  it("en: uninstall — вариации фраз", () => {
+    expect(m(maint, "uninstall skype")).toMatchObject({ kind: "uninstallApp", params: { name: "skype" } });
+    expect(m(maint, "remove the telegram app")).toMatchObject({ kind: "uninstallApp", params: { name: "telegram" } });
+    expect(m(maint, "remove telegram from my computer")?.params.name).toBe("telegram");
+  });
+  it("не наш случай: файлы/папки (brain), автозагрузка (userCommands), лог/корзина, sysmon, почта, телефон", () => {
+    expect(m(maint, "удали файл отчёт")).toBeNull();
+    expect(m(maint, "удали папку загрузки")).toBeNull();
+    expect(m(maint, "удали программу из автозагрузки")).toBeNull();
+    expect(m(maint, "очисти лог")).toBeNull();
+    expect(m(maint, "очисти корзину")).toBeNull();
+    expect(m(maint, "проверь почту")).toBeNull();
+    expect(m(maint, "проверь телефон")).toBeNull();
+    expect(m(maint, "проверь диск")).toBeNull(); // sysmon: место на диске
+    expect(m(maint, "сколько места на диске")).toBeNull();
+    expect(m(maint, "статус системы")).toBeNull();
+    expect(m(maint, "температура")).toBeNull();
+  });
+});
+
+// ── sysmon × maint: буква диска в «сколько места» (этап 39-доп) ──────────────
+describe("sysmon sysDisk — буква диска (этап 39-доп)", () => {
+  it("ru: буква названа — она в params", () => {
+    expect(m(sysmon, "сколько места на диске d")?.params).toMatchObject({ drive: "D" });
+    expect(m(sysmon, "сколько места на диске дэ")?.params).toMatchObject({ drive: "D" });
+    expect(m(sysmon, "проверь диск си")?.params).toMatchObject({ drive: "C" });
+    expect(m(sysmon, "хватит ли места на диске e")?.params).toMatchObject({ drive: "E" });
+  });
+  it("ru: буква не названа — все диски", () => {
+    expect(m(sysmon, "сколько места на диске")?.params.drive).toBe("");
+    expect(m(sysmon, "место на дисках")?.params.drive).toBe("");
+  });
+  it("en: drive letter", () => {
+    expect(m(sysmon, "how much space on drive d")?.params).toMatchObject({ drive: "D" });
+    expect(m(sysmon, "disk space")?.params.drive).toBe("");
+  });
+  it("maint не ворует «сколько места»; маршрутизация «проверь диск…» — по порядку импортов index.ts", () => {
+    expect(m(maint, "сколько места на диске д")).toBeNull();
+    // «проверь диск на ошибки» матчится и sysmon'ом (его регэксп шире),
+    // но в конвейере maint стоит раньше и забирает фразу себе (см. index.ts)
+    expect(m(maint, "проверь диск на ошибки")?.params.op).toBe("disk_scan");
+    expect(m(maint, "проверь диск")).toBeNull(); // голое «проверь диск» — sysmon (место)
   });
 });

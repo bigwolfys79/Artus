@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Intent } from "../brain";
 import { plural } from "../ru-speech";
 import { L } from "../i18n";
+import { driveSpoken, parseDrive } from "./maint"; // общий парсер буквы диска (этап 39) + имена букв для озвучки
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
@@ -123,7 +124,8 @@ export const skill: Skill = {
     }
 
     if (/(сколько|есть ли|хватит ли)\s+(свободного\s+)?места|место на диск|статус диск|проверь диск|емкость диск/.test(t)) {
-      return { kind: "sysDisk", params: {}, reply: "" };
+      // «сколько места на диске d» — с буквой (этап 39-доп); без буквы — все диски
+      return { kind: "sysDisk", params: { drive: parseDrive(t) ?? "" }, reply: "" };
     }
     if (/температур|temperature/.test(t)) {
       return { kind: "sysTemp", params: {}, reply: "" };
@@ -141,7 +143,7 @@ export const skill: Skill = {
       }
     }
     if (/space (on|left on) (the )?disks?|disk (space|usage)|how much (free )?space/.test(t)) {
-      return { kind: "sysDisk", params: {}, reply: "" };
+      return { kind: "sysDisk", params: { drive: parseDrive(t) ?? "" }, reply: "" };
     }
     if (/^(how('s| is) (the |my )?(computer|pc|machine)|full (system )?status|system status|how are you doing(,? (computer|artus))?)$/.test(t)) {
       return { kind: "sysStatus", params: {}, reply: "" };
@@ -151,8 +153,13 @@ export const skill: Skill = {
 
   tools: [
     {
-      sig: "sysDisk {}",
-      get desc() { return L("свободное место на дисках", "free disk space"); },
+      sig: "sysDisk {drive?}",
+      get desc() {
+        return L(
+          "свободное место на дисках; drive — буква конкретного диска (C, D…), если не указана — все диски",
+          "free disk space; drive — the letter of a specific drive (C, D…), if omitted — all drives",
+        );
+      },
     },
     {
       sig: "sysTemp {}",
@@ -178,14 +185,30 @@ export const skill: Skill = {
   async exec(intent: Intent, ctx: SkillContext): Promise<boolean> {
     switch (intent.kind) {
       case "sysDisk": {
+        // бэкенд отдаёт буквы с двоеточием («D:») — нормализуем (кейс 15.11.2026:
+        // «сколько места на диске d» не совпадало с «D:» и падало в «не нашёл»)
+        const normDrive = (s: string) => s.replace(/[^a-z]/gi, "").toUpperCase();
         try {
-          const disks = await invoke<DiskInfo[]>("sys_disk");
+          const all = await invoke<DiskInfo[]>("sys_disk");
+          const want = normDrive(String(intent.params.drive ?? "")).slice(0, 1);
+          const disks = want ? all.filter((d) => normDrive(d.drive) === want) : all;
+          if (want && !disks.length) {
+            // назвали несуществующий диск — не молчим, показываем, что есть
+            ctx.logChat("artus", L(`Диски: ${want} в системе нет`, `Disks: ${want} not found`), false, "sysmon:disk");
+            ctx.reply(
+              L(`Диска ${want} в системе не нашёл. Есть: ${all.map((d) => normDrive(d.drive)).join(", ")}.`, `Drive ${want} not found. Available: ${all.map((d) => normDrive(d.drive)).join(", ")}.`),
+              "error",
+            );
+            return true;
+          }
+          ctx.logChat("artus", L(`Диски: ${disks.map((d) => `${normDrive(d.drive)} ${d.free_gb}/${d.total_gb} ГБ`).join(", ")}`, `Disks: ${disks.map((d) => `${normDrive(d.drive)} ${d.free_gb}/${d.total_gb} GB`).join(", ")}`), true, "sysmon:disk");
           const lines = disks.map((d) => {
             const usedPct = Math.round((1 - d.free_gb / d.total_gb) * 100);
-            return `• ${d.drive}: ${L("свободно", "free")} ${d.free_gb.toFixed(1)} ${L("из", "of")} ${d.total_gb.toFixed(1)} GB (${usedPct}% ${L("занято", "used")})`;
+            return `• ${normDrive(d.drive)}: ${L("свободно", "free")} ${d.free_gb.toFixed(1)} ${L("из", "of")} ${d.total_gb.toFixed(1)} GB (${usedPct}% ${L("занято", "used")})`;
           });
-          ctx.logChat("artus", L(`Диски: ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb} ГБ`).join(", ")}`, `Disks: ${disks.map((d) => `${d.drive} ${d.free_gb}/${d.total_gb} GB`).join(", ")}`), true, "sysmon:disk");
-          ctx.reply(lines.join("\n"), "ok", L(`${disks[0].free_gb.toFixed(0)} из ${disks[0].total_gb.toFixed(0)} гигабайт свободно на диске Ц`, `${disks[0].free_gb.toFixed(0)} of ${disks[0].total_gb.toFixed(0)} gigabytes free on drive C`));
+          const spokenDrive = normDrive(disks[0].drive);
+          // ru-озвучка: «дэ»/«цэ» вместо латинской буквы (Piper её глотает)
+          ctx.reply(lines.join("\n"), "ok", L(`${disks[0].free_gb.toFixed(0)} из ${disks[0].total_gb.toFixed(0)} гигабайт свободно на диске ${driveSpoken(spokenDrive)}`, `${disks[0].free_gb.toFixed(0)} of ${disks[0].total_gb.toFixed(0)} gigabytes free on drive ${spokenDrive}`));
           return true;
         } catch (e) {
           ctx.logChat("artus", L(`Диски: не удалось (${e})`, `Disks: failed (${e})`), false, "sysmon:disk");

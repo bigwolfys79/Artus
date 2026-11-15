@@ -206,6 +206,35 @@ function confirmLabel(action: Kind, args: Record<string, unknown>): string | und
         restart: L("Перезагрузить компьютер через 10 секунд?", "Restart the computer in 10 seconds?"),
         sleep: L("Усыпить компьютер?", "Put the computer to sleep?"),
       }[s("action")];
+    case "runShell": {
+      // опасные op обслуживания (этап 39); disk_scan/cleanup/memtest — без confirm.
+      // Окончательное решение всё равно за exec скилла (спросит сам).
+      const d = (s("drive") || "C").toUpperCase().slice(0, 1);
+      const byOp: Partial<Record<string, [string, string]>> = {
+        disk_fix: [
+          `Исправить ошибки на диске ${d}? Появится запрос прав Windows.`,
+          `Repair errors on drive ${d}? A Windows elevation prompt will appear.`,
+        ],
+        sfc: [
+          "Проверить и восстановить системные файлы? Это займёт несколько минут.",
+          "Check and repair system files? This takes a few minutes.",
+        ],
+        dism: [
+          "Восстановить образ Windows? Это может занять 10–30 минут.",
+          "Repair the Windows image? This may take 10–30 minutes.",
+        ],
+        defrag: [
+          `Дефрагментировать диск ${d}?`,
+          `Defragment drive ${d}?`,
+        ],
+      };
+      const pair = byOp[s("op")];
+      return pair ? L(pair[0], pair[1]) : undefined;
+    }
+    case "uninstallApp": {
+      const name = s("name").slice(0, 60);
+      return name ? L(`Удалить программу «${name}»?`, `Uninstall the program «${name}»?`) : undefined;
+    }
     default: return undefined;
   }
 }
@@ -218,6 +247,8 @@ function dangerousReply(kind: Kind): string | undefined {
     case "delete": return L("Готовлю удаление", "Preparing to delete");
     case "phoneCall": return L("Готовлю вызов", "Preparing to call");
     case "power": return L("Готовлю действие с питанием", "Preparing a power action");
+    case "runShell": return L("Готовлю операцию обслуживания", "Preparing a maintenance operation");
+    case "uninstallApp": return L("Готовлю удаление программы", "Preparing to uninstall the program");
     default: return undefined;
   }
 }
@@ -239,6 +270,8 @@ const REQUIRED_ARGS: Partial<Record<Kind, string[]>> = {
   routine: ["time", "command"],
   winAction: ["action"], mouseClick: ["x", "y"], mouseScroll: ["amount"],
   searchDocs: ["query"], remoteMic: ["action"],
+  // модуль maint (этап 39): обслуживание и удаление программ
+  runShell: ["op"], uninstallApp: ["name"],
 };
 
 /** Решение модели → Intent для существующего исполнителя. */

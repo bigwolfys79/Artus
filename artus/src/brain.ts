@@ -62,7 +62,8 @@ export type Kind =
   | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant
   | "hassScene" | "hassClimate" | "hassSensor"  // 20: сцены, климат, сенсоры
   | "mailUnread" | "mailSend"                  // 23: почта — чтение/отправка
-  | "streamsWho" | "streamsCheck";             // 36: кто стримит (Twitch/YouTube)
+  | "streamsWho" | "streamsCheck"              // 36: кто стримит (Twitch/YouTube)
+  | "runShell" | "uninstallApp";               // 39: обслуживание — whitelist-ops и удаление программ
 
 /** Все известные имена действий — для валидации навыков и схемы LLM. */
 export const CORE_ACTIONS: ReadonlySet<string> = new Set<string>([
@@ -652,8 +653,10 @@ export function parse(raw: string): Intent | null {
       reply: "",
     };
   }
-  // «выключи АРТУС» — закрыть ассистента, а не ПК; раньше «выключи компьютер»
-  if (/выключи (артус|артёма)|выключись|закрой(те)? (артус|артёма|приложение|себя)|заверши работу/.test(text)) {
+  // «выключи АРТУС» — закрыть ассистента, а не ПК; раньше «выключи компьютер».
+  // Голое «выход/выходи» — тоже сюда: без этого уходило в LLM и «думало» ~12 с
+  // (холодный старт модели, кейс 15.11.2026)
+  if (/выключи (артус|артёма)|выключись|^(выход|выходи)$|закрой(те)? (артус|артёма|приложение|себя)|заверши работу/.test(text)) {
     return { kind: "exit", params: {}, reply: L("До свидания. Все фоновые процессы выгружу.", "Goodbye. I'll unload all the background processes.") };
   }
   if (/выключи (компьютер|комп|пк|виндовс)/.test(text)) {
