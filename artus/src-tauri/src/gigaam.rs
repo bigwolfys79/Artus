@@ -19,7 +19,6 @@ use ort::session::Session;
 use ort::value::Tensor;
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::path::PathBuf;
-use std::sync::Arc;
 use tauri::AppHandle;
 
 use crate::util::data_dir;

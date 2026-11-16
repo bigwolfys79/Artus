@@ -18,7 +18,6 @@ use tauri::AppHandle;
 use crate::util::data_dir;
 use crate::{tr, trf};
 
-const ORT_VERSION: &str = "1.20.1";
 const ORT_URL: &str = "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip";
 const VAD_URL: &str = "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx";
 const VAD_FILE: &str = "silero_vad.onnx";
