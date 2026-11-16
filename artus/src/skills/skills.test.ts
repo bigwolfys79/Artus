@@ -35,6 +35,7 @@ import { skill as excel } from "./excel";
 import { skill as mail } from "./mail";
 import { skill as streams, translitForSpeech } from "./streams";
 import { skill as maint } from "./maint";
+import { skill as radio } from "./radio";
 
 /** match() скилла → { kind, params } (без reply-строк — они тестируются приёмкой вслух). */
 function m(sk: typeof hass, text: string): { kind: string; params: Record<string, unknown> } | null {
@@ -661,5 +662,101 @@ describe("sysmon sysDisk — буква диска (этап 39-доп)", () => 
     // но в конвейере maint стоит раньше и забирает фразу себе (см. index.ts)
     expect(m(maint, "проверь диск на ошибки")?.params.op).toBe("disk_scan");
     expect(m(maint, "проверь диск")).toBeNull(); // голое «проверь диск» — sysmon (место)
+  });
+});
+
+describe("radio — интернет-радио radiopotok (этап 40)", () => {
+  it("ru: включи радио европа плюс → radioPlay", () => {
+    expect(m(radio, "включи радио европа плюс")).toEqual({
+      kind: "radioPlay",
+      params: { query: "европа плюс" },
+    });
+  });
+  it("ru: порядок слов — «включи русское радио» → radioPlay (название перед «радио»)", () => {
+    expect(m(radio, "включи русское радио")).toEqual({
+      kind: "radioPlay",
+      params: { query: "русское радио" },
+    });
+    // «радио» сразу после глагола — Pattern A срабатывает первым (запрос чище)
+    expect(m(radio, "открой радио на стройке")?.params).toEqual({ query: "на стройке" });
+  });
+  it("ru: «переключи на другую станцию» — это next, а не play с мусорным запросом", () => {
+    expect(m(radio, "переключи на другую станцию")?.kind).toBe("radioNext");
+  });
+  it("ru: включи радиостанцию русское радио → radioPlay (ключевое слово-контейнер)", () => {
+    expect(m(radio, "включи радиостанцию русское радио")?.params).toEqual({ query: "русское радио" });
+  });
+  it("ru: включи радио (без имени) → radioPlay с пустым запросом — последняя станция", () => {
+    expect(m(radio, "включи радио")).toEqual({ kind: "radioPlay", params: { query: "" } });
+  });
+  it("ru: выключи/останови/стоп радио → radioStop", () => {
+    expect(m(radio, "выключи радио")?.kind).toBe("radioStop");
+    expect(m(radio, "останови поток")?.kind).toBe("radioStop");
+    expect(m(radio, "стоп радио")?.kind).toBe("radioStop");
+  });
+  it("ru: следующая/предыдущая станция → radioNext/radioPrev", () => {
+    expect(m(radio, "следующая станция")?.kind).toBe("radioNext");
+    expect(m(radio, "переключи радио")?.kind).toBe("radioNext");
+    expect(m(radio, "другую станцию")?.kind).toBe("radioNext");
+    expect(m(radio, "предыдущая станция")?.kind).toBe("radioPrev");
+  });
+  it("ru: какая станция играет / что играет по радио → radioNow", () => {
+    expect(m(radio, "какая станция играет")?.kind).toBe("radioNow");
+    expect(m(radio, "что играет по радио")?.kind).toBe("radioNow");
+  });
+  it("ru: какие станции есть / список радиостанций → radioList", () => {
+    expect(m(radio, "какие станции есть")?.kind).toBe("radioList");
+    expect(m(radio, "список радиостанций")?.kind).toBe("radioList");
+  });
+  it("ru: обнови радиостанции → radioRefresh", () => {
+    expect(m(radio, "обнови радиостанции")?.kind).toBe("radioRefresh");
+    expect(m(radio, "обнови список станций")?.kind).toBe("radioRefresh");
+  });
+  it("ru: громкость радио — шагом и в процентах", () => {
+    expect(m(radio, "радио громче")).toEqual({ kind: "radioVolume", params: { delta: "up" } });
+    expect(m(radio, "радио тише")).toEqual({ kind: "radioVolume", params: { delta: "down" } });
+    expect(m(radio, "сделай радио громче")?.params).toEqual({ delta: "up" });
+    expect(m(radio, "громкость радио 40")).toEqual({ kind: "radioVolume", params: { value: 40 } });
+    expect(m(radio, "поставь громкость радио 70")?.params).toEqual({ value: 70 });
+  });
+  it("ru: не ворует чужие фразы («выключи свет», «выключи свет через 10 минут», «на ютубе»)", () => {
+    expect(m(radio, "выключи свет")).toBeNull();
+    expect(m(radio, "выключи свет через 10 минут")).toBeNull();
+    expect(m(radio, "включи радио на ютубе")).toBeNull(); // территория ytplay
+    expect(m(radio, "включи песню звезда по имени солнце")).toBeNull();
+  });
+  it("en: play radio europe plus → radioPlay", () => {
+    expect(m(radio, "play radio europe plus")).toEqual({
+      kind: "radioPlay",
+      params: { query: "europe plus" },
+    });
+  });
+  it("en: play the radio (bare) → radioPlay с пустым запросом", () => {
+    expect(m(radio, "play the radio")).toEqual({ kind: "radioPlay", params: { query: "" } });
+  });
+  it("en: turn off / stop the radio → radioStop", () => {
+    expect(m(radio, "turn off the radio")?.kind).toBe("radioStop");
+    expect(m(radio, "stop the radio")?.kind).toBe("radioStop");
+  });
+  it("en: next / previous station", () => {
+    expect(m(radio, "next station")?.kind).toBe("radioNext");
+    expect(m(radio, "previous station")?.kind).toBe("radioPrev");
+  });
+  it("en: what radio is playing → radioNow", () => {
+    expect(m(radio, "what radio is playing")?.kind).toBe("radioNow");
+    expect(m(radio, "what station is playing")?.kind).toBe("radioNow");
+  });
+  it("en: what stations do we have / list radio stations → radioList", () => {
+    expect(m(radio, "what stations do we have")?.kind).toBe("radioList");
+    expect(m(radio, "list radio stations")?.kind).toBe("radioList");
+  });
+  it("en: refresh the radio stations → radioRefresh", () => {
+    expect(m(radio, "refresh the radio stations")?.kind).toBe("radioRefresh");
+  });
+  it("en: radio volume — шагом и в процентах", () => {
+    expect(m(radio, "make the radio louder")).toEqual({ kind: "radioVolume", params: { delta: "up" } });
+    expect(m(radio, "make the radio quieter")?.params).toEqual({ delta: "down" });
+    expect(m(radio, "radio volume 40")).toEqual({ kind: "radioVolume", params: { value: 40 } });
+    expect(m(radio, "set the radio volume to 70")?.params).toEqual({ value: 70 });
   });
 });

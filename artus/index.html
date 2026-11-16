@@ -191,6 +191,13 @@
                 <select id="setMic"></select>
               </label>
               <button id="setMicTest">Проверить микрофон (скажи что-нибудь)</button>
+              <label>Движок распознавания
+                <select id="setSttEngine">
+                  <option value="whisper">Whisper — универсальный (все языки)</option>
+                  <option value="gigaam">GigaAM v2 — точнее на русском, ~236 МБ</option>
+                  <option value="gigaam-multi">GigaAM Multilingual — русский + английский, ~225 МБ</option>
+                </select>
+              </label>
               <label>Модель распознавания (whisper, офлайн)
                 <select id="setSttModel">
                   <option value="small">Small — быстрая, ~470 МБ (рекомендуется)</option>
@@ -210,6 +217,10 @@
               <label class="check">
                 <input id="setBargeIn" type="checkbox" /> Перебивание голосом: громко
                 скажите во время ответа — АРТУС замолчит и дослушает команду
+              </label>
+              <label class="check">
+                <input id="setSttVad" type="checkbox" /> Фильтр тишины и музыки (Silero VAD):
+                в whisper идёт только речь — меньше ложных команд от радио и фонового шума
               </label>
             </div>
           </details>

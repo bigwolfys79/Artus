@@ -449,7 +449,11 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
 fn is_wake(token: &str) -> bool {
     let t: Vec<char> = token.chars().filter(|c| c.is_alphanumeric()).collect();
     let len = t.len();
-    (3..=8).contains(&len) && levenshtein(&t, &WAKE_WORD.chars().collect::<Vec<_>>()) <= 2
+    // ложный wake от радиоэфира дарил «armed» чужой речи (приёмка 16.11:
+    // «утушь терайзер» — диктор после совпавшего в джингле токена), поэтому
+    // коротким словам (3-4 буквы) хватит одной опечатки, длинным — двух
+    let max_d = if len >= 5 { 2 } else { 1 };
+    (4..=8).contains(&len) && levenshtein(&t, &WAKE_WORD.chars().collect::<Vec<_>>()) <= max_d
 }
 
 fn tokens(text: &str) -> Vec<String> {
@@ -500,6 +504,8 @@ fn wake_thread(
     app: tauri::AppHandle,
     model: String,
     gpu: bool,
+    vad_on: bool,
+    engine: String,
     audio_rx: mpsc::Receiver<Vec<i16>>,
 ) {
     let epoch = session();
@@ -510,7 +516,30 @@ fn wake_thread(
     let mut last_err_emit = Instant::now() - Duration::from_secs(60);
     const MAX_BUF: usize = 16000 * 20; // 20 с — защита от роста при занятом транскрайбе
 
-    let mut flush = |buf: &mut Vec<i16>, armed: &mut bool, app: &tauri::AppHandle| -> bool {
+    // Этап 41: Silero VAD — отделение речи от музыки/вентилятора/тишины.
+    // Не загрузился (нет dll/модели/сети) — тихо работаем как раньше.
+    // Живёт только в этом потоке (flush — то же замыкание) — без Mutex.
+    // Этап 42: GigaAM-v2/Multilingual — альтернативные движки распознавания.
+    // Не загрузились (модель ещё качается/нет сети) — фолбэк на whisper.
+    let mut gigaam: Option<crate::gigaam::Gigaam> = if engine.starts_with("gigaam") {
+        match crate::gigaam::Gigaam::load(&app, &engine) {
+            Ok(v) => Some(v),
+            Err(_) => None
+        }
+    } else {
+        None
+    };
+
+    let mut vad: Option<crate::vad::SileroVad> = if vad_on {
+        match crate::vad::SileroVad::load(&app) {
+            Ok(v) => Some(v),
+            Err(_) => None
+        }
+    } else {
+        None
+    };
+
+    let mut flush = move |buf: &mut Vec<i16>, armed: &mut bool, app: &tauri::AppHandle| -> bool {
         // true — буфер отработан
         if buf.is_empty() {
             return true;
@@ -519,7 +548,25 @@ fn wake_thread(
         floor.observe(level);
         let loud = level >= floor.speech_gate();
         let text = if loud {
-            match whisper::transcribe(app, &model, gpu, buf) {
+            // VAD: только речевые куски идут в whisper; меньше 0.33 с речи —
+            // шум/музыка, расшифровывать нечего (иначе whisper галлюцинирует)
+            let pcm: Vec<i16> = match vad.as_mut() {
+                Some(v) => {
+                    let p = v.trim(buf, 0.55);
+                    if p.len() >= 16000 / 3 {
+                        p
+                    } else {
+                        buf.clear();
+                        return true;
+                    }
+                }
+                None => buf.clone(),
+            };
+            let res = match gigaam.as_mut() {
+                Some(g) => g.transcribe(&pcm),
+                None => whisper::transcribe(app, &model, gpu, &pcm),
+            };
+            match res {
                 Ok(t) => {
                     // пока мы были в блокирующем transcribe, сессию могли
                     // остановить: не излучаем «команду из прошлого»
@@ -562,6 +609,7 @@ fn wake_thread(
                             let _ = app.emit("stt", json!({"type": "command", "text": cmd.join(" ")}));
                             *armed = false;
                         }
+                    } else {
                     }
                 } else {
                     let cmd: Vec<String> = toks.iter().filter(|t| !is_wake(t)).cloned().collect();
@@ -618,6 +666,13 @@ fn wake_thread(
                 std::thread::sleep(Duration::from_millis(1000));
             }
         } else {
+            // ложный wake (токен из радиоэфира) не должен держать «armed» вечно:
+            // 10 с без голоса — выходим из режима команды (иначе потом ЧУЖАЯ
+            // речь — радио, собеседник — уходит в чат как команда)
+            if last_voice.elapsed() > Duration::from_secs(10) {
+                armed = false;
+                buf.clear();
+            }
             // команда копится: тишина ≥1.1 с или буфер переполнился → расшифровка
             if (buf_secs > 0.3 && last_voice.elapsed() > ARMED_SILENCE) || buf_secs > 12.0 {
                 if !flush(&mut buf, &mut armed, &app) {
@@ -636,9 +691,13 @@ pub async fn stt_start(
     device: Option<String>,
     model: Option<String>,
     gpu: Option<bool>,
+    vad: Option<bool>,
+    engine: Option<String>,
 ) -> Result<(), String> {
     let model = model.unwrap_or_else(|| "small".into());
     let gpu = gpu.unwrap_or(false);
+    let vad_on = vad.unwrap_or(false);
+    let engine = engine.unwrap_or_else(|| "whisper".into());
     if WAKE.lock().map(|w| w.is_some()).unwrap_or(false) {
         return Ok(()); // уже работает
     }
@@ -652,17 +711,44 @@ pub async fn stt_start(
         .await
         .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"))??;
 
-    // поднимаем whisper-сервер в фоне: модель грузится один раз
-    let bg_app = app.clone();
-    let bg_model = model.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = whisper::ensure_server(&bg_app, &bg_model, gpu) {
-            let _ = tauri::Emitter::emit(&bg_app, "stt", json!({"type": "error", "message": e}));
+    // поднимаем whisper-сервер в фоне: модель грузится один раз.
+    // GigaAM whisper-серверу не нужен — не жжём память попусту.
+    if !engine.starts_with("gigaam") {
+        let bg_app = app.clone();
+        let bg_model = model.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = whisper::ensure_server(&bg_app, &bg_model, gpu) {
+                let _ = tauri::Emitter::emit(&bg_app, "stt", json!({"type": "error", "message": e}));
+            }
+        });
+    } else if !crate::gigaam::ready(&app, &engine) {
+        // модель GigaAM ещё не скачана — качаем в фоне (236 МБ);
+        // пока идёт скачивание, wake-поток отвечает whisper'ом
+        let dl_app = app.clone();
+        let dl_engine = engine.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = crate::gigaam::ensure(&dl_app, &dl_engine) {
+                let _ = tauri::Emitter::emit(&dl_app, "stt", json!({"type": "error", "message": e}));
+            } else {
+                let _ = tauri::Emitter::emit(&dl_app, "stt", json!({"type": "gigaam-ready"}));
+            }
+        });
+    }
+
+    // VAD: dll и модель качаются при первом включении (2 МБ + 28 МБ) —
+    // до wake-потока, чтобы он стартовал с готовой инфраструктурой
+    if vad_on && !crate::vad::ready(&app) {
+        let dl_app = app.clone();
+        let ok = tokio::task::spawn_blocking(move || crate::vad::ensure(&dl_app))
+            .await
+            .map_err(|e| trf!("задача отменена: {e}", "task cancelled: {e}"));
+        if let Err(e) = ok {
+            let _ = tauri::Emitter::emit(&app, "stt", json!({"type": "vad-off", "message": e}));
         }
-    });
+    }
 
     let handle_app = app.clone();
-    std::thread::spawn(move || wake_thread(handle_app, model, gpu, audio_rx));
+    std::thread::spawn(move || wake_thread(handle_app, model, gpu, vad_on, engine, audio_rx));
 
     // повторная проверка: пока строили поток, кто-то мог запустить движок раньше
     let mut wake = WAKE.lock().map_err(|_| tr!("движок занят", "engine is busy"))?;

@@ -212,6 +212,12 @@ function micPauseForceRelease(): void {
 /** Токен текущей озвучки: новая команда speak() отменяет предыдущую. */
 let speakToken = 0;
 
+/** Радио (этап 40, radioPlayer.ts) приглушается, пока говорит АРТУС:
+ *  событие ловится плеером, tts о плеере ничего не знает напрямую. */
+function duckRadio(on: boolean): void {
+  window.dispatchEvent(new CustomEvent("artus-speech", { detail: { on } }));
+}
+
 /** Диагностика озвучки в журнал (правило 2): до этого tts молчал в логах,
  *  и причину «не произнесло» было не установить (приёмка 01.11). */
 function ttsLog(text: string, ok: boolean, detail: string): void {
@@ -377,9 +383,11 @@ export async function speak(text: string, force = false): Promise<void> {
   stopSpeaking();
   const my = ++speakToken;
   micPauseAcquire();
+  duckRadio(true);
   const parts = splitForSpeech(artusVoice(speechNormalize(text))); // женский голос → женский род
   if (!parts.length) {
     micPauseRelease();
+    duckRadio(false);
     // нечего озвучивать — но статус «думаю/отвечаю» сбросить надо:
     // иначе он живёт до следующего колбэка onend, которого не будет
     if (my === speakToken) setState("idle");
@@ -418,6 +426,7 @@ export async function speak(text: string, force = false): Promise<void> {
     // снимаем глушение только если мы всё ещё актуальная озвучка:
     // устаревшую уже «отпустил» stopSpeaking() внутри новой speak()
     if (my === speakToken) micPauseRelease();
+    if (my === speakToken) duckRadio(false);
   }
 }
 
@@ -439,4 +448,5 @@ export function stopSpeaking(): void {
   // озвучка прервана целиком — микрофон обязан снова слушаться,
   // даже если предыдущий speak() застрял в synthChain
   micPauseForceRelease();
+  duckRadio(false);
 }

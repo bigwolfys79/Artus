@@ -16,13 +16,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Intent } from "../brain";
 import { L } from "../i18n";
+import { loadRadioBookmarks, saveRadioBookmarks } from "../radioBookmarks";
 import { registerSkill } from "./registry";
 import type { Skill, SkillContext } from "./types";
 
 interface Track { title: string; artist: string; file: string }
-interface RadioStation { name: string; url: string }
 
-const RADIO_KEY = "artus.radio";
 const CACHE_KEY = "artus.music.index";
 const CACHE_TTL = 24 * 3600_000;
 
@@ -44,17 +43,11 @@ export function setQueueForTest(tracks: Track[], idx = -1): void {
 const SITE_WORDS = /ютуб|youtube|твич|twitch|вк\s?видео|вквидео|в интернете|в сети|в браузере/;
 
 // ── Радио-закладки ──
-function loadRadio(): RadioStation[] {
-  try {
-    return JSON.parse(localStorage.getItem(RADIO_KEY) ?? "[]") as RadioStation[];
-  } catch {
-    return [];
-  }
-}
-
-function saveRadio(list: RadioStation[]): void {
-  localStorage.setItem(RADIO_KEY, JSON.stringify(list));
-}
+// стор вынесен в ../radioBookmarks.ts: скилл radio.ts (этап 40) играет
+// закладки внутри приложения; прямой импорт сюда ломал порядок регистрации
+// скиллов (циклическая загрузка модулей)
+const loadRadio = loadRadioBookmarks;
+const saveRadio = saveRadioBookmarks;
 
 // ── Индекс: кэш localStorage с TTL, скан через Rust ──
 const CACHE_MAX_TRACKS = 5000; // ~0.7 МБ JSON — запас до квоты WebView2

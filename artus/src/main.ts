@@ -17,6 +17,7 @@ import { numToRu, numToRuGen, plural, percents } from "./ru-speech";
 import { artusVoice } from "./gender";
 import { L, getLang, applyStaticI18n, resetLangCache, syncBackendLang } from "./i18n";
 import { helpText, helpHtml } from "./help";
+import { duckWhileListening, duckListenDone } from "./radioPlayer";
 import * as skills from "./skills";
 
 // ── DOM ────────────────────────────────────────────────
@@ -1110,6 +1111,7 @@ async function execute(intent: Intent): Promise<void> {
 // ── Обработка ввода ────────────────────────────────────
 const ORDINALS: Record<string, number> = {
   "1": 0, "2": 1, "3": 2, "4": 3, "5": 4,
+  "один": 0, "одну": 0, "одна": 0, // приёмка 16.11: «один» не выбирал пункт
   "первый": 0, "первую": 0, "первое": 0,
   "второй": 1, "вторую": 1, "второе": 1,
   "третий": 2, "третью": 2, "третье": 2,
@@ -1566,6 +1568,8 @@ function fillSettingsForm(): void {
   $<HTMLSelectElement>("setTtsMode").value = settings.ttsMode;
   $<HTMLInputElement>("setWake").checked = settings.wakeMode;
   $<HTMLInputElement>("setBargeIn").checked = settings.bargeIn;
+  $<HTMLInputElement>("setSttVad").checked = settings.sttVad;
+  $<HTMLSelectElement>("setSttEngine").value = settings.sttEngine;
   $<HTMLInputElement>("setNightWhisper").checked = settings.nightWhisper;
   $<HTMLInputElement>("setNotifsSpeak").checked = settings.notifsSpeak;
   $<HTMLInputElement>("setMusicDir").value = settings.musicDir;
@@ -2064,6 +2068,30 @@ $("setSave").addEventListener("click", () => {
           off();
         }
       }
+      // Этап 42: выбран GigaAM — модель варианта должна быть на диске до сохранения.
+      const sttEngine = $<HTMLSelectElement>("setSttEngine").value;
+      if (sttEngine === "gigaam" || sttEngine === "gigaam-multi") {
+        const variant = sttEngine === "gigaam-multi" ? "gigaam-multi" : "gigaam";
+        const ready = await invoke<boolean>("gigaam_status", { variant });
+        if (!ready) {
+          const mega = variant === "gigaam-multi" ? "GigaAM Multilingual (225 МБ)" : "GigaAM v2 (236 МБ)";
+          const megaEn = variant === "gigaam-multi" ? "GigaAM Multilingual (225 MB)" : "GigaAM v2 (236 MB)";
+          typing(true);
+          llmProgress(L(`Скачиваю ${mega}… 0%`, `Downloading ${megaEn}… 0%`));
+          const off = await listen<{ id: string; percent: number }>("stt-dl", (e) => {
+            if (e.payload.id === variant) {
+              llmProgress(L(`Скачиваю ${mega}… ${e.payload.percent}%`, `Downloading ${megaEn}… ${e.payload.percent}%`));
+            }
+          });
+          try {
+            await invoke("gigaam_download", { variant });
+            llmProgressDone();
+            reply(L(`${mega} скачан — распознавание переключится после перезапуска голоса.`, `${megaEn} downloaded — recognition switches after the voice engine restarts.`), "ok");
+          } finally {
+            off();
+          }
+        }
+      }
     } catch (e) {
       llmProgressDone();
       reply(L(`Не смог скачать модель распознавания: ${e}. Оставил прежнюю.`, `Couldn't download the recognition model: ${e}. Keeping the previous one.`), "error");
@@ -2089,6 +2117,8 @@ $("setSave").addEventListener("click", () => {
       piperVoice: $<HTMLSelectElement>("setPiperVoice").value || loadSettings().piperVoice,
       wakeMode: $<HTMLInputElement>("setWake").checked,
       bargeIn: $<HTMLInputElement>("setBargeIn").checked,
+      sttVad: $<HTMLInputElement>("setSttVad").checked,
+      sttEngine: $<HTMLSelectElement>("setSttEngine").value === "gigaam" ? "gigaam" : "whisper",
       nightWhisper: $<HTMLInputElement>("setNightWhisper").checked,
       notifsSpeak: $<HTMLInputElement>("setNotifsSpeak").checked,
       musicDir: $<HTMLInputElement>("setMusicDir").value.trim(),
@@ -2188,6 +2218,8 @@ function applySettingsSideEffects(): void {
         device: settings.micDevice || null,
         model: settings.sttModel,
         gpu: settings.sttGpu,
+        vad: settings.sttVad,
+        engine: settings.sttEngine,
       }).catch(() => {}));
   }
 }
@@ -2217,6 +2249,8 @@ $<HTMLInputElement>("setWake").addEventListener("change", (e) => {
         device: fresh.micDevice || null,
         model: fresh.sttModel,
         gpu: fresh.sttGpu,
+        vad: fresh.sttVad,
+        engine: fresh.sttEngine,
       }))
       .then(() => reply(L("Слушаю по имени. Скажите: «Артус, который час» — и не трогайте клавиатуру.", "Listening for my name. Say: «Artus, what time is it» — and don't touch the keyboard."), "ok"))
       .catch((err) => {
@@ -2242,6 +2276,9 @@ if (!IS_SETTINGS) {
     if (p.type === "wake") {
       // ядро переходит в «слушаю» на 10 секунд, пока копится фраза
       setState("listening", 10000);
+      // «Артус» услышан — радио (этап 40) уходит на задний план, чтобы команду
+      // было слышно; команды нет — громкость вернётся по таймеру
+      duckWhileListening();
       // голосовое подтверждение активации; после озвучки возвращаем «слушаю»
       // (speak на время реплики глушит микрофон — антиэхо)
       void speak(L("Слушаю", "Listening")).then(() => setState("listening", 10000));
@@ -2251,8 +2288,26 @@ if (!IS_SETTINGS) {
       logChat("artus", L("Перебивание: услышала громкую речь во время ответа — замолкаю и слушаю", "Barge-in: heard loud speech during the reply — going quiet and listening"), true, "stt:bargein");
       stopSpeaking();
       setState("listening", 10000);
+      duckWhileListening(); // радио тихо, пока перебивающий говорит команду
     } else if (p.type === "command" && p.text) {
+      duckListenDone(); // команда услышана целиком — радио вернётся после ответа
       handleUserTextQueued(p.text);
+    } else if (p.type === "gigaam-ready") {
+      // Этап 42: модель GigaAM докачалась в фоне — перезапускаем голос,
+      // чтобы движок сразу стал рабочим (до этого отвечал whisper)
+      const s = loadSettings();
+      if (s.wakeMode && (s.sttEngine === "gigaam" || s.sttEngine === "gigaam-multi")) {
+        reply(L("GigaAM скачан — переключаю распознавание.", "GigaAM downloaded — switching recognition."), "ok");
+        void invoke("stt_stop")
+          .catch(() => {})
+          .then(() => invoke("stt_start", {
+            device: s.micDevice || null,
+            model: s.sttModel,
+            gpu: s.sttGpu,
+            vad: s.sttVad,
+            engine: s.sttEngine,
+          }).catch(() => {}));
+      }
     } else if (p.type === "muted") {
       reply(p.muted
         ? L(
@@ -2391,6 +2446,8 @@ if (!IS_SETTINGS) {
       device: settings.micDevice || null,
       model: settings.sttModel,
       gpu: settings.sttGpu,
+      vad: settings.sttVad,
+      engine: settings.sttEngine,
     }).catch((e) => {
       reply(L(`Голосовая активация не запустилась: ${e}`, `Wake word failed to start: ${e}`), "error");
       settings.wakeMode = false;

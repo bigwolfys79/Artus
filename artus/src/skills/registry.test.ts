@@ -40,4 +40,15 @@ describe("registry — все скиллы зарегистрированы", ()
     expect(ids.has("streams")).toBe(true);
     expect(ids.has("chains")).toBe(true);
   });
+
+  it("порядок в реестре = порядок импортов index.ts: radio РАНЬШЕ musiclib (иначе «включи радио …» уходит в закладки, а не в каталог)", () => {
+    // регрессия этапа 40: radio.ts импортировал loadRadio из musiclib.ts —
+    // циклическая загрузка регистрировала musiclib раньше radio, и matcher
+    // каталога радиостанций молчал. Зависимости нельзя нагружать скиллами,
+    // которые обязаны стоять позже.
+    const order = allSkills().map((s) => s.id);
+    expect(order.indexOf("radio")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("radio")).toBeLessThan(order.indexOf("musiclib"));
+    expect(order.indexOf("radio")).toBeLessThan(order.indexOf("ytplay"));
+  });
 });

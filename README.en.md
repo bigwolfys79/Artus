@@ -69,6 +69,7 @@ Everything goes through the wake word: **«Артус, …»**. Examples:
 | "uninstall skype" | uninstall with confirmation (silent or via the native uninstaller) |
 | "remind me to turn off the stove in 10 minutes" | reminder (survives a restart) |
 | "who is streaming" | Twitch + YouTube, top three read aloud |
+| "play radio europe plus" | internet radio in-app: 1100+ stations, fuzzy matching ("turn off the radio", "next station", "make the radio louder") |
 | "check my mail" | unread emails read aloud |
 | "turn on the kitchen light" | smart home (Home Assistant) |
 | "find wireless headphones online" | web answer by voice, no browser needed |
@@ -93,12 +94,22 @@ loads on demand.
 
 **🎙 Voice stack** — wake word «Артус», whisper.cpp recognition, a
 Silero → Piper → Edge → system synthesis chain; night whisper mode, voice volume.
+Silero VAD cuts out silence and music — the recognizer only ever sees
+speech, fewer false commands from radio and background noise; on «Артус …»
+everything except ARTUS's voice is ducked until the command ends. The
+recognition engine is switchable: Whisper or **GigaAM** (v2 — Russian,
+Multilingual — Russian and English; ONNX Runtime, models download on switch).
 
 **🏠 Smart home** — Home Assistant: lights, scenes, climate, sensors.
 
 **📧 Email** — IMAP unread read aloud, SMTP sending with confirmation.
 
 **📺 Streams** — "who is streaming" for your channel list (Twitch Helix + YouTube).
+
+**📻 Radio** — "play radio …" from the radiopotok.ru catalog (1100+ stations): fuzzy
+matching even by Russian declension, "next station", voice volume, auto-duck while
+ARTUS speaks; "refresh the radio stations" — fresh catalog; "add radio … <link>" —
+your own station.
 
 **📱 Phone companion** (ADB) — calls, SMS drafts, screen captures, app list,
 "find my phone"; the remote turns your phone into a wireless microphone over
@@ -172,7 +183,8 @@ artus/
 
 | Version | What's new |
 |---|---|
-| **1.3.0** | Windows maintenance: disk check/repair, sfc/DISM, app uninstall — confirmation dialogues, real verdicts |
+| **1.4.0** | voice-controlled radiopotok internet radio (1100+ stations, HLS), Silero VAD, GigaAM-v2/Multilingual engines, audio ducking during commands |
+| 1.3.0 | Windows maintenance: disk check/repair, sfc/DISM, app uninstall — confirmation dialogues, real verdicts |
 | 1.2.9 | Firefox tab mute, YouTube live streams, spoken nicknames |
 | 1.2.x | stream tab closing, speech gender, email, clipboard, translator |
 

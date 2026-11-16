@@ -12,6 +12,7 @@ mod docs;
 mod excel;
 mod facts;
 mod files;
+mod gigaam;
 mod hass;
 mod hotkeys;
 mod inputctl;
@@ -27,6 +28,7 @@ mod notifs;
 mod pc;
 mod piper;
 mod phone;
+mod radio;
 mod remote;
 mod secrets;
 mod silero;
@@ -35,6 +37,7 @@ mod stt;
 mod streams;
 mod tts;
 mod util;
+mod vad;
 mod weather;
 mod web;
 mod whisper;
@@ -120,6 +123,11 @@ pub fn run() {
             audio::play_wav_data,
             audio::stop_wav,
             music::music_scan,
+            radio::radio_fetch_catalog, // 40: интернет-радио — каталог radiopotok
+            vad::vad_download, // 41: Silero VAD — фильтр тишины/музыки перед whisper
+            vad::vad_status,
+            gigaam::gigaam_download, // 42: GigaAM-v2 CTC — альтернативный движок распознавания
+            gigaam::gigaam_status,
             piper::piper_download_voice,
             phone::phone_find,
             hass::hass_states,

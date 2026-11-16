@@ -105,6 +105,12 @@ export const STATIC_EN: Record<string, string> = {
     "Wake word «Artus, …» (always listening; pause — the mute hotkey, Ctrl+Alt+M by default)",
   "Перебивание голосом: громко скажите во время ответа — АРТУС замолчит и дослушает команду":
     "Barge-in: speak loudly during an answer — ARTUS goes quiet and listens to the command",
+  "Фильтр тишины и музыки (Silero VAD): в whisper идёт только речь — меньше ложных команд от радио и фонового шума":
+    "Silence and music filter (Silero VAD): only speech goes to whisper — fewer false commands from radio and background noise",
+  "Движок распознавания": "Recognition engine",
+  "Whisper — универсальный (все языки)": "Whisper — universal (all languages)",
+  "GigaAM v2 — точнее на русском, ~236 МБ": "GigaAM v2 — more accurate for Russian, ~236 MB",
+  "GigaAM Multilingual — русский + английский, ~225 МБ": "GigaAM Multilingual — Russian + English, ~225 MB",
   "Ночной шёпот: с 22:00 до 8:00 отвечать автоматически тише":
     "Night whisper: from 10 PM to 8 AM answer automatically quieter",
   "Озвучивать новые уведомления Windows": "Announce new Windows notifications",

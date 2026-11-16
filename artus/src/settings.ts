@@ -23,6 +23,10 @@ export interface Settings {
   micDevice: string;
   sttModel: string;
   sttGpu: boolean;
+  /** Этап 42: движок распознавания — whisper (универсальный) или gigaam (ru). */
+  sttEngine: string;
+  /** Этап 41: Silero VAD — в whisper идёт только речь (без тишины и музыки). */
+  sttVad: boolean;
   sileroVoice: string;
   /** Перебивание голосом во время ответа (barge-in). */
   bargeIn: boolean;
@@ -111,6 +115,8 @@ function defaults(): Settings {
     micDevice: "",
     sttModel: "small",
     sttGpu: true,
+    sttEngine: "whisper", // этап 42: "whisper" | "gigaam"
+    sttVad: true, // этап 41: Silero VAD — фильтр тишины/музыки перед whisper
     sileroVoice: "baya",
     bargeIn: true,
     nightWhisper: false,

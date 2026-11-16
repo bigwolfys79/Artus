@@ -59,6 +59,8 @@ export type Kind =
   | "clickByText"                                // 27: клик по надписи (OCR-координаты)
   | "musicPlay" | "musicNext" | "musicStatus"   // 21: локальная музыка
   | "musicRescan" | "radioPlay" | "radioAdd"    // 21: библиотека и радио-закладки
+  | "radioStop" | "radioNext" | "radioPrev" | "radioNow"   // 40: интернет-радио (radiopotok)
+  | "radioList" | "radioRefresh" | "radioVolume"           // 40: каталог и громкость радио
   | "hassList" | "hassToggle"                   // 20: умный дом Home Assistant
   | "hassScene" | "hassClimate" | "hassSensor"  // 20: сцены, климат, сенсоры
   | "mailUnread" | "mailSend"                  // 23: почта — чтение/отправка
