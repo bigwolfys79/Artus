@@ -14,6 +14,7 @@ email, streams and your phone — no clouds, your speech never leaves the machin
 ![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue)
 ![Offline](https://img.shields.io/badge/offline--first-no%20clouds-success)
 ![i18n](https://img.shields.io/badge/languages-ru%20%7C%20en-informational)
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-red)
 
 [Installation](#-installation) · [Voice commands](#-voice-commands) · [Features](#-features) · [Building](#-building-from-source) · [New skill](#-adding-a-feature-skill-module) · [Architecture](#-architecture) · [Privacy](#-privacy)
 
@@ -209,4 +210,8 @@ Roadmap: a TOML skill installer, kids mode, audio event recognition.
 
 ## 📄 License
 
-A personal project. The code is public for reference; a license will be added later.
+A personal project. The code and documentation are distributed under the
+non-commercial license [**CC BY-NC-SA 4.0**](LICENSE): free to use, copy,
+modify and redistribute **with attribution**, **not for commercial purposes**,
+and derivative works — only under the same license. Commercial use requires
+separate permission from the author.
