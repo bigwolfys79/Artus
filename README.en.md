@@ -15,7 +15,7 @@ email, streams and your phone — no clouds, your speech never leaves the machin
 ![Offline](https://img.shields.io/badge/offline--first-no%20clouds-success)
 ![i18n](https://img.shields.io/badge/languages-ru%20%7C%20en-informational)
 
-[Installation](#-installation) · [Voice commands](#-voice-commands) · [Features](#-features) · [Building](#-building-from-source) · [Architecture](#-architecture) · [Privacy](#-privacy)
+[Installation](#-installation) · [Voice commands](#-voice-commands) · [Features](#-features) · [Building](#-building-from-source) · [New skill](#-adding-a-feature-skill-module) · [Architecture](#-architecture) · [Privacy](#-privacy)
 
 **English** | [Русский](README.md)
 
@@ -136,8 +136,25 @@ npm test               # 296 frontend tests (vitest)
 npm run tauri build    # NSIS + MSI installers in src-tauri/target/release/bundle
 ```
 
-Rust tests: `cargo test` in `artus/src-tauri`. CI runs tsc + vitest + the Rust
-build on every push.
+Rust tests and linting: `cargo test`, `cargo fmt && cargo clippy` in
+`artus/src-tauri`; frontend type checking — `npx tsc --noEmit`. CI runs
+tsc + vitest + the Rust build on every push.
+
+## 🧩 Adding a feature (skill module)
+
+1. **Frontend**: `src/skills/<id>.ts` — a module with `match()` (fast ru+en
+   phrase matchers), `tools` (LLM tool-catalog entries), `exec()` (executors) —
+   modeled on the neighbors (`sysmon.ts`, `mail.ts`). Registration = an import
+   in `src/skills/index.ts` (order = matcher priority).
+2. **Backend** (when Rust is needed): `src-tauri/src/<id>.rs` + registration
+   in `lib.rs`. User-facing strings — via `tr!`/`trf!`.
+3. **Phrases and help** — only through `L()` in both locales; the doc line
+   goes into `src/help.ts` (single source for the chat and the help window).
+4. **Safety**: dangerous actions — `ctx.askConfirm`; the model decides nothing
+   on its own (whitelist, structured outputs with action enums).
+5. **Tests**: matchers — `skills.test.ts`, exec branches with an invoke mock —
+   `state.test.ts`. `ctx.logChat` in every branch — "silence in the journal on
+   failure" counts as a bug.
 
 ## 🧩 Architecture
 
